@@ -1,0 +1,163 @@
+# =============================================================================
+# Rede Tri Hotéis — unidades monitoradas, compartilhada pelos dois processos
+# independentes automacao_ocupacao/ e automacao_disponibilidade/ (mesma rede
+# de hotéis, cada processo lê uma tela diferente do HITS).
+#
+# `nome` confirmado AO VIVO em 2026-08-05 (25 cartões capturados na tela
+# "Select brand" do HITS, login com acesso à rede toda) — é o texto exato
+# do TÍTULO do cartão (usado por selecao_unidade → clicar_texto_visivel).
+# O HITS tira acento de alguns títulos mas não de outros, de forma
+# inconsistente — e o cadastro deles pode MUDAR sem aviso (achado ao vivo
+# em 2026-09-12: "Tri Hotel Smart Chapeco" ganhou o acento entre duas
+# coletas do mesmo dia, quebrando a comparação exata). Por isso, desde
+# 2026-09-12, a comparação com o cartão (_clicar_cartao_propriedade/
+# trocar_unidade, em cada automação) ignora acento — só a MAIÚSCULA/
+# minúscula e o espaçamento continuam sensíveis. Ainda assim, mantenha
+# `nome` fiel à grafia atual do HITS: é o que aparece nos relatórios (ex.:
+# o .txt de ocupação pro WhatsApp). `cidade` é só descritivo (usado no
+# painel/planilha), mantém o acento certo aí — não precisa bater com o
+# HITS.
+#
+# codigo → não usado pelos seletores atuais (troca de unidade é só por
+# nome) — fica vazio de propósito, reservado pra caso o seletor mude.
+#
+# taxa_estacionamento_diaria (opcional, BRL, ex.: 10.00) → taxa de
+# estacionamento por diária, cobrada no hotel e lançada no HITS, mas que
+# não aparece no total do relatório "Lista de Reservas Detalhada" da
+# OMNIBEES (não é vendida pelo canal/OTA) — achado ao vivo em 2026-08-24,
+# valores confirmados pelo usuário no mesmo dia (ver
+# automacao_conferencia/comparador.py::_campos_batem). Sem esse campo (ou
+# com valor 0), o comparador não tolera essa diferença e marca "valor" como
+# divergente pra toda reserva desse hotel. Varia por hotel.
+#
+# "Tri Hotel Criciuma" (base, sem Executive/Premium) foi removido desta
+# lista em 2026-08-28, pedido do usuário: não faz mais parte da rede.
+#
+# Para incluir/remover um hotel do monitoramento, basta editar esta lista —
+# nenhuma alteração de código é necessária.
+# =============================================================================
+
+# "Tri Hotel Lago Gramado" removido em 2026-11-04 (pedido do usuário): saiu
+# do HITS (a coleta das 13:45 não achou mais o cartão do hotel) e vinha com
+# 0% em todas as noites. Com ele sai também a cidade Gramado do Rate Shopping.
+hoteis:
+  # --- Rio Grande do Sul ---
+  - nome: "Tri Hotel Antonio Prado"
+    codigo: ""
+    cidade: "Antônio Prado"
+    estado: "RS"
+    taxa_estacionamento_diaria: 10.00
+  - nome: "Tri Hotel Bento Gonçalves"
+    codigo: ""
+    cidade: "Bento Gonçalves"
+    estado: "RS"
+    taxa_estacionamento_diaria: 15.00
+  - nome: "Tri Hotel Vittoria Bento"
+    codigo: ""
+    cidade: "Bento Gonçalves"
+    estado: "RS"
+    taxa_estacionamento_diaria: 20.00
+  - nome: "Tri Hotel Canela"
+    codigo: ""
+    cidade: "Canela"
+    estado: "RS"
+    taxa_estacionamento_diaria: 10.00
+  - nome: "Tri Hotel Executive Caxias"
+    codigo: ""
+    cidade: "Caxias do Sul"
+    estado: "RS"
+    taxa_estacionamento_diaria: 20.00
+  - nome: "Tri Hotel & Flat Caxias"
+    codigo: ""
+    cidade: "Caxias do Sul"
+    estado: "RS"
+    taxa_estacionamento_diaria: 15.00
+  - nome: "Tri Hotel Smart Caxias"
+    codigo: ""
+    cidade: "Caxias do Sul"
+    estado: "RS"
+    taxa_estacionamento_diaria: 10.00
+  - nome: "Tri Hotel Executive Lajeado"
+    codigo: ""
+    cidade: "Lajeado"
+    estado: "RS"
+    taxa_estacionamento_diaria: 15.00
+  - nome: "Tri Hotel Lajeado"
+    codigo: ""
+    cidade: "Lajeado"
+    estado: "RS"
+    taxa_estacionamento_diaria: 10.00
+  - nome: "Tri Hotel Executive Osorio"
+    codigo: ""
+    cidade: "Osório"
+    estado: "RS"
+    taxa_estacionamento_diaria: 15.00
+  - nome: "Tri Hotel Executive Santa Maria"
+    codigo: ""
+    cidade: "Santa Maria"
+    estado: "RS"
+    taxa_estacionamento_diaria: 25.00
+  - nome: "Tri Hotel Smart Santa Maria"
+    codigo: ""
+    cidade: "Santa Maria"
+    estado: "RS"
+    taxa_estacionamento_diaria: 25.00
+
+  # --- Santa Catarina ---
+  - nome: "Tri Hotel Executive Brusque"
+    codigo: ""
+    cidade: "Brusque"
+    estado: "SC"
+    taxa_estacionamento_diaria: 20.00
+  - nome: "Tri Hotel Chapecó"
+    codigo: ""
+    cidade: "Chapecó"
+    estado: "SC"
+    taxa_estacionamento_diaria: 15.00
+  - nome: "Tri Hotel Centro Chapeco"
+    codigo: ""
+    cidade: "Chapecó"
+    estado: "SC"
+    taxa_estacionamento_diaria: 10.00
+  - nome: "Tri Hotel Smart Chapecó"
+    codigo: ""
+    cidade: "Chapecó"
+    estado: "SC"
+    taxa_estacionamento_diaria: 10.00
+  - nome: "Tri Hotel Executive Criciuma"
+    codigo: ""
+    cidade: "Criciúma"
+    estado: "SC"
+    taxa_estacionamento_diaria: 15.00
+  - nome: "Tri Hotel Premium Criciuma"
+    codigo: ""
+    cidade: "Criciúma"
+    estado: "SC"
+    taxa_estacionamento_diaria: 20.00
+  - nome: "Tri Hotel Florianopolis"
+    codigo: ""
+    cidade: "Florianópolis"
+    estado: "SC"
+    taxa_estacionamento_diaria: 10.00
+  - nome: "Tri Hotel Premium Itapema"
+    codigo: ""
+    cidade: "Itapema"
+    estado: "SC"
+    taxa_estacionamento_diaria: 25.00
+  - nome: "Tri Hotel São João Batista"
+    codigo: ""
+    cidade: "São João Batista"
+    estado: "SC"
+    taxa_estacionamento_diaria: 15.00
+  - nome: "Tri Hotel Xanxere"
+    codigo: ""
+    cidade: "Xanxerê"
+    estado: "SC"
+    taxa_estacionamento_diaria: 10.00
+
+  # --- São Paulo ---
+  - nome: "Tri Hotel Praia Grande"
+    codigo: ""
+    cidade: "Praia Grande"
+    estado: "SP"
+    taxa_estacionamento_diaria: 15.00

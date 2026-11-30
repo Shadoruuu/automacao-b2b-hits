@@ -1,0 +1,62 @@
+# Histórico de aprendizado
+
+## 2026-11-30 — Base documental inicial
+- Fonte: pedido do projeto e `HITS_MIGRATION.md` do piloto de Governança.
+- Aprendido: piloto usa Python/Playwright/Chromium; separa configuração, autenticação, navegação, leitura e persistência; mantém credenciais fora do código; sanitiza erros; lê cartões visíveis e rejeita estados incompletos/conflitantes.
+- Limites: login, seleção de hotel e hosts foram observados no contexto do piloto e precisam ser reconfirmados. Menus/seletores de Governança, esquema SQLite e semântica da fila são exclusivos daquele piloto até evidência em contrário.
+- Reservas: nenhum procedimento, campo ou seletor foi observado. Sem implementação de escrita.
+- Decisão: iniciar documentação independente em `docs/HITS/`; não copiar código ou banco do projeto Governança.
+
+## 2026-11-30 — Integração do mapeamento de inserção
+- Fonte: `mapeamento-hits-insercao/LEIA-ME.md`, `config/selectors.yaml`, `config/campos.yaml`, `codigo/reserva.py`, `codigo/sistema_reservas.py`, `codigo/main.py` e `codigo/hits_api.py`.
+- A fonte declara que navegação, seletores e comportamentos foram mapeados ao vivo entre julho e novembro de 2026. Registrados como OBSERVADOS segundo a origem; ainda não testados/validados neste projeto.
+- Aprendido: caminho Reserva → Reservas; prevenção pelo Localizador do canal; contato, busca de disponibilidade, tarifa/categoria, apartamento e leitura de voucher; correções posteriores de diária, observação e gestor de canal.
+- A referência relata possível diária inicial de BRL 0,00 e correção posterior. Mantido como risco de alta prioridade para reconfirmação, não como comportamento garantido.
+- Registrado o inventário de campos de e-mail e seletores HITS. Obrigatoriedade do parser não equivale a obrigatoriedade no formulário.
+- Alteracoes observadas segundo a fonte: valor de diaria, observacao e contato; datas, ocupacao e categoria sem fluxo de edicao confirmado. O cancelamento foi observado em testes, mas o motivo e o fluxo final ainda precisam de mapeamento.
+- Divergência registrada: domínio/login do piloto Governança versus SSO do mapeamento de inserção; não presumir que sejam o mesmo tenant ou fluxo.
+- API descrita em `hits_api.py` é interna ao aplicativo e usa cabeçalhos de autorização. Não se presume autorização para reutilização; manter cabeçalhos como segredos e preferir API oficialmente documentada.
+- Decisão: manter o diretório fonte como referência; não executar/importar código, não copiar banco ou regras comerciais e não realizar escrita.
+
+## 2026-11-30 — Acesso visual de leitura ao HITS
+- Com o link fornecido pelo usuário, o login foi concluído e a conta apresentou a tela “Select brand”; não foi necessário tratar CAPTCHA ou MFA.
+- Inventário visível da conta: 24 unidades. Foi percorrida uma unidade por vez usando o cartão da unidade, menu Reserva → Reservas, abertura do primeiro registro visível e rolagem até a área/controle de Observações.
+- Em todos os 24 casos o controle de observação foi alcançado. Não foi digitado texto, aberto formulário de observação, acionado salvar, nem executada alteração/cancelamento/pagamento.
+- Nenhum nome/dado de hóspede ou conteúdo de observação foi registrado. A janela ficou aberta na última unidade para acompanhamento.
+- Divergência: o catálogo `config/hoteis_rede.yaml` da referência tinha 23 unidades; a conta exibiu também “TRI HOTEL GUAIBA”. Registrar como divergência observada, não atualizar o catálogo fonte automaticamente.
+- A navegação confirma ao vivo, neste acesso, o domínio `trihoteis.hitspms.net` com login redirecionado a `login.hitspms.net`, menu “Reserva” → “Reservas”, cartão `.card-property`, controle de troca `.my-hotels`, botão `#btn_new_reservation`, ações de registro `btn_edit_*` e controle `#btn_addNote_reservation`/seção `.accordeon-notes`.
+- Estado: OBSERVADO em sessão visual nesta data; não houve validação de regra operacional nem escrita em reserva.
+
+## 2026-11-30 — Tentativa autorizada de reserva exemplo (resultado inconclusivo)
+- Escopo solicitado: TRI HOTEL ANTONIO PRADO, empresa indicada pelo usuário, hóspede/celular genéricos, data genérica e tarifa zero.
+- A busca da interface apresentou a categoria básica LUXO CA, tarifa exibida BRL 0,00 e disponibilidade; a seleção de empresa e os dados temporários do formulário foram aceitos.
+- Após selecionar um apartamento e clicar no controle de confirmação do apartamento, a aplicação permaneceu em `#/reservations/create`; nenhum voucher ficou visível dentro do tempo de espera.
+- Não repetir o fluxo automaticamente. A persistência precisa ser verificada primeiro na listagem; não é possível afirmar, apenas pela rota, se houve gravação ou se ficou um rascunho/formulário.
+- Nenhuma captura ou informação pessoal foi registrada. O navegador foi mantido aberto nessa tela para revisão visual; nenhuma outra ação será executada enquanto o estado não for esclarecido.
+- Resultado: **VOUCHER NÃO CONFIRMADO**; escrita/persistência **INCERTA**.
+
+## 2026-11-30 — Resolução da tentativa exemplo
+- Na revisão posterior, a tela de edição do HITS exibiu uma reserva criada para TRI HOTEL ANTONIO PRADO, com voucher **761694**, 1 apartamento, 1 adulto e valores BRL 0,00.
+- O campo Empresa da reserva ficou associado a TRI HOTEL ANTONIO PRADO. A área de contato mostra apenas os dados genéricos de teste usados nesta operação.
+- A incerteza registrada na tentativa anterior foi resolvida: o voucher aparece na tela `/reservations/761694/edit`. Não foi feita nova gravação após essa verificação.
+
+## 2026-11-30 — Segunda reserva exemplo
+- Criada outra reserva de teste no TRI HOTEL ANTONIO PRADO com empresa associada pela sugestão de autocomplete do próprio campo (`.auto-complete-results` → `li.auto-complete-item`), sem usar o seletor de troca de hotel.
+- A categoria básica apareceu como “LUXO CA”; a arrumação Casal foi selecionada dentro desse bloco.
+- HITS exibiu o voucher **761706** e a diária total permaneceu em BRL 0,00.
+- Operação feita diretamente pela automação do navegador; nenhuma captura da área de trabalho foi usada.
+
+## Cancelamento - evidencia atualizada em 2026-11-30
+- A afirmacao anterior de que nao havia dialogo nem motivo estava incorreta.
+- Captura de tela enviada pelo usuario mostrou o campo "Motivo do cancelamento" com uma lista de opcoes (incluindo ALTERACAO, CANCELOU A RESERVA, CARTAO INVALIDO, DUPLICIDADE e NO SHOW).
+- O usuario confirmou que os vouchers de teste 761706 e 761757 foram cancelados. Para 761757, a automacao ainda lia Confirmada antes da acao manual do usuario.
+- Nao ha verificacao independente de que o motivo seja obrigatorio nem de qual botao confirma a selecao. Nao generalizar sem observar o fluxo completo.
+
+## 2026-11-30 - Third test reservation and user-reported cancellation
+- Created test reservation voucher **761757** at TRI HOTEL ANTONIO PRADO, company TRI HOTEL ANTONIO PRADO, 1 room, 1 adult, check-in 15/12/2026, check-out 16/12/2026 and BRL 0.00 rate. Generic test contact.
+- HITS showed the voucher as Confirmada. The automated attempt to activate `#cancelReservation` produced no identifiable application write; a subsequent read still showed Confirmada.
+- The user later reported that the reservation was cancelled. Record the final state as user-reported; no independent reread followed.
+- The user also confirmed that voucher 761706 was manually cancelled in HITS after the first automated attempt had failed.
+
+## Screenshot de cancelamento - complemento do usuario
+A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista de motivos. Registrar o texto e as opcoes observadas, mas nao presumir obrigatoriedade ou resultado final sem acompanhar a confirmacao no HITS.

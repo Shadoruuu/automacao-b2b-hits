@@ -1,0 +1,118 @@
+# =============================================================================
+# Campos extraídos do e-mail de reserva.
+#
+#   obrigatorio: true  -> se o campo não for encontrado, a reserva NÃO é
+#                         cadastrada e uma notificação de erro é enviada.
+#   tipo: data         -> o valor é convertido automaticamente para o formato
+#                         definido em FORMATO_DATA_SISTEMA (.env). Aceita tanto
+#                         datas numéricas (05/08/2026) quanto por extenso em
+#                         português (23 de Julho de 2026, como na Coobrastur)
+#                         — ver _normalizar_data em parser/extractor.py.
+#   padroes:           -> expressões regulares testadas em ordem; o primeiro
+#                         grupo de captura (...) é o valor extraído. Os rótulos
+#                         toleram espaço opcional antes dos dois-pontos (ex.:
+#                         "Nome do hóspede :" e "Nome do hóspede:" batem igual).
+#
+# Para adicionar um campo novo: crie a entrada aqui e o seletor correspondente
+# em selectors.yaml (seção formulario.campos). Nada mais precisa mudar.
+# Teste os padrões sem tocar no e-mail real com:
+#   python testar_extracao.py exemplos/email_exemplo.txt
+#   python testar_extracao.py exemplos/email_exemplo_coobrastur.txt
+# =============================================================================
+campos:
+  numero_reserva:
+    obrigatorio: false
+    padroes:
+      - 'N[úu]mero da reserva\s*:\s*(.+)'
+      - 'Reserva\s*(?:n[ºo°.]*)?\s*[:#]\s*(\S+)'
+      - 'Localizador\s*:\s*(\S+)'
+
+  nome_hospede:
+    obrigatorio: true
+    padroes:
+      - 'Nome do h[óo]spede\s*:\s*(.+)'
+      - 'H[óo]spede\s*:\s*(.+)'
+      - 'Nome\s*:\s*(.+)'
+
+  email_hospede:
+    obrigatorio: false
+    padroes:
+      - 'E-?mail do h[óo]spede\s*:\s*(.+)'
+      - 'E-?mail\s*:\s*(.+)'
+
+  celular_hospede:
+    obrigatorio: false
+    padroes:
+      - 'Telefone do h[óo]spede\s*:\s*(.+)'
+      - 'Celular do h[óo]spede\s*:\s*(.+)'
+      - 'Telefone\s*:\s*(.+)'
+      - 'Celular\s*:\s*(.+)'
+
+  hotel:
+    obrigatorio: true
+    padroes:
+      - 'Hotel\s*:\s*(.+)'
+      - 'Unidade\s*:\s*(.+)'
+      # As confirmações da Coobrastur não rotulam o hotel com "Hotel:" — o
+      # nome vem como título, na linha antes de "CONFIRMAÇÃO DE RESERVA":
+      - '^(.+?)\s*\n+\s*CONFIRMA[ÇC][ÃA]O DE RESERVA'
+
+  data_entrada:
+    obrigatorio: true
+    tipo: data
+    padroes:
+      - 'Data de entrada\s*:\s*([\d/.\-]+)'
+      - 'Check[\s-]?in\s*:\s*([\d/.\-]+)'
+      - 'Entrada\s*:\s*([\d/.\-]+)'
+      # Formato por extenso da Coobrastur: "Quinta-Feira, 23 de Julho de 2026"
+      - 'Data de entrada\s*:\s*(?:[^,\n]+,\s*)?(\d{1,2}\s+de\s+[A-Za-zçÇ]+\s+de\s+\d{4})'
+
+  data_saida:
+    obrigatorio: true
+    tipo: data
+    padroes:
+      - 'Data de sa[íi]da\s*:\s*([\d/.\-]+)'
+      - 'Check[\s-]?out\s*:\s*([\d/.\-]+)'
+      - 'Sa[íi]da\s*:\s*([\d/.\-]+)'
+      - 'Data de sa[íi]da\s*:\s*(?:[^,\n]+,\s*)?(\d{1,2}\s+de\s+[A-Za-zçÇ]+\s+de\s+\d{4})'
+
+  qtd_hospedes:
+    obrigatorio: true
+    padroes:
+      - 'Quantidade de h[óo]spedes\s*:\s*(\d+)'
+      - '(?:N[ºo°.]|Qtd\.?)\s*(?:de\s*)?h[óo]spedes\s*:\s*(\d+)'
+      - 'H[óo]spedes\s*:\s*(\d+)'
+      # A Coobrastur informa adultos e crianças separados; usamos os adultos.
+      - 'N[úu]mero de adultos\s*:\s*(\d+)'
+
+  tipo_quarto:
+    obrigatorio: true
+    padroes:
+      - 'Tipo de quarto\s*:\s*(.+)'
+      - 'Acomoda[çc][ãa]o\s*:\s*(.+)'
+      - 'Quarto\s*:\s*(.+)'
+
+  valor:
+    obrigatorio: true
+    padroes:
+      - 'Valor(?:\s+total)?\s*:\s*R?\$?\s*([\d.,]+)'
+      # A Coobrastur não usa a palavra "Valor", só "Total :"
+      - 'Total\s*:\s*R?\$?\s*([\d.,]+)'
+
+  agencia:
+    obrigatorio: false
+    padroes:
+      - 'Ag[êe]ncia\s*:\s*(.+)'
+      - 'Canal\s*:\s*(.+)'
+
+  forma_pagamento:
+    obrigatorio: false
+    padroes:
+      - 'Forma de pagamento\s*:\s*(.+)'
+      - 'Pagamento\s*:\s*(.+)'
+
+  observacoes:
+    obrigatorio: false
+    padroes:
+      - 'Observa[çc][õo]es?\s*:\s*(.+)'
+      - 'Obs\.?\s*:\s*(.+)'

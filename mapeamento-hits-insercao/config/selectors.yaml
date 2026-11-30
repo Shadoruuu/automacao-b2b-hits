@@ -1,0 +1,199 @@
+# =============================================================================
+# Seletores reais do sistema HITS PMS (appsistemas), usado por todas as
+# propriedades Tri Hotéis/Coobrastur. Mapeados ao vivo em 2026-07-25 (login de
+# teste em TRI HOTEL CANELA e TRI HOTEL SMART CAXIAS) — não são placeholders.
+#
+# Estes IDs são do próprio HITS PMS e não mudam de hotel para hotel (só a
+# conta logada muda, o que já implica o hotel certo). Templates com chaves
+# ({voucher}, {apto}) são preenchidos em tempo de execução pelo código em
+# web/sistema_reservas.py via .format(...).
+# =============================================================================
+
+login:
+  seletor_usuario: "#Email"
+  seletor_senha: "#Password"
+  # A página de login (via link OAuth susceptor.apphotel.one) é uma landing
+  # page de marketing com vários outros botões type=submit ("Seja
+  # embaixador", "Send", "Ok"...) — precisa do texto pra não ser ambíguo.
+  seletor_botao: "button[type='submit']:has-text('Login')"
+  # Ícone de menu (▤), só existe depois do login — usado também como 1º passo
+  # de navegação.
+  seletor_pos_login: "role=link[name='menu']"
+
+navegacao:
+  # Da tela inicial até a LISTAGEM de reservas: menu -> "Reserva" (abre
+  # submenu) -> "Reservas". O DOM duplica esses textos para layouts
+  # mobile/desktop (elementos ocultos); por isso os cliques em texto usam
+  # correspondência exata + filtro de visibilidade (_clicar_texto_visivel),
+  # não um seletor "text=" comum — um `.first` ingênuo pode pegar a cópia
+  # oculta e travar num "element is not visible".
+  seletor_menu: "role=link[name='menu']"
+  texto_submenu_reserva: "Reserva"
+  texto_item_reservas: "Reservas"
+  # A partir da listagem, abre o formulário de nova reserva.
+  botao_nova_reserva: "#btn_new_reservation"
+
+contato:
+  nome: "#reservationContactName"
+  email: "#notAutoreservationFirstContact"
+  celular: "#notAutoreservationCellPhone"
+  empresa_input: "#Company"
+  empresa_botao_limpar: "#btn_clearCompany_company"
+  # Texto digitado no campo Empresa para abrir a lista de sugestões:
+  empresa_texto_busca: "coobrastur"
+  # Selecionar de verdade a sugestão (não só digitar) preenche CNPJ e também
+  # auto-popula Segmento/Canal de origem como "Clube de Férias":
+  empresa_sugestao_texto: "COOBRASTUR VIAGENS E TURISMO LTDA"
+
+busca_apartamento:
+  checkin: "#input_checkIn_roomSearch"
+  noites: "#Nights"
+  checkout: "#input_checkOut_roomSearch"  # recalculado automaticamente, não preencher
+  qtd_quartos: "#rQtdRooms"
+  adultos: "#rPaxQty"
+  criancas: "#rChd"
+  # Um campo de idade por criança (número, obrigatório, nasce com 0): aparece
+  # ao mudar #rChd. Mapeado ao vivo em 2026-11-26 (Vittoria Bento).
+  idade_crianca: "#rChdAge{n}"
+  botao_buscar: "#reservationDatesSearch"
+
+resultado_categoria:
+  # Cada categoria retornada pela busca é um bloco com esta classe:
+  bloco: ".reservation-detail-room-type-main-style-2"
+  # Clicar no texto do preço ("A partir de / BRL X,00") dentro do bloco expande a tarifa:
+  preco_texto: "text=BRL"
+  # <select> de Arrumação: só o da categoria EXPANDIDA existe/fica visível
+  # (HITS mudou em 2026-11-23). O código usa "select:visible".last. Antes:
+  # options variam por categoria: CASAL/SINGLE, TWIN/SINGLE, etc.). O código
+  # usa só "select" escopado ao bloco + force=True: o ":visible" rejeitava o
+  # elemento real (provável widget de select customizado, testado ao vivo em
+  # 2026-07-25 no TRI HOTEL SMART CAXIAS).
+  # Ícone "done" que confirma a tarifa/arrumação escolhida (sufixo numérico é
+  # id interno do resultado da busca, não o voucher). Só a tarifa expandida
+  # no momento tem o botão visível — as demais categorias têm o mesmo botão
+  # oculto no DOM, por isso o ":visible" é necessário:
+  botao_confirmar_tarifa: "button[id^='btn_selectRatePlan_']:visible"
+
+modal_apartamento:
+  # Um botão por apartamento disponível, ex.: btn_selectRoom_0309
+  botao_selecionar_apto_template: "button#btn_selectRoom_{apto}"
+  # Quando não se sabe o número do apto de antemão, usar o primeiro visível:
+  botao_selecionar_apto_qualquer: "button[id^='btn_selectRoom_']"
+  botao_confirmar: "#btn_save_selectUpdateRoom"
+
+modal_atualizacao_diaria:
+  # O modal que aparece durante a CRIAÇÃO (logo após confirmar o
+  # apartamento) se autoconfirma sozinho rápido demais pra dar tempo de
+  # preencher — a reserva sempre nasce com BRL 0,00 por diária (achado ao
+  # vivo em 2026-07-27, vouchers 675749 e 675763). O valor certo é aplicado
+  # na CORREÇÃO (corrigir_reserva), reabrindo o mesmo modal pelo botão
+  # "Atualizar valor de diária" do card do apartamento — aí sim ele fica
+  # aberto esperando preenchimento manual (mesmo achado ao vivo, voucher
+  # 675763; sufixo numérico do botão é id interno do card, não o voucher).
+  botao_reabrir: "button[id^='btn_editDailyRate_card_']"
+  # Um campo por diária, indexado por noite (_0, _1, _2...). Campo real
+  # (HTML enviado pelo usuário em 2026-07-27):
+  # <input id="input_dailyRateValue_0" ng-model="rate.ValueNoFee" ...>.
+  input_template: "#input_dailyRateValue_{indice}"
+  botao_confirmar: "#btn_confirm_editDailyRate"
+  # Depois de confirmar, aparece um popup "Deseja atualizar os dias
+  # seguintes com o(s) novo(s) valor(res)?" (Sim/Não) — sem id fixo
+  # (achado ao vivo em 2026-07-27, voucher 675766), por isso o código
+  # clica no texto "Não" via _clicar_texto_visivel em vez de um seletor
+  # fixo aqui.
+
+# Tela "Pagamento" (abrir conta/check-in) que pode aparecer após criar a
+# reserva e/ou ao reabrir um voucher. NUNCA preencher nada nela — só fechar
+# (confirmado pelo usuário: essa ação está ligada a abrir conta e fazer
+# check-in, o que esta automação não está autorizada a fazer).
+pagamento:
+  botao_cancelar: "#btn_cancel_payment"
+
+busca_localizador_canal:
+  # Antes de criar QUALQUER reserva, o robô pesquisa se o Localizador do
+  # Canal (número da reserva Coobrastur) já existe em outra reserva no
+  # sistema — o HITS PMS não permite duas reservas com o mesmo Canal de
+  # Vendas + Localizador (ver modal_atualizacao_diaria/gestor_canal) e
+  # rejeita silenciosamente se tentar (achado ao vivo em 2026-07-27,
+  # popup "Canal de vendas já existe na reserva X"). O filtro
+  # "Localizador do canal" fica escondido atrás do link "Mais" na barra de
+  # filtros da listagem de reservas; reaproveita o mesmo campo "Pesquisar
+  # por..." e botão "check" do padrão de busca_voucher. O contador
+  # "N registro(s)" no rodapé da grade diz se já existe (N > 0) ou não.
+  texto_filtro_mais: "Mais"
+  texto_filtro_localizador: "Localizador do canal"
+  texto_confirmar_busca: "check"
+
+busca_voucher:
+  # A partir da listagem de reservas (navegacao.seletor_menu + textos acima).
+  # "Status (Confirmada)" também é clicado via _clicar_texto_visivel (mesmo
+  # motivo dos itens de menu — testado e confirmado ao vivo em 2026-07-24).
+  texto_filtro_status: "Status (Confirmada)"
+  filtro_selecionar_todos: "#btn_selectAllNoSearch_selectionFilter"
+  filtro_aplicar: "#btn_apply_searchFiltersModal"
+  # Chip do filtro de Check-in: sem id confirmado, mas logo após aplicar o
+  # filtro de Status é o ÚNICO "x" visível na tela — clicar no primeiro "x"
+  # visível remove exatamente esse chip (abordagem testada ao vivo).
+  texto_botao_remover_chip: "x"
+  texto_filtro_voucher: "Voucher"
+  campo_busca_voucher: "input[placeholder='Pesquisar por...']"
+  # Confirma a busca do voucher: tenta o ícone "check" por texto: se não
+  # achar, cai pra Enter no próprio campo (fallback testado ao vivo).
+  texto_confirmar_busca_voucher: "check"
+  # Grid virtualizado (ui-grid) — não tem <tr> real, os ícones de ação de
+  # cada linha têm id previsível:
+  botao_editar_template: "#btn_edit_{voucher}"
+  # Fecha a aba "reservas" no topo ao final da correção (sempre feito no
+  # tutorial real, antes de anotar o voucher):
+  botao_fechar_aba: "li.close-tabs a.material-icons"
+
+observacoes:
+  botao_adicionar: "#btn_addNote_reservation"
+  tipo_select: "#modalNotesNoteType"
+  tipo_label_observacao_recepcao: "Observação Recepção"
+  texto: "#modalNotesNote"
+  # Sem id fixo — localizado pelo próprio ng-click (atributo HTML real, CSS válido):
+  botao_confirmar: "button[ng-click='cardNoteConfirm(note)']"
+  # Cartões das observações já gravadas na reserva (seção "Observações") e o
+  # lápis de editar de cada um — mapeados no ensaio ao vivo de 2026-11-10
+  # (voucher 747831): o lápis abre o MESMO modal acima, já preenchido.
+  cartao: ".accordeon-notes [ng-repeat='item in listCardNote']"
+  cartao_tipo: "[ng-bind='item.NoteTypeName']"
+  cartao_texto: "[ng-bind='item.Note']"
+  cartao_botao_editar: "button[ng-click^='modalNotes(item']"
+  # Lixeira do cartão: abre a pergunta "Realmente deseja excluir a
+  # observação da reserva?" com Não/Sim (ensaio ao vivo de 2026-11-10,
+  # voucher 747682 — Escape cancela).
+  cartao_botao_excluir: "button[ng-click^='cardNoteDelete']"
+  dialogo_confirmacao: ".modal.fade:visible, .swal2-popup:visible, .sweet-alert:visible, [role=dialog]:visible"
+  texto_pergunta_exclusao: "Realmente deseja excluir"
+  texto_confirmar_exclusao: "Sim"
+
+# Contato da reserva JÁ CRIADA (Cobranças da Central, 2026-11-30) — mapeado
+# ao vivo no voucher 760021 (Antonio Prado) sem salvar: o lápis libera
+# e-mail, celular e telefone (o nome continua travado); "done" grava,
+# o "x" (abandonContact) descarta.
+contato_edicao:
+  botao_editar: "#btn_edit_reservationContact"
+  email: "#notAutoreservationFirstContact"
+  celular: "#notAutoreservationCellPhone"
+  telefone: "#notAutoreservationSecondContact"
+  botao_salvar: "#btn_save_reservationContact"
+  botao_descartar: "#abandonContact"
+
+gestor_canal:
+  localizador_canal: "#ChannelLocator"
+  canal_vendas: "#SalesChannel"
+  botao_editar: "#btn_edit_channelManager"
+  botao_salvar: "#btn_save_channelManager"
+
+detalhe_apartamento:
+  # Card com o resumo do apartamento reservado (categoria, período,
+  # ocupação, valor, status) — aparece na tela de edição de uma reserva já
+  # existente, na seção "Apartamentos Agrupados", abaixo do card de
+  # Contato. Sem id fixo por categoria (o id embute o código da categoria,
+  # ex. "cardRoomTypeCALX0"), por isso o prefixo genérico. O texto interno
+  # não tem sub-seletores por campo (mistura ícones de fonte com texto) —
+  # o código lê inner_text() do card inteiro e extrai por regex. Achado ao
+  # vivo em 2026-08-01 (voucher 680346, TRI HOTEL SMART CAXIAS).
+  card: "[id^='cardRoomType']"
