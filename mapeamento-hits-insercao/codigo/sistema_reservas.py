@@ -18,6 +18,7 @@ import re
 from difflib import SequenceMatcher
 import unicodedata
 from datetime import datetime
+from pathlib import Path
 
 from nucleo.config import settings
 from automacao_insercao.parser.reserva import Reserva
@@ -609,8 +610,10 @@ class SistemaReservas:
                 self._corrigir_valor_diaria(reserva)
             else:
                 self.valor_diaria = None
+            self._remover_taxa_estacionamento_se_vinculada()
             self._adicionar_observacao(reserva, usou_fallback_luxo, motivo, usou_fallback_twin, com_valor=com_valor)
             self._editar_gestor_canal(reserva)
+            self._anexar_pdf_b2b_se_disponivel(reserva)
             try:
                 self._fechar_aba()
             except Exception:
@@ -1363,6 +1366,152 @@ class SistemaReservas:
         botao = settings.SELETORES["pagamento"]["botao_cancelar"]
         if self._visivel(botao, timeout=3000):
             self._pagina.click(botao)
+
+    def _remover_taxa_estacionamento_se_vinculada(self) -> None:
+        """Remove somente um item HITS identificado como taxa de estacionamento.
+
+        Texto livre da reserva (incluindo a observação ``ESTACIONAMENTO COM
+        CUSTO``) nunca é tratado como taxa. Se a linha ou a confirmação não
+        puderem ser associadas sem ambiguidade ao item, interrompe a correção
+        para revisão humana.
+        """
+        from playwright.sync_api import TimeoutError as TimeoutPlaywright
+
+        cfg = settings.SELETORES["taxa_estacionamento"]
+        padrao_rotulo = re.compile(
+            r"^(?:(?:taxa|tarifa)\s+(?:de\s+)?estacionamento|estacionamento)"
+            r"(?:\s+(?:diaria|diario))?(?:\s*[-:]?\s*(?:r\$?\s*)?[\d.,]+)?$",
+            re.IGNORECASE,
+        )
+
+        def _normalizar(texto: str) -> str:
+            texto = _sem_acento(re.sub(r"\s+", " ", texto or "")).strip().casefold()
+            return texto
+
+        candidatos = []
+        for elemento in self._pagina.get_by_text(padrao_rotulo).all():
+            texto = elemento.inner_text().strip()
+            if not padrao_rotulo.fullmatch(_normalizar(texto)):
+                continue
+            # Evita contar contêiner e texto filho como duas taxas distintas.
+            tem_filho_igual = elemento.evaluate(
+                "e => Array.from(e.children).some(c => (c.innerText || '').trim() === (e.innerText || '').trim())"
+            )
+            if not tem_filho_igual:
+                candidatos.append(elemento)
+
+        if not candidatos:
+            return
+        if len(candidatos) != 1:
+            raise ErroSistema(
+                "Há mais de um item de estacionamento na reserva; nenhum foi removido automaticamente."
+            )
+
+        item = candidatos[0]
+        controle_remover = None
+        for nivel in range(1, 7):
+            contenedor = item.locator(f"xpath=ancestor::*[{nivel}]")
+            if not contenedor.count():
+                break
+            for controle in contenedor.locator("button:visible, a:visible").all():
+                atributos = controle.evaluate(
+                    "e => [e.innerText, e.title, e.getAttribute('aria-label'), e.getAttribute('ng-click'), e.id].join(' ')"
+                )
+                if re.search(r"(?i)(delete|remove|exclude|excluir|remover|cancelar)", atributos):
+                    controle_remover = controle
+                    break
+            if controle_remover:
+                break
+        if controle_remover is None:
+            raise ErroSistema(
+                "A taxa de estacionamento está vinculada, mas o HITS não apresentou um controle de remoção identificável."
+            )
+
+        controle_remover.click()
+        self._pagina.wait_for_timeout(250)
+        dialogo = self._pagina.locator(cfg["dialogo"]).last
+        if dialogo.count() and dialogo.is_visible():
+            texto_dialogo = _normalizar(dialogo.inner_text())
+            if "estacionamento" not in texto_dialogo:
+                self._pagina.keyboard.press("Escape")
+                raise ErroSistema(
+                    "O HITS pediu confirmação sem identificar a taxa de estacionamento; a remoção foi cancelada."
+                )
+            confirmar = dialogo.get_by_text(re.compile(r"^(sim|excluir|remover)$", re.IGNORECASE)).last
+            if not confirmar.count():
+                self._pagina.keyboard.press("Escape")
+                raise ErroSistema("Não foi possível confirmar a remoção segura da taxa de estacionamento.")
+            confirmar.click()
+        try:
+            item.wait_for(state="detached", timeout=4000)
+        except TimeoutPlaywright as erro:
+            if item.count() and item.is_visible():
+                raise ErroSistema(
+                    "O HITS não confirmou a retirada da taxa de estacionamento; confira a reserva antes de tentar novamente."
+                ) from erro
+        log.info("Taxa de estacionamento vinculada removida da reserva aberta no HITS.")
+
+    def _anexar_pdf_b2b_se_disponivel(self, reserva: Reserva) -> None:
+        """Anexa, pela função Anexos do HITS, o PDF original lido do Outlook B2B."""
+        try:
+            auditoria = reserva.dados.get("auditoria") or {}
+            documento = auditoria.get("documento") or {}
+            if documento.get("origem") != "ANEXO_PDF_OUTLOOK":
+                return
+            caminho_raw = documento.get("conteudo_registrado_em")
+            if not caminho_raw:
+                raise ValueError("arquivo arquivado ausente")
+            caminho = Path(str(caminho_raw)).resolve(strict=True)
+            raiz_dados = (Path(__file__).resolve().parents[2] / "data" / "vouchers").resolve()
+            if not caminho.is_relative_to(raiz_dados) or caminho.suffix.casefold() != ".pdf":
+                raise ValueError("caminho fora da pasta de vouchers")
+            if not caminho.is_file() or caminho.stat().st_size > 15_000_000:
+                raise ValueError("PDF ausente ou maior que 15 MB")
+            nome_original = str(documento.get("nome_original") or caminho.name)
+            nome_original = re.split(r"[/\\]", nome_original)[-1]
+            nome_original = re.sub(r"[^A-Za-z0-9._-]+", "_", nome_original).strip("._") or "voucher.pdf"
+            if not nome_original.lower().endswith(".pdf"):
+                nome_original = "voucher.pdf"
+            arquivo = (caminho, nome_original[:120])
+        except (OSError, ValueError) as erro:
+            raise ErroSistema(f"Não foi possível validar o PDF B2B para anexar ({type(erro).__name__}).") from erro
+        caminho, _nome_original = arquivo
+        localizador = reserva.localizador_canal()
+        prefixo = re.sub(r"[^A-Za-z0-9_-]+", "_", localizador).strip("_") or "reserva"
+        # Nome determinístico para a verificação de idempotência em retries.
+        nome_upload = f"B2B_{prefixo}_voucher.pdf"[:120]
+        cfg = settings.SELETORES["anexos_reserva"]
+        botao = self._pagina.locator(cfg["botao_abrir"])
+        if not botao.count() or not botao.is_visible():
+            raise ErroSistema("A função Anexos do HITS não está disponível nesta reserva.")
+
+        # Em uma nova tentativa, verifica a linha já anexada antes de enviar.
+        botao.click()
+        self._pagina.wait_for_timeout(300)
+        corpo = self._pagina.locator("body").inner_text()
+        if nome_upload in corpo and "Sem dados" not in corpo and "arquivos selecionados" not in corpo:
+            return
+
+        entrada = self._pagina.locator(cfg["input_arquivo"])
+        if not entrada.count() or not entrada.is_visible():
+            raise ErroSistema("A janela Anexos do HITS não apresentou o campo para selecionar o PDF.")
+        entrada.set_input_files({
+            "name": nome_upload,
+            "mimeType": "application/pdf",
+            "buffer": caminho.read_bytes(),
+        })
+        botao_enviar = self._pagina.locator(cfg["botao_enviar"])
+        if not botao_enviar.is_visible() or not botao_enviar.is_enabled():
+            raise ErroSistema("O HITS não habilitou o envio do PDF selecionado.")
+        botao_enviar.click()
+        self._pagina.wait_for_timeout(700)
+        corpo = self._pagina.locator("body").inner_text()
+        salvo = self._pagina.get_by_text("Salvo com sucesso", exact=True).count() > 0
+        if not salvo or nome_upload not in corpo or "arquivos selecionados" in corpo:
+            raise ErroSistema(
+                "O HITS recebeu o PDF B2B, mas não confirmou sua presença na lista de anexos. Confira antes de repetir."
+            )
+        log.info("PDF do voucher B2B anexado à reserva (localizador=%s).", localizador)
 
     def _corrigir_valor_diaria(self, reserva: Reserva) -> None:
         # Reabre o valor da diária (nascido zerado — ver _selecionar_apartamento)

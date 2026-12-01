@@ -14,6 +14,8 @@
 8. Confirmar política para screenshot, logs, dados pessoais, retenção e auditoria.
 9. Confirmar com fornecedor/administrador se leitura via API interna é autorizada; preferir endpoint documentado oficialmente.
 10. Mapear cancelamento apenas se entrar formalmente no escopo e receber aprovação específica.
+11. Revalidar o fluxo `Anexos` em um ambiente de teste isolado para confirmar que os seletores observados (`#input_file_attachment`, `#btn_send_attachment`) e o aviso de sucesso se mantêm no tenant de inserção.
+12. Confirmar o rótulo e o controle de exclusão da taxa de estacionamento nas reservas onde ela estiver vinculada. A remoção automática só age em item com rótulo exato e confirmação que mencione estacionamento; variações permanecem para revisão humana.
 
 O conhecimento de tela mais direto já está documentado em `insercao_reservas.md`, `campos_reservas.md`, `navegacao.md` e `interface.md`; pendências aqui tratam de reconfirmação e regras ainda não fechadas.
 

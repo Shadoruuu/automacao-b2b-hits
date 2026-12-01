@@ -61,7 +61,16 @@ def processar_anexo_pdf(mensagem: MensagemEmail, anexo: AnexoPDF) -> dict:
         ) from None
     if lido.formato != "PDF":
         raise ErroProcessamentoVoucher("O anexo selecionado não contém um PDF válido.")
-    return _extrair_documento(mensagem, documento, lido, origem="ANEXO_PDF_OUTLOOK")
+    dados = _extrair_documento(mensagem, documento, lido, origem="ANEXO_PDF_OUTLOOK")
+    # O arquivo arquivado por hash preserva os bytes lidos do Outlook. Guardamos
+    # também o nome de origem, sanitizado, para que a inserção no HITS possa
+    # anexar o próprio voucher sem reler nem alterar a mensagem do Outlook.
+    nome_original = re.split(r"[/\\]", str(anexo.nome or ""))[-1]
+    nome_original = re.sub(r"[^A-Za-z0-9._-]+", "_", nome_original).strip("._")
+    if not nome_original.lower().endswith(".pdf"):
+        nome_original = "voucher.pdf"
+    dados["auditoria"]["documento"]["nome_original"] = nome_original[:120]
+    return dados
 
 
 def _extrair_documento(mensagem: MensagemEmail, documento, lido, *, origem: str) -> dict:

@@ -23,6 +23,13 @@ Os seletores abaixo estão em `mapeamento-hits-insercao/config/selectors.yaml`, 
 | Observação | `#btn_addNote_reservation`, `#modalNotesNoteType`, `#modalNotesNote`, `button[ng-click='cardNoteConfirm(note)']` | Criar observação |
 | Contato já criado | `#btn_edit_reservationContact`, `#btn_save_reservationContact`, `#abandonContact` | Editar contato ou descartar |
 | Gestor de canal | `#ChannelLocator`, `#SalesChannel`, `#btn_edit_channelManager`, `#btn_save_channelManager` | Localizador e canal de vendas |
+| Anexos da reserva | `#btn_attachments_reservation`, `#input_file_attachment`, `#btn_send_attachment` | Abre Anexos, seleciona o arquivo e confirma pelo botão Anexar; sucesso indicado pelo aviso “Salvo com sucesso” e pela linha do arquivo |
+
+## Novas ações pós-inserção (referência)
+
+- A correção procura uma linha de taxa/tarifa com rótulo exato de estacionamento e só a remove se o controle de exclusão e o diálogo confirmarem o item. Texto em observações, como “ESTACIONAMENTO COM CUSTO”, não é removido.
+- Quando a origem de auditoria é `ANEXO_PDF_OUTLOOK`, o processador B2B guarda o caminho do PDF arquivado e o nome original sanitizado. A inserção tenta anexar esses bytes à reserva e confere o nome na lista do HITS. Erros deixam a reserva criada como sucesso parcial; não devem provocar nova criação.
+- O fluxo de upload foi observado: a janela de anexos lista Nome do arquivo/URL, recebe PDF por `#input_file_attachment` e salva por `#btn_send_attachment`. A implementação falha com erro claro sem o aviso “Salvo com sucesso” e o nome do arquivo na lista.
 
 ## Robustez citada na implementação de origem
 - Textos “Reserva”, “Reservas” e opções de filtros existem também em cópias ocultas; a referência exige exatidão e visibilidade, não `.first` genérico.

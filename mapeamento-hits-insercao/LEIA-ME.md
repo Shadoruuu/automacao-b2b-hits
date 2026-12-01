@@ -11,7 +11,7 @@ São IDs e caminhos reais, não exemplos.
 
 | Arquivo | O que é |
 |---|---|
-| `config/selectors.yaml` | **Todos os seletores de tela da inserção**: login, navegação, formulário de nova reserva, busca de apartamento, categoria, modais, observações, contato e gestor de canal. Cada bloco tem comentários com o que foi descoberto ao vivo. |
+| `config/selectors.yaml` | **Todos os seletores de tela da inserção**: login, navegação, formulário de nova reserva, busca de apartamento, categoria, modais, observações, contato, gestor de canal e anexos. Cada bloco tem comentários com o que foi descoberto ao vivo. |
 | `config/hoteis_rede.yaml` | Nomes das unidades **exatamente como aparecem na tela "Select brand"** do HITS (usados para trocar de hotel). |
 | `config/campos.yaml` | Campos da reserva que o robô espera receber (obrigatórios e opcionais). |
 | `codigo/sistema_reservas.py` | O robô (Playwright, Python) que cria, corrige e anota reservas na tela do HITS. É o arquivo principal. |
@@ -74,6 +74,12 @@ Em qualquer falha, o robô tira uma foto da tela (`capturar_tela`) e lança `Err
   e-mail, celular e telefone (o nome continua travado). Gravar em `#btn_save_reservationContact` ou descartar em `#abandonContact`.
 - **Corrigir o valor depois de criada** (`corrigir_reserva` / `alterar_reserva`). Datas e número de hóspedes **não** têm
   fluxo de edição confirmado depois de criada.
+- **Taxa de estacionamento**: a correção procura somente uma linha de taxa/tarifa com rótulo exato de estacionamento.
+  Não remove texto da Observação. Se houver mais de uma linha, faltar um controle de exclusão reconhecível ou o diálogo
+  não identificar estacionamento, interrompe para conferência em vez de apagar outro item.
+- **Anexo B2B**: se `reserva.dados['auditoria']['documento']` indicar `origem='ANEXO_PDF_OUTLOOK'`, usa o PDF arquivado
+  em `data/vouchers/` pelo processador B2B e o controle `#btn_attachments_reservation`. Confirma a presença do nome do
+  arquivo na lista de anexos; se o controle de upload da versão do HITS não for reconhecido, sinaliza correção parcial.
 
 ## API interna do HITS (`hits_api.py`, leitura)
 

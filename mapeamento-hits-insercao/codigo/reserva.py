@@ -3,17 +3,48 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 from nucleo.config import settings
 
 
 @dataclass
 class Reserva:
-    dados: dict[str, str]
+    dados: dict[str, Any]
     message_id: str = ""
     assunto: str = ""
     remetente: str = ""
+
+    def arquivo_pdf_b2b(self) -> tuple[Path, str] | None:
+        """Retorna o PDF arquivado do anexo Outlook B2B, se a origem for PDF.
+
+        O caminho vem da auditoria do processador de vouchers; PDFs obtidos por
+        link HTTP não são anexados automaticamente à reserva.
+        """
+        auditoria = self.dados.get("auditoria") or {}
+        documento = auditoria.get("documento") or {}
+        if documento.get("origem") != "ANEXO_PDF_OUTLOOK":
+            return None
+
+        caminho_raw = documento.get("conteudo_registrado_em")
+        if not caminho_raw:
+            raise ValueError("O PDF do e-mail B2B não possui arquivo arquivado para anexar.")
+        caminho = Path(str(caminho_raw)).resolve(strict=True)
+        raiz_dados = (Path(__file__).resolve().parents[2] / "data" / "vouchers").resolve()
+        if not caminho.is_relative_to(raiz_dados) or caminho.suffix.casefold() != ".pdf":
+            raise ValueError("O PDF do voucher está fora da pasta de arquivos B2B autorizada.")
+        if not caminho.is_file() or caminho.stat().st_size > 15_000_000:
+            raise ValueError("O PDF do voucher não existe ou excede o limite de 15 MB.")
+
+        nome = str(documento.get("nome_original") or caminho.name)
+        nome = re.split(r"[/\\]", nome)[-1]
+        nome = re.sub(r"[^A-Za-z0-9._-]+", "_", nome).strip("._") or "voucher.pdf"
+        if not nome.lower().endswith(".pdf"):
+            nome = "voucher.pdf"
+        return caminho, nome[:120]
 
     def campos_faltantes(self) -> list[str]:
         return [
