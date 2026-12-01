@@ -29,6 +29,8 @@ No voucher real inicial obtido por HTTP, os rótulos observados incluem “Hósp
 
 - Check-in/check-out são normalizados em ISO e as diárias são calculadas pela diferença entre as datas.
 - Categoria e descrição (por exemplo, metragem) ficam separados do tipo original do apartamento. Código como `SGL` é preservado sem converter em configuração de camas.
+- A seção de hóspedes informa quantidade e nomes quando disponíveis. Duas pessoas não implicam automaticamente configuração `CASAL` ou `TWIN`; essa composição só é preenchida se estiver explicitamente indicada no voucher. Sem indicação, continua pendente para conferência.
+- Instruções em despesas autorizadas, itens de faturamento, forma de pagamento e observação são registradas em `pagamento`, sem preencher `hits.observacao_hits`. “Debitar no cartão” classifica como `CV`; “faturado” como `FATURADO` e preserva o CNPJ da empresa; “pagamento direto” como `PAGAMENTO_DIRETO`. Em caso `FATURADO`, `hits.empresa_cnpj` usa o CNPJ sob o rótulo `Empresa`; para as demais modalidades, conserva o CNPJ da agência para conferência.
 - Apenas o rótulo explícito de valor médio/diária preenche `valor_diaria`. Valor total não é dividido nem transformado em diária.
 - CNPJ é normalizado para letras/dígitos e o original permanece em `agencia.cnpj_original`/auditoria. Nome e CNPJ sob faturamento são preservados nesses campos; qualquer CNPJ fora desse contexto não é atribuído automaticamente à agência.
 - E-mails que coincidem com o domínio do remetente do hotel são excluídos do contato da agência. A seleção de e-mail por domínio compatível com nome de faturamento fica registrada como regra de origem; opções sem correspondência permanecem ambíguas.

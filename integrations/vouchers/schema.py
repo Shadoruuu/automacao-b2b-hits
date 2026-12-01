@@ -7,7 +7,7 @@ def novo_voucher(portal: str) -> dict[str, Any]:
     """Cria a estrutura comum, sem preencher campos que não foram observados."""
     return {
         "portal": portal,
-        "hospede": {"nome_principal": None, "demais_hospedes": []},
+        "hospede": {"nome_principal": None, "demais_hospedes": [], "quantidade_hospedes": None},
         "agencia": {
             "nome": None, "email_contato": None, "cnpj": None,
             "cnpj_original": None, "nome_faturamento": None,
@@ -23,6 +23,14 @@ def novo_voucher(portal: str) -> dict[str, Any]:
         "financeiro": {
             "valor_diaria": None, "valor_diaria_original": None, "moeda": None,
             "valor_total": None, "valor_total_original": None, "taxas_adicionais": [],
+        },
+        "pagamento": {
+            "modalidade": None,
+            "empresa_nome": None,
+            "empresa_cnpj": None,
+            "empresa_cnpj_original": None,
+            "instrucoes_cobranca": [],
+            "meio_pagamento_informado": None,
         },
         "reserva": {"localizador": None, "numero_confirmacao": None, "identificador_portal": None, "status_portal": None},
         "hits": {"email_contato_hospede": None, "empresa_cnpj": None, "observacao_hits": None},

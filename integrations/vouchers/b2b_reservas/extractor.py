@@ -125,16 +125,33 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
     emails: list[tuple[str, str, int]] = []
     cnpjs_agencia: list[tuple[str, str, int]] = []
     cnpjs_genericos: list[str] = []
+    cnpjs_empresa: list[tuple[str, str, int]] = []
+    nomes_empresa: list[tuple[str, int]] = []
+    instrucoes_cobranca: list[tuple[str, str, int]] = []
+    composicoes_explicitas: list[tuple[str, str, int]] = []
     contexto = ""
     bloco_hospede = False
+    numero_hospede_atual: int | None = None
+    quantidade_hospedes_explicita: int | None = None
     cabecalho_agencia_aberto = True
 
     for indice, linha in enumerate(linhas, start=1):
         normalizada = _norm(linha)
-        if normalizada.startswith(("hospede ", "guest ")):
+        identificador_hospede = re.match(r"^(?:hospede|guest)\s+(\d+)\b", normalizada)
+        if identificador_hospede:
             bloco_hospede = True
+            numero_hospede_atual = int(identificador_hospede.group(1))
+        elif normalizada in {"hospedes", "guests"}:
+            bloco_hospede = True
+            numero_hospede_atual = None
         elif any(chave in normalizada for chave in ("forma de pagamento", "dados para emissao", "dados para encaminhamento", "reservado por")):
             bloco_hospede = False
+            numero_hospede_atual = None
+        contagem = re.match(r"^hospedes\s*:?\s*(\d+)(?:\s*(?:adt|adultos?|guests?)\b)?\s*$", normalizada)
+        if not contagem:
+            contagem = re.match(r"^(\d+)\s*(?:adt|adultos?|adults?)\b", normalizada)
+        if contagem:
+            quantidade_hospedes_explicita = int(contagem.group(1))
         if normalizada.startswith(("agencia:", "agencia ", "agency:")):
             cabecalho_agencia_aberto = False
 
@@ -151,7 +168,14 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
         if numero_reserva:
             campos.setdefault("numero_confirmacao", []).append((numero_reserva.group(1), linha, indice))
 
-        if normalizada.startswith(("empresa ", "empresa:", "hotel", "emissor:")):
+        if normalizada.startswith(("empresa ", "empresa:")):
+            contexto = "empresa"
+            empresa = re.match(r"(?i)^\s*empresa\s*:\s*(.*)$", linha)
+            if empresa:
+                nome = re.split(r"(?i)\s+cnpj\s*:", empresa.group(1), maxsplit=1)[0].strip(" -:|")
+                if nome:
+                    nomes_empresa.append((nome, indice))
+        elif normalizada.startswith(("hotel", "emissor:")):
             contexto = "outro"
         elif any(chave in normalizada for chave in ("agencia", "agency", "agente")):
             contexto = "agencia"
@@ -162,12 +186,28 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
         if rotulado is None and bloco_hospede and re.match(r"(?i)^\s*nome\s*[:：]", linha):
             valor_nome = re.split(r"[:：]", linha, maxsplit=1)[1].strip()
             if valor_nome:
-                rotulado = ("hospede_principal", valor_nome)
+                campo_nome = "hospede_principal" if numero_hospede_atual in (None, 1) and not campos.get("hospede_principal") else "demais_hospedes"
+                rotulado = (campo_nome, valor_nome)
         if rotulado:
             campo, valor = rotulado
             if campo == "agencia_nome" and bloco_hospede:
                 campo = "hospede_principal"
             campos.setdefault(campo, []).append((valor, linha, indice))
+            if campo in {"tipo_apartamento", "composicao"}:
+                config = re.search(r"(?i)\b(casal|twin)\b", valor)
+                if config:
+                    composicoes_explicitas.append((config.group(1).upper(), linha, indice))
+
+        rotulo_normalizado = _norm(linha.split(":", 1)[0]) if ":" in linha else ""
+        if rotulo_normalizado in {"despesas autorizadas", "itens de faturamento", "observacao", "observacoes", "forma de pagamento"}:
+            valor_instrucao = linha.split(":", 1)[1].strip() if ":" in linha else ""
+            valor_instrucao = re.sub(r"(?i)\btoken\s*:\s*\S+", "[token omitido]", valor_instrucao)
+            if rotulo_normalizado == "itens de faturamento" and re.search(r"(?i)\bexceto\s*$", valor_instrucao):
+                continuacao = linhas[indice].strip() if indice < len(linhas) else ""
+                if continuacao and ":" not in continuacao and len(continuacao) < 100:
+                    valor_instrucao = f"{valor_instrucao} {continuacao}"
+            if valor_instrucao:
+                instrucoes_cobranca.append((rotulo_normalizado, valor_instrucao, indice))
         for email in re.findall(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", linha):
             emails.append((email.casefold(), linha, indice))
         if cabecalho_agencia_aberto and re.search(r"(?i)\b(?:emissor|e-?mail)\b", linha):
@@ -181,7 +221,9 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
         )
         cnpj_textos = [match.group(0) for pattern in cnpj_patterns for match in re.finditer(pattern, linha, re.I)]
         for valor_cnpj in dict.fromkeys(cnpj_textos):
-            if (contexto == "agencia" or "agencia" in normalizada or "agency" in normalizada
+            if contexto == "empresa":
+                cnpjs_empresa.append((valor_cnpj, linha, indice))
+            elif (contexto == "agencia" or "agencia" in normalizada or "agency" in normalizada
                     or "faturamento" in normalizada):
                 cnpjs_agencia.append((valor_cnpj, linha, indice))
             else:
@@ -215,7 +257,10 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
             dados["auditoria"]["opcoes_candidatas"][f"{destino[0]}.{destino[1]}"] = valores
 
     atribuir("hospede_principal", ("hospede", "nome_principal"))
-    atribuir("demais_hospedes", ("hospede", "demais_hospedes"), lambda v: [x.strip() for x in re.split(r"[;,\n]+", v) if x.strip()])
+    outros_hospedes = list(dict.fromkeys(v.strip() for v, _, _ in campos.get("demais_hospedes", []) if v.strip()))
+    dados["hospede"]["demais_hospedes"] = outros_hospedes
+    nomes_encontrados = int(bool(dados["hospede"]["nome_principal"])) + len(outros_hospedes)
+    dados["hospede"]["quantidade_hospedes"] = quantidade_hospedes_explicita or (nomes_encontrados or None)
     atribuir("agencia_nome", ("agencia", "nome"), lambda v: re.split(r"(?i)\s+(?:ponto de venda|cnpj)\s*:", v, maxsplit=1)[0].strip())
     cliente_opcoes = list(dict.fromkeys(v.strip() for v, _, _ in campos.get("cliente_reserva", []) if v.strip()))
     if cliente_opcoes:
@@ -233,6 +278,13 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
             dados["acomodacao"]["descricao_categoria"] = detalhe.group(2).strip() or None
     atribuir("tipo_apartamento", ("acomodacao", "tipo_apartamento"))
     atribuir("composicao", ("acomodacao", "composicao"))
+    configs_unicas = list(dict.fromkeys(valor for valor, _, _ in composicoes_explicitas))
+    if len(configs_unicas) == 1:
+        dados["acomodacao"]["composicao"] = configs_unicas[0]
+        item = next(item for item in composicoes_explicitas if item[0] == configs_unicas[0])
+        fontes["acomodacao.composicao"] = {"linha": item[2], "rotulo": item[1].split(":", 1)[0].strip()}
+    elif len(configs_unicas) > 1:
+        dados["auditoria"]["opcoes_candidatas"]["acomodacao.composicao"] = configs_unicas
     atribuir("quantidade_unidades", ("acomodacao", "quantidade_unidades"), lambda v: int(re.search(r"\d+", v).group()) if re.search(r"\d+", v) else None)
     atribuir("checkin", ("periodo", "checkin"), _data, ("periodo", "checkin_original"))
     atribuir("checkout", ("periodo", "checkout"), _data, ("periodo", "checkout_original"))
@@ -243,6 +295,18 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
     if campos.get("numero_confirmacao"):
         item_confirmacao = campos["numero_confirmacao"][0]
         fontes["reserva.numero_confirmacao"] = {"linha": item_confirmacao[2], "rotulo": "Reserva (status Confirmada)"}
+
+    # Alguns PDFs mostram CASAL/TWIN como valor isolado na área do hotel.
+    for indice, linha in enumerate(linhas):
+        config = _norm(linha)
+        if config in {"casal", "twin"} and "hotel" in _norm(" ".join(linhas[max(0, indice - 4):indice])):
+            composicoes_explicitas.append((config.upper(), linha, indice + 1))
+    configs_unicas = list(dict.fromkeys(valor for valor, _, _ in composicoes_explicitas))
+    if len(configs_unicas) == 1:
+        dados["acomodacao"]["composicao"] = configs_unicas[0]
+    elif len(configs_unicas) > 1:
+        dados["acomodacao"]["composicao"] = None
+        dados["auditoria"]["opcoes_candidatas"]["acomodacao.composicao"] = configs_unicas
 
     # Alguns formatos imprimem a categoria do quarto sem rótulo entre o
     # endereço do hotel e a pensão. Preserva como candidata para conferência.
@@ -318,6 +382,56 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
         dados["auditoria"]["opcoes_candidatas"]["agencia.cnpj"] = cnpjs_agencia_unicos
     elif cnpjs_genericos:
         dados["auditoria"]["opcoes_candidatas"]["agencia.cnpj"] = list(dict.fromkeys(cnpjs_genericos))
+
+    nomes_empresa_unicos = list(dict.fromkeys(nome for nome, _ in nomes_empresa))
+    if len(nomes_empresa_unicos) == 1:
+        dados["pagamento"]["empresa_nome"] = nomes_empresa_unicos[0]
+        fonte_empresa = next(item for item in nomes_empresa if item[0] == nomes_empresa_unicos[0])
+        fontes["pagamento.empresa_nome"] = {"linha": fonte_empresa[1], "rotulo": "Empresa"}
+    elif len(nomes_empresa_unicos) > 1:
+        dados["auditoria"]["opcoes_candidatas"]["pagamento.empresa_nome"] = nomes_empresa_unicos
+
+    cnpjs_empresa_unicos = list(dict.fromkeys(valor for valor, _, _ in cnpjs_empresa))
+    if len(cnpjs_empresa_unicos) == 1:
+        original = cnpjs_empresa_unicos[0]
+        dados["pagamento"]["empresa_cnpj_original"] = original
+        dados["pagamento"]["empresa_cnpj"] = _normalizar_cnpj(original) or original
+        item_empresa = next(item for item in cnpjs_empresa if item[0] == original)
+        fontes["pagamento.empresa_cnpj"] = {"linha": item_empresa[2], "rotulo": "Empresa"}
+    elif len(cnpjs_empresa_unicos) > 1:
+        dados["auditoria"]["opcoes_candidatas"]["pagamento.empresa_cnpj"] = cnpjs_empresa_unicos
+
+    modalidades: list[str] = []
+    textos_instrucao: list[str] = []
+    for rotulo_instrucao, valor_instrucao, linha_instrucao in instrucoes_cobranca:
+        textos_instrucao.append(f"{rotulo_instrucao}: {valor_instrucao}")
+        normal_instrucao = _norm(valor_instrucao)
+        if (re.search(r"\bdebit\w*\b.{0,40}\bcartao\b", normal_instrucao)
+                or "cartao virtual" in normal_instrucao
+                or re.fullmatch(r"cv", normal_instrucao)):
+            modalidades.append("CV")
+        if re.search(r"\bfaturad[oa]\b", normal_instrucao):
+            modalidades.append("FATURADO")
+        if "pagamento direto" in normal_instrucao:
+            modalidades.append("PAGAMENTO_DIRETO")
+        if rotulo_instrucao == "forma de pagamento":
+            dados["pagamento"]["meio_pagamento_informado"] = valor_instrucao
+    dados["pagamento"]["instrucoes_cobranca"] = list(dict.fromkeys(textos_instrucao))
+    modalidades_unicas = list(dict.fromkeys(modalidades))
+    if len(modalidades_unicas) == 1:
+        dados["pagamento"]["modalidade"] = modalidades_unicas[0]
+        fontes["pagamento.modalidade"] = {
+            "regra": {
+                "CV": "voucher orienta debitar no cartão",
+                "FATURADO": "voucher indica faturamento",
+                "PAGAMENTO_DIRETO": "voucher indica pagamento direto na acomodação",
+            }[modalidades_unicas[0]],
+        }
+    elif len(modalidades_unicas) > 1:
+        dados["auditoria"]["opcoes_candidatas"]["pagamento.modalidade"] = modalidades_unicas
+    if dados["pagamento"]["modalidade"] == "FATURADO" and dados["pagamento"]["empresa_cnpj"]:
+        dados["hits"]["empresa_cnpj"] = dados["pagamento"]["empresa_cnpj"]
+        fontes["hits.empresa_cnpj"] = {"regra": "cobranca FATURADO usa CNPJ do bloco Empresa"}
 
     dados["hits"]["email_contato_hospede"] = dados["agencia"]["email_contato"]
     return validar(dados)

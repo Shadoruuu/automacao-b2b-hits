@@ -41,6 +41,17 @@ def validar(dados: dict[str, Any]) -> dict[str, Any]:
     if email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         ambiguos.append("agencia.email_contato (formato inválido; conferência necessária)")
 
+    pagamento = dados.get("pagamento", {})
+    if pagamento.get("instrucoes_cobranca") and not pagamento.get("modalidade"):
+        ambiguos.append("pagamento.modalidade (instrucoes de cobranca requerem conferencia)")
+    if pagamento.get("modalidade") == "FATURADO":
+        cnpj_empresa = pagamento.get("empresa_cnpj")
+        if not cnpj_empresa:
+            ausentes.append("pagamento.empresa_cnpj")
+        elif (len(re.sub(r"[^A-Za-z0-9]", "", cnpj_empresa)) != 14
+              or not re.sub(r"[^A-Za-z0-9]", "", cnpj_empresa)[-2:].isdigit()):
+            ambiguos.append("pagamento.empresa_cnpj (formato invalido; conferencia necessaria)")
+
     checkin, checkout = dados["periodo"].get("checkin"), dados["periodo"].get("checkout")
     if checkin and checkout:
         try:

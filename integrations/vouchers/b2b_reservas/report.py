@@ -33,8 +33,13 @@ def _dados_para_saida(dados: dict[str, Any], revelar: bool) -> dict[str, Any]:
         agencia["email_contato"] = mascarar_email(agencia["email_contato"])
     agencia["cnpj"] = _ocultar_cnpj(agencia.get("cnpj"))
     agencia["cnpj_original"] = _ocultar_cnpj(agencia.get("cnpj_original"))
+    pagamento = saida.get("pagamento", {})
+    if pagamento.get("empresa_nome"):
+        pagamento["empresa_nome"] = mascarar_nome(pagamento["empresa_nome"])
+    pagamento["empresa_cnpj"] = _ocultar_cnpj(pagamento.get("empresa_cnpj"))
+    pagamento["empresa_cnpj_original"] = _ocultar_cnpj(pagamento.get("empresa_cnpj_original"))
     saida["hits"]["email_contato_hospede"] = agencia.get("email_contato")
-    saida["hits"]["empresa_cnpj"] = agencia.get("cnpj")
+    saida["hits"]["empresa_cnpj"] = _ocultar_cnpj(saida["hits"].get("empresa_cnpj"))
     for chave in ("localizador", "numero_confirmacao", "identificador_portal"):
         valor = saida["reserva"].get(chave)
         if valor and len(str(valor)) > 4:
@@ -81,10 +86,11 @@ def imprimir_relatorio(mensagem: MensagemEmail, links_count: int, dados: dict[st
     print("\nHóspede:")
     print(f"  principal: {saida['hospede']['nome_principal']}")
     print(f"  demais: {saida['hospede']['demais_hospedes']}")
+    print(f"  quantidade: {saida['hospede']['quantidade_hospedes']}")
     print("Agência:")
     for campo, valor in saida["agencia"].items():
         print(f"  {campo}: {valor}")
-    for titulo, chave in (("Acomodação", "acomodacao"), ("Período", "periodo"),
+    for titulo, chave in (("Acomodação", "acomodacao"), ("Pagamento e cobranças", "pagamento"), ("Período", "periodo"),
                           ("Financeiro", "financeiro"), ("Identificação da reserva", "reserva"),
                           ("Preparação HITS", "hits")):
         print(f"{titulo}:")
