@@ -13,12 +13,23 @@ Fonte principal: `mapeamento-hits-insercao/LEIA-ME.md`, `config/selectors.yaml`,
 7. Buscar disponibilidade com check-in, noites, quantidade de quartos, adultos e crianças. Check-out é recalculado pelo sistema. Ao informar crianças, surgem campos de idade individuais.
 8. Na lista retornada, expandir a categoria/tarifa desejada e confirmar o plano visível. A referência seleciona entre os resultados da busca.
 9. Selecionar quarto específico ou o primeiro disponível e confirmar o modal.
-10. A fonte relata que, durante a criação, a janela de diária se fecha rapidamente e a reserva pode nascer com BRL 0,00. O robô de referência reabre o editor da diária após a criação e corrige cada noite. É um risco operacional crítico a reconfirmar em ambiente de teste; não presumir que isso é comportamento atual ou correto para todo canal.
+10. A fonte relata que, durante a criação, a janela de diária se fecha rapidamente e a reserva pode nascer com BRL 0,00. O fluxo de referência corrige cada noite imediatamente depois que o voucher é identificado, ainda na mesma página/sessão. A implementação agora confere primeiro a soma dos campos, salva e depois lê o total nos cartões de apartamento; só marca a diária como correta se o valor persistido corresponder ao total esperado. Se não confirmar, registra falha parcial pelo voucher e proíbe recriar automaticamente. O comportamento e os seletores ainda precisam ser revalidados em ambiente de teste.
 11. Se surgir a tela “Pagamento” associada a abrir conta/check-in, a referência apenas fecha o modal (`#btn_cancel_payment`) sem preencher. Esta automação não deve executar check-in ou ação financeira.
-12. Ler o voucher gerado, reabrir a reserva e aplicar correções adicionais: diária (quando aplicável), observação e gestor de canal/localizador. A implementação faz essas etapas após a reserva existir, registrando sucesso parcial se a correção falhar.
+12. Ler e registrar o voucher assim que a reserva existir; então, sem sair da página, aplicar as correções necessárias (diária, observação e gestor de canal/localizador) e reler os cartões da reserva para confirmar o valor persistido. Se qualquer correção falhar, manter o voucher e registrar sucesso parcial; retomar pelo voucher, nunca refazer a criação.
 13. Conferir campos possíveis e registrar resultado. O modelo de origem guarda voucher antes das correções para não recriar reserva caso a etapa posterior falhe.
 
 Este fluxo inclui ações de escrita descritas no material. Sua documentação não autoriza executá-las neste projeto. A criação e correção só poderão ser automatizadas após validação em ambiente seguro, autorização explícita e revisão dos controles.
+
+## Processo recomendado para reduzir risco e tempo
+
+1. Validar o voucher e todos os dados obrigatórios antes de abrir o HITS; qualquer ambiguidade ou ausência bloqueia a gravação.
+2. Abrir uma sessão do HITS e mantê-la durante o lote, confirmando a unidade ativa antes de cada reserva.
+3. Pesquisar o localizador do canal e só então iniciar a criação. Depois da tentativa de confirmação final do apartamento, não repetir a criação automaticamente: um timeout exige buscar a reserva no HITS.
+4. Assim que a URL/voucher da reserva existir, registrar o voucher no controle local e corrigir a diária ainda na mesma tela/sessão. O modal inicial fecha sozinho, então o caminho seguro observado é reabrir o editor da diária.
+5. Conferir a soma das diárias antes do salvamento e reler o total nos cartões após salvar. Só classificar como concluída se a leitura persistida corresponder ao total esperado; caso contrário, manter como pendente pelo voucher, sem recriar.
+6. Aplicar observação e localizador do canal; guardar verificação, status e evidência mínima. Uma falha após criação é sucesso parcial e deve ser retomada pela reserva existente.
+
+Esse caminho evita login e busca adicionais entre criação e correção e impede que uma confirmação lenta gere uma segunda reserva. A verificação de seletores é uma proteção implementada no código, não uma validação ao vivo: antes de produção, executar em ambiente de teste e confirmar o comportamento do modal, do cartão, do total e da resposta final do HITS.
 
 ## Campos observados na interface
 Ver tabela detalhada em `campos_reservas.md`. Em resumo: contato/empresa; busca de estadia e ocupação; categoria/plano de tarifa; apartamento; valor por diária; observação; canal/localizador. A fonte não mapeia uma entrada direta e comprovada para todos os dados extraídos do e-mail (por exemplo, forma de pagamento, tipo de quarto ou agência); alguns são usados em decisões internas e/ou texto de observação.

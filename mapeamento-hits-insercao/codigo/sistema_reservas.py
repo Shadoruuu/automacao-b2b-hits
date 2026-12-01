@@ -496,6 +496,10 @@ class SistemaReservas:
         self.categoria_usada = None
         self.valor_diaria = None
         self.aviso_criancas = None
+        # Depois que o HITS recebe a confirmação do apartamento, a reserva
+        # pode existir mesmo que a navegação/voucher falhe. Não repetir a
+        # criação automaticamente nesse estado incerto.
+        self._confirmacao_criacao_disparada = False
         # Campos sem contrapartida confirmada no sistema (a observação
         # salva é um texto padronizado, não o texto bruto do e-mail; a
         # categoria é decidida pela regra da Coobrastur, não comparável ao
@@ -523,14 +527,33 @@ class SistemaReservas:
             self._selecionar_apartamento()
             self._fechar_modal_pagamento_se_aparecer()
             return self._extrair_voucher()
-        except (ErroTemporario, ErroSistema, ErroValidacao, ErroDuplicado):
+        except ErroTemporario as erro:
+            self.capturar_tela(reserva)
+            if self._confirmacao_criacao_disparada:
+                raise ErroSistema(
+                    "O HITS recebeu a confirmação da criação, mas o resultado não foi confirmado. "
+                    "Consulte a lista pelo localizador/voucher antes de qualquer nova tentativa; "
+                    "a criação não será repetida automaticamente."
+                ) from erro
+            raise
+        except (ErroSistema, ErroValidacao, ErroDuplicado):
             self.capturar_tela(reserva)
             raise
         except TimeoutPlaywright as erro:
             self.capturar_tela(reserva)
+            if self._confirmacao_criacao_disparada:
+                raise ErroSistema(
+                    "Tempo esgotado após confirmar a criação. O resultado é incerto; "
+                    "consulte o HITS antes de tentar novamente."
+                ) from erro
             raise ErroTemporario(f"Tempo esgotado aguardando o sistema: {erro}") from erro
         except ErroPlaywright as erro:
             self.capturar_tela(reserva)
+            if self._confirmacao_criacao_disparada:
+                raise ErroSistema(
+                    "Falha do navegador após confirmar a criação. O resultado é incerto; "
+                    "consulte o HITS antes de tentar novamente."
+                ) from erro
             raise ErroTemporario(f"Falha do navegador: {erro}") from erro
 
     # ------------------------ fluxo de correção -------------------------
@@ -1248,6 +1271,9 @@ class SistemaReservas:
     def _selecionar_apartamento(self) -> None:
         cfg = settings.SELETORES["modal_apartamento"]
         self._pagina.locator(cfg["botao_selecionar_apto_qualquer"]).first.click()
+        # A partir da tentativa do clique, o servidor pode ter gravado mesmo
+        # que o navegador reporte timeout. Tratar como resultado incerto.
+        self._confirmacao_criacao_disparada = True
         self._pagina.click(cfg["botao_confirmar"])
         # A "Atualização de diária" que aparece em seguida se autoconfirma
         # sozinha rápido demais pra dar tempo de preencher nada — a reserva
@@ -1322,6 +1348,7 @@ class SistemaReservas:
         cfg = settings.SELETORES["modal_atualizacao_diaria"]
         noites = _calcular_noites(reserva.dados["data_entrada"], reserva.dados["data_saida"])
         valor_total = _valor_texto_para_float(reserva.dados["valor"])
+        valor_total_esperado = round(valor_total * 100) / 100
         centavos_por_noite = _distribuir_centavos_por_noite(valor_total, noites)
         self.valor_diaria = _formatar_valor_brl(valor_total / noites)
 
@@ -1347,9 +1374,40 @@ class SistemaReservas:
             # valores certos com um valor único. Se o popup não aparecer,
             # não faz nada.
             self._clicar_texto_visivel("Não", tentativas=6, intervalo_ms=200)
+        if abs(soma_lida - valor_total_esperado) >= 0.01:
+            raise ErroValidacao(
+                f"A soma preenchida nas diárias ({_formatar_valor_brl(soma_lida)}) "
+                f"não corresponde ao total esperado ({_formatar_valor_brl(valor_total_esperado)}). "
+                "O valor não foi confirmado no HITS."
+            )
         self._pagina.click(cfg["botao_confirmar"])
         self._clicar_texto_visivel("Não", tentativas=6, intervalo_ms=200)
-        self._registrar_verificacao("valor", reserva.dados["valor"], _formatar_valor_brl(soma_lida))
+
+        # Conferir no card da reserva depois do salvamento, não apenas nos
+        # campos do modal antes do clique. Se não confirmar, deixar a reserva
+        # como sucesso parcial para reconciliação pelo voucher.
+        seletor_cards = settings.SELETORES["detalhe_apartamento"]["card"]
+        valor_salvo = None
+        for _ in range(20):
+            cards = self._pagina.locator(seletor_cards)
+            valores = []
+            for indice in range(cards.count()):
+                campos = _parsear_card_apartamento(cards.nth(indice).inner_text())
+                if campos.get("valor"):
+                    valores.append(_valor_texto_para_float(campos["valor"]))
+            if valores:
+                valor_salvo = sum(valores)
+                if abs(valor_salvo - valor_total_esperado) < 0.01:
+                    break
+            self._pagina.wait_for_timeout(500)
+        if valor_salvo is None or abs(valor_salvo - valor_total_esperado) >= 0.01:
+            obtido = "não lido" if valor_salvo is None else _formatar_valor_brl(valor_salvo)
+            raise ErroSistema(
+                f"A reserva {reserva.dados.get('numero_reserva', '')} foi criada, mas o total de diárias "
+                f"salvo no HITS não foi confirmado (esperado {_formatar_valor_brl(valor_total_esperado)}, "
+                f"lido {obtido}). Não recrie a reserva; confira pelo voucher."
+            )
+        self._registrar_verificacao("valor", reserva.dados["valor"], _formatar_valor_brl(valor_salvo))
 
     def anotar_observacao_reserva(self, voucher: str, hotel_hits: str, linha: str) -> str:
         """Abre a reserva `voucher` do hotel `hotel_hits` (grafia de

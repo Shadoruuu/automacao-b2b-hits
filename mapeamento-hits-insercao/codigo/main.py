@@ -79,7 +79,7 @@ def processar_mensagem(
         corrigir(voucher, reserva, sistema.usou_fallback_luxo, sistema.motivo_fallback, sistema.usou_fallback_twin,
                  com_valor=com_valor)
     except (ErroTemporario, ErroSistema) as erro:
-        detalhe = f"Reserva cadastrada (voucher {voucher}), mas a observação/Gestor de Canal falhou: {erro}"
+        detalhe = f"Reserva cadastrada (voucher {voucher}), mas a correção pós-criação (diária/observação/Gestor de Canal) falhou: {erro}"
         repo.registrar_reserva(
             reserva, "sucesso_parcial", detalhe,
             voucher=voucher, categoria=sistema.categoria_usada, tipo=tipo,
