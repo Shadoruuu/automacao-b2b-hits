@@ -25,7 +25,7 @@ def validar(dados: dict[str, Any]) -> dict[str, Any]:
     for nome, (grupo, campo) in _OBRIGATORIOS.items():
         valor = dados[grupo].get(campo)
         if nome.endswith("tipo_apartamento_ou_composicao"):
-            valor = valor or dados[grupo].get("composicao")
+            valor = valor or dados[grupo].get("composicao") or dados.get("hits", {}).get("composicao_quarto")
         if nome.endswith("localizador_ou_numero_confirmacao"):
             valor = valor or dados[grupo].get("numero_confirmacao")
         if valor is None or valor == "":

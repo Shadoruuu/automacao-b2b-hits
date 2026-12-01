@@ -33,7 +33,12 @@ def novo_voucher(portal: str) -> dict[str, Any]:
             "meio_pagamento_informado": None,
         },
         "reserva": {"localizador": None, "numero_confirmacao": None, "identificador_portal": None, "status_portal": None},
-        "hits": {"email_contato_hospede": None, "empresa_cnpj": None, "observacao_hits": None},
+        "hits": {
+            "email_contato_hospede": None,
+            "empresa_cnpj": None,
+            "composicao_quarto": None,
+            "observacao_hits": None,
+        },
         "validacao": {
             "campos_encontrados": [], "campos_ausentes": [], "campos_ambiguos": [],
             "status": "AGUARDANDO_VALIDACAO",

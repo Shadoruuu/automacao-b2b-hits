@@ -308,6 +308,20 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
         dados["acomodacao"]["composicao"] = None
         dados["auditoria"]["opcoes_candidatas"]["acomodacao.composicao"] = configs_unicas
 
+    quantidade_hospedes = dados["hospede"]["quantidade_hospedes"]
+    if quantidade_hospedes == 1:
+        dados["hits"]["composicao_quarto"] = "CASAL"
+        dados["hits"]["observacao_hits"] = "SINGLE"
+        fontes["hits.composicao_quarto"] = {"regra": "ocupacao de 1 hospede usa quarto CASAL"}
+        fontes["hits.observacao_hits"] = {"regra": "ocupacao individual recebe observacao SINGLE"}
+        if dados["acomodacao"]["composicao"] == "TWIN":
+            dados["auditoria"]["opcoes_candidatas"]["hits.composicao_quarto"] = [
+                "CASAL (regra para 1 hospede)", "TWIN (configuracao explicita no voucher)"
+            ]
+    elif quantidade_hospedes == 2 and dados["acomodacao"]["composicao"] in {"CASAL", "TWIN"}:
+        dados["hits"]["composicao_quarto"] = dados["acomodacao"]["composicao"]
+        fontes["hits.composicao_quarto"] = {"regra": "configuracao explicita do voucher para 2 hospedes"}
+
     # Alguns formatos imprimem a categoria do quarto sem rótulo entre o
     # endereço do hotel e a pensão. Preserva como candidata para conferência.
     for indice, linha in enumerate(linhas):
