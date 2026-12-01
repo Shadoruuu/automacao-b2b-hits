@@ -17,7 +17,7 @@ class Documento:
     content_type: str
     conteudo: bytes
     charset: str | None = None
-    status_http: int = 200
+    status_http: int | None = 200
 
 
 class ErroHttpVoucher(RuntimeError):

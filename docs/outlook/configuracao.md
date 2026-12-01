@@ -43,5 +43,6 @@ O caminho pai é configurável e pode ser aninhado. Para selecionar futuramente 
 - A extração identifica `href`, `data-href`, `formaction`, `action`, URLs textuais e URLs literais em `onclick`; nenhum JavaScript é executado.
 - Links malformados são reportados como malformados, sem tentativa de correção ou acesso.
 - Endereços completos ficam apenas em memória durante a extração. A saída mascara parâmetros/fragmentos e caminhos longos que possam conter tokens.
-- Não há acesso a portal B2B, leitura de voucher, download de anexos, classificação final de link ou gravação no HITS nesta etapa.
+- `--listar-emails` não abre links nem lê anexos. No modo de extração, se a mensagem selecionada não tiver link candidato autorizado, somente anexos PDF dessa mensagem são lidos em arquivo temporário, removido ao final; PDFs não são executados nem enviados a serviços externos.
+- Links de domínios não autorizados nunca são abertos. A leitura continua sem gravação no HITS.
 

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import unicodedata
+import os
+import tempfile
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from integrations.outlook.config import OutlookConfig
-from integrations.outlook.message import MensagemEmail
+from integrations.outlook.message import AnexoPDF, MensagemEmail
 
 
 OL_FOLDER_INBOX = 6
@@ -115,6 +119,43 @@ class OutlookClassicReader:
         except Exception:
             return endereco
 
+    @staticmethod
+    def _ler_anexos_pdf(item: Any, limite_bytes: int = 15_000_000) -> tuple[AnexoPDF, ...]:
+        """Lê somente anexos .pdf do e-mail selecionado, usando arquivo temporário descartável."""
+        anexos = item.Attachments
+        pdfs: list[AnexoPDF] = []
+        for indice in range(1, anexos.Count + 1):
+            anexo = anexos.Item(indice)
+            nome = str(getattr(anexo, "FileName", "") or "")
+            if Path(nome).suffix.casefold() != ".pdf":
+                continue
+            try:
+                tamanho = int(getattr(anexo, "Size", 0) or 0)
+                if tamanho > limite_bytes:
+                    raise OutlookClassicError(
+                        f"O anexo PDF {indice} excede o limite de leitura de {limite_bytes} bytes."
+                    )
+                descritor, caminho = tempfile.mkstemp(prefix="outlook_b2b_", suffix=".pdf")
+                os.close(descritor)
+                arquivo = Path(caminho)
+                try:
+                    anexo.SaveAsFile(str(arquivo))
+                    conteudo = arquivo.read_bytes()
+                    if len(conteudo) > limite_bytes:
+                        raise OutlookClassicError(
+                            f"O anexo PDF {indice} excede o limite de leitura de {limite_bytes} bytes."
+                        )
+                    pdfs.append(AnexoPDF(nome=nome, conteudo=conteudo))
+                finally:
+                    arquivo.unlink(missing_ok=True)
+            except OutlookClassicError:
+                raise
+            except Exception as exc:
+                raise OutlookClassicError(
+                    f"Falha ao ler o anexo PDF {indice} do e-mail selecionado."
+                ) from exc
+        return tuple(pdfs)
+
     def listar_emails(self, config: OutlookConfig, folder_override: str | None = None,
                       *, somente_nao_lidos: bool = False) -> list[MensagemEmail]:
         nome_pasta = folder_override.strip() if folder_override else config.folder_name
@@ -122,8 +163,6 @@ class OutlookClassicReader:
             inbox = self._store().GetDefaultFolder(OL_FOLDER_INBOX)
             pai = self._pai_configurado(inbox, config.folder_parent)
             pasta = self._pasta_direta(pai, nome_pasta)
-        except OutlookClassicError:
-            raise
         except OutlookClassicError:
             raise
         except Exception as exc:
@@ -184,6 +223,30 @@ class OutlookClassicReader:
             raise OutlookClassicError(
                 f"Falha ao listar mensagens da pasta '{nome_pasta}' no Outlook Classic."
             ) from exc
+
+    def ler_anexos_pdf_da_mensagem(
+        self, mensagem: MensagemEmail, config: OutlookConfig, folder_override: str | None = None
+    ) -> MensagemEmail:
+        """Carrega PDFs somente da mensagem escolhida na pasta piloto configurada."""
+        nome_pasta = folder_override.strip() if folder_override else config.folder_name
+        try:
+            inbox = self._store().GetDefaultFolder(OL_FOLDER_INBOX)
+            pai = self._pai_configurado(inbox, config.folder_parent)
+            pasta = self._pasta_direta(pai, nome_pasta)
+            if pasta is None:
+                raise OutlookClassicError(
+                    f"A pasta '{nome_pasta}' não existe como filha direta de '{config.folder_parent}'."
+                )
+            itens = pasta.Items
+            for indice in range(1, int(itens.Count) + 1):
+                item = itens.Item(indice)
+                if int(getattr(item, "Class", 0)) == 43 and str(getattr(item, "EntryID", "") or "") == mensagem.id:
+                    return replace(mensagem, anexos_pdf=self._ler_anexos_pdf(item))
+            raise OutlookClassicError("A mensagem selecionada não foi encontrada na pasta piloto configurada.")
+        except OutlookClassicError:
+            raise
+        except Exception as exc:
+            raise OutlookClassicError("Falha ao carregar os anexos PDF da mensagem selecionada.") from exc
 
     def fechar(self) -> None:
         try:

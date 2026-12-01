@@ -92,8 +92,8 @@ def imprimir_relatorio(mensagem: MensagemEmail, links_count: int, dados: dict[st
             print(f"  {campo}: {valor}")
     documento = saida.get("auditoria", {}).get("documento", {})
     if documento:
-        print("Acesso HTTP e leitura:")
-        for campo in ("status_http", "resultado_leitura", "formato", "content_type", "tamanho_bytes", "sha256", "conteudo_registrado_em"):
+        print("Origem e leitura do documento:")
+        for campo in ("origem", "status_http", "resultado_leitura", "formato", "content_type", "tamanho_bytes", "sha256", "conteudo_registrado_em"):
             if campo in documento:
                 print(f"  {campo}: {documento[campo]}")
     print("Conferência humana:")

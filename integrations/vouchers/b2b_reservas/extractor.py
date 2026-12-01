@@ -126,17 +126,44 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
     cnpjs_agencia: list[tuple[str, str, int]] = []
     cnpjs_genericos: list[str] = []
     contexto = ""
+    bloco_hospede = False
 
     for indice, linha in enumerate(linhas, start=1):
         normalizada = _norm(linha)
-        if any(chave in normalizada for chave in ("agencia", "agency", "agente")):
+        if normalizada.startswith(("hospede ", "guest ")):
+            bloco_hospede = True
+        elif any(chave in normalizada for chave in ("forma de pagamento", "dados para emissao", "dados para encaminhamento", "reservado por")):
+            bloco_hospede = False
+
+        # Alguns PDFs do portal misturam o nome da tarifa e seu valor na mesma linha.
+        diaria_inline = re.search(
+            r"(?i)valor m[eé]dio da di[aá]ria(?:\s+para o per[ií]odo)?\s*:\s*(.+)$", linha
+        )
+        if diaria_inline:
+            campos.setdefault("diaria", []).append((diaria_inline.group(1).strip(), linha, indice))
+
+        # O número após "Reserva" é preservado como candidato, sem presumir se
+        # o portal o utiliza como localizador ou número de confirmação.
+        numero_reserva = re.match(r"(?i)^\s*reserva\s*:\s*(\d{6,})\b", linha)
+        if numero_reserva:
+            campos.setdefault("numero_reserva_candidato", []).append((numero_reserva.group(1), linha, indice))
+
+        if normalizada.startswith(("empresa ", "empresa:", "hotel", "emissor:")):
+            contexto = "outro"
+        elif any(chave in normalizada for chave in ("agencia", "agency", "agente")):
             contexto = "agencia"
         elif any(chave in normalizada for chave in ("hotel", "hospedagem", "check in", "reserva")):
             contexto = normalizada
 
         rotulado = _rotulo_valor(linha)
+        if rotulado is None and bloco_hospede and re.match(r"(?i)^\s*nome\s*[:：]", linha):
+            valor_nome = re.split(r"[:：]", linha, maxsplit=1)[1].strip()
+            if valor_nome:
+                rotulado = ("hospede_principal", valor_nome)
         if rotulado:
             campo, valor = rotulado
+            if campo == "agencia_nome" and bloco_hospede:
+                campo = "hospede_principal"
             campos.setdefault(campo, []).append((valor, linha, indice))
         for email in re.findall(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", linha):
             emails.append((email.casefold(), linha, indice))
@@ -181,7 +208,7 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
 
     atribuir("hospede_principal", ("hospede", "nome_principal"))
     atribuir("demais_hospedes", ("hospede", "demais_hospedes"), lambda v: [x.strip() for x in re.split(r"[;,\n]+", v) if x.strip()])
-    atribuir("agencia_nome", ("agencia", "nome"))
+    atribuir("agencia_nome", ("agencia", "nome"), lambda v: re.split(r"(?i)\s+(?:ponto de venda|cnpj)\s*:", v, maxsplit=1)[0].strip())
     cliente_opcoes = list(dict.fromkeys(v.strip() for v, _, _ in campos.get("cliente_reserva", []) if v.strip()))
     if cliente_opcoes:
         dados["auditoria"]["opcoes_candidatas"]["agencia.nome"] = cliente_opcoes
@@ -204,6 +231,20 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
     atribuir("localizador", ("reserva", "localizador"))
     atribuir("numero_confirmacao", ("reserva", "numero_confirmacao"))
     atribuir("identificador_portal", ("reserva", "identificador_portal"))
+
+    numeros_reserva = list(dict.fromkeys(v for v, _, _ in campos.get("numero_reserva_candidato", [])))
+    if numeros_reserva:
+        dados["auditoria"]["opcoes_candidatas"]["reserva.localizador/numero_confirmacao"] = numeros_reserva
+        linha_reserva = next(item for item in campos["numero_reserva_candidato"] if item[0] == numeros_reserva[0])
+        fontes["reserva.numero_candidato"] = {"linha": linha_reserva[2], "rotulo": "Reserva (tipo de identificador a confirmar)"}
+
+    # Alguns formatos imprimem a categoria do quarto sem rótulo entre o
+    # endereço do hotel e a pensão. Preserva como candidata para conferência.
+    for indice, linha in enumerate(linhas):
+        if _norm(linha) == "luxo" and indice > 0 and "hotel" in _norm(" ".join(linhas[max(0, indice - 3):indice])):
+            dados["auditoria"]["opcoes_candidatas"]["acomodacao.categoria"] = [linha.strip()]
+            fontes["acomodacao.categoria.candidata"] = {"linha": indice + 1, "rotulo": "Categoria sem rótulo explícito"}
+            break
 
     diarias = campos.get("diaria", [])
     if len({v for v, _, _ in diarias}) == 1 and diarias:

@@ -8,7 +8,7 @@ Com Outlook Classic aberto e `.env` configurado:
 python -m integrations.outlook.main --extrair-voucher --pasta B2B
 ```
 
-O comando lê até os 20 e-mails mais recentes da pasta selecionada e processa o primeiro com exatamente um link candidato no host aprovado `portal.b2breservas.com.br`. Para restringir a uma mensagem, use `--id-email <EntryID>`. A listagem normal (`--listar-emails`) continua sem acessar link algum.
+O comando lê até os 20 e-mails mais recentes da pasta selecionada. Processa link candidato do host aprovado `portal.b2breservas.com.br`; quando não há link candidato, pode ler exatamente um PDF anexado à mensagem selecionada. Se houver mais de um e-mail com anexos ou mais de um PDF na mensagem, interrompe para evitar escolher um documento arbitrariamente. Para restringir a uma mensagem, use `--id-email <EntryID>`. Para ler só o único e-mail não lido, use `--extrair-nao-lido --pasta B2B`. A listagem normal (`--listar-emails`) continua sem acessar links ou ler anexos.
 
 Por padrão, o relatório mascara nomes, e-mails, CNPJ e identificadores. Em terminal local controlado, `--mostrar-dados-pessoais` exibe os campos completos para conferência.
 
@@ -17,6 +17,7 @@ Por padrão, o relatório mascara nomes, e-mails, CNPJ e identificadores. Em ter
 1. Reaproveita a leitura Outlook COM e o extrator de links já existente.
 2. Faz uma requisição HTTP sem cookies, credenciais ou sessão. A allowlist é o host exato do portal; cada redirecionamento é validado e deve permanecer no mesmo host. Não altera User-Agent para se passar por navegador, não configura proxy, não repete automaticamente a requisição e interrompe em respostas HTTP não exitosas.
 3. Identifica HTML, PDF, texto, imagem ou outro formato. HTML usa o parser da biblioteca padrão; PDF usa `pypdf`. Imagens são identificadas, mas ainda não passam por OCR.
+3a. Quando o voucher está anexado, o Outlook salva temporariamente apenas o PDF selecionado; o programa extrai o texto localmente, remove o temporário e arquiva o conteúdo por hash em `data/vouchers/`, sem conservar o nome original do anexo.
 4. O adaptador `b2b_reservas` extrai campos por rótulos observados no documento. Valores não explicitamente encontrados permanecem nulos. O acesso a portal, autenticação, captcha e Playwright não são tentados como forma de contornar uma restrição.
 5. O relatório registra status HTTP, formato, resultado da leitura, tamanho e hash SHA-256. O conteúdo recebido é preservado em `data/vouchers/`, diretório ignorado pelo Git, com nome baseado no hash; links assinados não são armazenados. Cada execução faz uma única busca, sem retries automáticos, e não grava cópias locais idênticas.
 
