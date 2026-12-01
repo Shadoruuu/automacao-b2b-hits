@@ -127,6 +127,7 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
     cnpjs_genericos: list[str] = []
     contexto = ""
     bloco_hospede = False
+    cabecalho_agencia_aberto = True
 
     for indice, linha in enumerate(linhas, start=1):
         normalizada = _norm(linha)
@@ -134,6 +135,8 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
             bloco_hospede = True
         elif any(chave in normalizada for chave in ("forma de pagamento", "dados para emissao", "dados para encaminhamento", "reservado por")):
             bloco_hospede = False
+        if normalizada.startswith(("agencia:", "agencia ", "agency:")):
+            cabecalho_agencia_aberto = False
 
         # Alguns PDFs do portal misturam o nome da tarifa e seu valor na mesma linha.
         diaria_inline = re.search(
@@ -144,9 +147,9 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
 
         # O número após "Reserva" é preservado como candidato, sem presumir se
         # o portal o utiliza como localizador ou número de confirmação.
-        numero_reserva = re.match(r"(?i)^\s*reserva\s*:\s*(\d{6,})\b", linha)
+        numero_reserva = re.match(r"(?i)^\s*reserva\s*:\s*(\d{6,})\s+confirmada\b", linha)
         if numero_reserva:
-            campos.setdefault("numero_reserva_candidato", []).append((numero_reserva.group(1), linha, indice))
+            campos.setdefault("numero_confirmacao", []).append((numero_reserva.group(1), linha, indice))
 
         if normalizada.startswith(("empresa ", "empresa:", "hotel", "emissor:")):
             contexto = "outro"
@@ -167,6 +170,11 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
             campos.setdefault(campo, []).append((valor, linha, indice))
         for email in re.findall(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", linha):
             emails.append((email.casefold(), linha, indice))
+        if cabecalho_agencia_aberto and re.search(r"(?i)\b(?:emissor|e-?mail)\b", linha):
+            emails_topo = re.findall(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", linha)
+            if emails_topo:
+                campos.setdefault("agencia_email", []).append((emails_topo[0].casefold(), linha, indice))
+                cabecalho_agencia_aberto = False
         cnpj_patterns = (
             r"(?<!\d)\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}(?!\d)",
             r"(?<![A-Z0-9])[A-Z0-9]{12}\d{2}(?![A-Z0-9])",
@@ -232,11 +240,9 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
     atribuir("numero_confirmacao", ("reserva", "numero_confirmacao"))
     atribuir("identificador_portal", ("reserva", "identificador_portal"))
 
-    numeros_reserva = list(dict.fromkeys(v for v, _, _ in campos.get("numero_reserva_candidato", [])))
-    if numeros_reserva:
-        dados["auditoria"]["opcoes_candidatas"]["reserva.localizador/numero_confirmacao"] = numeros_reserva
-        linha_reserva = next(item for item in campos["numero_reserva_candidato"] if item[0] == numeros_reserva[0])
-        fontes["reserva.numero_candidato"] = {"linha": linha_reserva[2], "rotulo": "Reserva (tipo de identificador a confirmar)"}
+    if campos.get("numero_confirmacao"):
+        item_confirmacao = campos["numero_confirmacao"][0]
+        fontes["reserva.numero_confirmacao"] = {"linha": item_confirmacao[2], "rotulo": "Reserva (status Confirmada)"}
 
     # Alguns formatos imprimem a categoria do quarto sem rótulo entre o
     # endereço do hotel e a pensão. Preserva como candidata para conferência.

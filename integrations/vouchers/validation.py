@@ -14,7 +14,7 @@ _OBRIGATORIOS = {
     "periodo.checkin": ("periodo", "checkin"),
     "periodo.checkout": ("periodo", "checkout"),
     "financeiro.valor_diaria": ("financeiro", "valor_diaria"),
-    "reserva.localizador": ("reserva", "localizador"),
+    "reserva.localizador_ou_numero_confirmacao": ("reserva", "localizador"),
 }
 
 
@@ -26,6 +26,8 @@ def validar(dados: dict[str, Any]) -> dict[str, Any]:
         valor = dados[grupo].get(campo)
         if nome.endswith("tipo_apartamento_ou_composicao"):
             valor = valor or dados[grupo].get("composicao")
+        if nome.endswith("localizador_ou_numero_confirmacao"):
+            valor = valor or dados[grupo].get("numero_confirmacao")
         if valor is None or valor == "":
             ausentes.append(nome)
         else:

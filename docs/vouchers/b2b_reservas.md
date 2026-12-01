@@ -21,7 +21,9 @@ Por padrão, o relatório mascara nomes, e-mails, CNPJ e identificadores. Em ter
 4. O adaptador `b2b_reservas` extrai campos por rótulos observados no documento. Valores não explicitamente encontrados permanecem nulos. O acesso a portal, autenticação, captcha e Playwright não são tentados como forma de contornar uma restrição.
 5. O relatório registra status HTTP, formato, resultado da leitura, tamanho e hash SHA-256. O conteúdo recebido é preservado em `data/vouchers/`, diretório ignorado pelo Git, com nome baseado no hash; links assinados não são armazenados. Cada execução faz uma única busca, sem retries automáticos, e não grava cópias locais idênticas.
 
-No voucher real inicial, a resposta HTTP foi um PDF e não exigiu navegador. Os rótulos observados incluem “Hóspedes”, “Cliente”, “Confirmação da Reserva”, “Check-In”, “Check-Out”, “Categoria”, “Tipo Apto”, “Valor médio da Diária para o período”, “Nome para faturamento” e “CNPJ para faturamento”. O campo “Cliente” é apresentado como candidato à agência, pois não foi confirmado como sinônimo do nome de faturamento. O número de confirmação é mantido separado do localizador; não foi criado localizador quando o documento não o mostrou.
+O PDF recebido como anexo no e-mail de exemplo tem um formato próprio: o contato da agência está no bloco superior; o código após “Reserva:” seguido de “Confirmada” é o número de confirmação; a categoria “LUXO” aparece sem rótulo e fica como candidata. O calendário mostra as datas sem ano; quando o check-in do assunto coincide com a primeira data do calendário, o ano é associado às datas e a regra fica registrada na auditoria. O valor médio explicitamente rotulado preenche a diária. O localizador permanece nulo se não for apresentado.
+
+No voucher real inicial obtido por HTTP, os rótulos observados incluem “Hóspedes”, “Cliente”, “Confirmação da Reserva”, “Check-In”, “Check-Out”, “Categoria”, “Tipo Apto”, “Valor médio da Diária para o período”, “Nome para faturamento” e “CNPJ para faturamento”. O campo “Cliente” é apresentado como candidato à agência, pois não foi confirmado como sinônimo do nome de faturamento. Número de confirmação e localizador permanecem em campos distintos.
 
 ## Campos e revisão
 
@@ -30,5 +32,5 @@ No voucher real inicial, a resposta HTTP foi um PDF e não exigiu navegador. Os 
 - Apenas o rótulo explícito de valor médio/diária preenche `valor_diaria`. Valor total não é dividido nem transformado em diária.
 - CNPJ é normalizado para letras/dígitos e o original permanece em `agencia.cnpj_original`/auditoria. Nome e CNPJ sob faturamento são preservados nesses campos; qualquer CNPJ fora desse contexto não é atribuído automaticamente à agência.
 - E-mails que coincidem com o domínio do remetente do hotel são excluídos do contato da agência. A seleção de e-mail por domínio compatível com nome de faturamento fica registrada como regra de origem; opções sem correspondência permanecem ambíguas.
-- `localizador` e `observacao_hits` ficam nulos se não forem apresentados. O status permanece `AGUARDANDO_VALIDACAO`; não há etapa de inserção no HITS.
+- `localizador` e `observacao_hits` ficam nulos se não forem apresentados. Para validação da referência da reserva, o número de confirmação pode suprir o localizador quando este estiver ausente. O status permanece `AGUARDANDO_VALIDACAO` enquanto outros campos obrigatórios estiverem pendentes; não há etapa de inserção no HITS.
 
