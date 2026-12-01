@@ -31,6 +31,13 @@ Este fluxo inclui ações de escrita descritas no material. Sua documentação n
 
 Esse caminho evita login e busca adicionais entre criação e correção e impede que uma confirmação lenta gere uma segunda reserva. A verificação de seletores é uma proteção implementada no código, não uma validação ao vivo: antes de produção, executar em ambiente de teste e confirmar o comportamento do modal, do cartão, do total e da resposta final do HITS.
 
+### Pré-checagem obrigatória de duplicidade
+
+Antes do botão de nova reserva, a unidade correspondente ao hotel deve estar ativa e a busca pelo Localizador do Canal deve incluir reservas de todos os status. A automação só libera a criação quando o contador estabilizar em zero. Resultado positivo, contador instável ou ilegível, ou resultado sem voucher legível bloqueiam a gravação. Também bloqueia se o voucher de origem não trouxer Localizador do Canal explícito. O número de confirmação não é tratado como localizador automaticamente. Para vouchers sem localizador, a inserção aguarda o mapeamento e validação de uma busca alternativa confiável no HITS por hóspede, hotel e período.
+
+
+Antes do botão de nova reserva, a unidade correspondente ao hotel deve estar ativa e a busca pelo Localizador do Canal deve incluir reservas de todos os status. A automação só libera a criação quando o contador estabilizar em zero. Resultado positivo, contador instável ou resultado sem voucher legível bloqueiam a gravação. Também bloqueia se o voucher de origem não trouxer Localizador do Canal explícito. O número de confirmação não é tratado como localizador automaticamente. Para vouchers sem localizador, a inserção aguarda o mapeamento e validação de uma busca alternativa confiável no HITS por hóspede, hotel e período.
+
 ## Campos observados na interface
 Ver tabela detalhada em `campos_reservas.md`. Em resumo: contato/empresa; busca de estadia e ocupação; categoria/plano de tarifa; apartamento; valor por diária; observação; canal/localizador. A fonte não mapeia uma entrada direta e comprovada para todos os dados extraídos do e-mail (por exemplo, forma de pagamento, tipo de quarto ou agência); alguns são usados em decisões internas e/ou texto de observação.
 

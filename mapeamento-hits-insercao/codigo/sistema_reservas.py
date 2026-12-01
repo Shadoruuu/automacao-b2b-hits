@@ -500,6 +500,15 @@ class SistemaReservas:
         # pode existir mesmo que a navegação/voucher falhe. Não repetir a
         # criação automaticamente nesse estado incerto.
         self._confirmacao_criacao_disparada = False
+        # A busca do HITS só consegue garantir a deduplicação quando recebe
+        # o Localizador do Canal explícito. Não usar número de confirmação
+        # como substituto sem regra de negócio confirmada.
+        localizador = (reserva.dados.get("numero_reserva") or "").strip()
+        if not localizador:
+            raise ErroValidacao(
+                "Inserção bloqueada: o voucher não trouxe Localizador do Canal. "
+                "Sem identificador confiável, não é possível confirmar no HITS que a reserva ainda não existe."
+            )
         # Campos sem contrapartida confirmada no sistema (a observação
         # salva é um texto padronizado, não o texto bruto do e-mail; a
         # categoria é decidida pela regra da Coobrastur, não comparável ao
@@ -514,12 +523,18 @@ class SistemaReservas:
             if self._multi_propriedade:
                 self.trocar_unidade(self._hotel_hits(reserva.dados.get("hotel", "")))
             self._ir_para_lista_reservas()
-            localizador = (reserva.dados.get("numero_reserva") or "").strip()
-            if localizador and self._localizador_canal_em_uso(localizador):
+            log.info(
+                "Pré-checagem de duplicidade no HITS (hotel=%s, localizador_canal=%s).",
+                reserva.dados.get("hotel", ""), localizador,
+            )
+            vouchers_existentes = self._pesquisar_localizador_canal(localizador)
+            if vouchers_existentes:
                 raise ErroDuplicado(
-                    f"Localizador do canal '{localizador}' já existe em outra reserva no "
-                    "sistema — esta não foi criada, para evitar duplicidade."
+                    f"Localizador do canal '{localizador}' já existe no HITS "
+                    f"(voucher(s): {', '.join(vouchers_existentes)}). "
+                    "Esta reserva não foi criada, para evitar duplicidade."
                 )
+            log.info("Pré-checagem concluída: nenhum registro encontrado para o localizador do canal.")
             self._pagina.click(settings.SELETORES["navegacao"]["botao_nova_reserva"])
             self._preencher_contato(reserva)
             self._preencher_busca_apartamento(reserva)
@@ -900,7 +915,12 @@ class SistemaReservas:
         # mudar), não num tempo fixo.
         texto_contador = self._contador_estavel()
         casamento = re.search(r"(\d+)\s*registro", texto_contador)
-        if not (casamento and int(casamento.group(1)) > 0):
+        if not casamento:
+            raise ErroTemporario(
+                f"Não foi possível interpretar o resultado da busca de duplicidade ({texto_contador!r}); "
+                "criação bloqueada."
+            )
+        if int(casamento.group(1)) == 0:
             return []
         botoes = self._pagina.locator('[id^="btn_edit_"]')
         vouchers = []
@@ -909,6 +929,11 @@ class SistemaReservas:
             m = re.match(r"btn_edit_(\d+)", id_attr)
             if m:
                 vouchers.append(m.group(1))
+        if not vouchers:
+            raise ErroTemporario(
+                "A busca do HITS indica registros para o localizador, mas não foi possível ler os vouchers. "
+                "Criação bloqueada por resultado inconclusivo."
+            )
         return vouchers
 
     def buscar_reserva_por_localizador(
@@ -1083,11 +1108,13 @@ class SistemaReservas:
         anterior = None
         for _ in range(tentativas):
             atual = self._pagina.get_by_text(re.compile(r"registro\(s\)")).first.inner_text()
-            if atual == anterior:
+            if anterior is not None and atual == anterior:
                 return atual
             anterior = atual
             self._pagina.wait_for_timeout(intervalo_ms)
-        return anterior or ""
+        raise ErroTemporario(
+            "O contador da busca de duplicidade não estabilizou; não é possível confirmar ausência de reserva."
+        )
 
     # -------------------------- etapas de criação ------------------------
     def _preencher_contato(self, reserva: Reserva) -> None:

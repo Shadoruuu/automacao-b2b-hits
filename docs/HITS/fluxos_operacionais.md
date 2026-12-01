@@ -14,6 +14,9 @@ A referência usa `campos.yaml` com expressões regulares por portal/variação 
 ## Duplicidade
 Há duas barreiras na origem: chave interna (localizador quando presente; caso contrário, combinação de hóspede/hotel/datas) e pesquisa HITS pelo Localizador do canal antes da criação. Correspondência alternativa não deve aprovar inserção automaticamente quando houver ambiguidade. Uma falha com resultado incerto exige consulta antes de repetir.
 
+Na criação, a pré-checagem remota usa o filtro “Localizador do canal” da unidade ativa e inclui todos os status. A automação só continua após o contador da busca estabilizar em zero; se estabilizar acima de zero, não for possível interpretá-lo ou não for possível ler os vouchers, bloqueia a criação. Sem Localizador do Canal explícito, também bloqueia. O voucher B2B analisado até agora não apresentou localizador; seu número de confirmação não será usado como substituto sem regra confirmada. Para esse caso, é preciso mapear uma busca confiável no HITS por hóspede, hotel e datas, ou fornecer o localizador antes da inserção.
+
+
 ## API interna citada na referência
 `hits_api.py` descreve GETs internos do aplicativo para ler reserva/hotel e procurar localizador, após observar cabeçalhos de chamadas do app. Não é documentação de API pública nem especificação contratual. Cabeçalhos de autorização são credenciais temporárias: não copiar, registrar ou persistir no projeto. Preferir integração oficialmente autorizada; não automatizar captura/reuso até confirmar política, escopo e controles do fornecedor.
 
