@@ -41,6 +41,13 @@ class Reserva:
             or ""
         ).strip()
 
+    def canal_vendas(self) -> str:
+        """Resolve o canal comercial HITS conforme a origem da reserva."""
+        portal = str(self.dados.get("portal") or "").strip().upper()
+        if portal == "B2B_RESERVAS":
+            return "B2B"
+        return str(self.dados.get("canal_vendas") or "COOBRASTUR").strip()
+
     def chave_dedup(self) -> str:
         """Identidade única da reserva para impedir cadastros duplicados."""
         numero = self.localizador_canal()

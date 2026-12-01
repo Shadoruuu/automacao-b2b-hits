@@ -1683,7 +1683,7 @@ class SistemaReservas:
         localizador = reserva.localizador_canal()
         self._pagina.click(cfg["botao_editar"])
         self._pagina.fill(cfg["localizador_canal"], localizador)
-        self._pagina.fill(cfg["canal_vendas"], "COOBRASTUR")
+        self._pagina.fill(cfg["canal_vendas"], reserva.canal_vendas())
         self._registrar_verificacao("numero_reserva", localizador, self._pagina.input_value(cfg["localizador_canal"]))
         self._pagina.click(cfg["botao_salvar"])
         # O sistema recusa salvar se esse Canal de Vendas + Localizador já

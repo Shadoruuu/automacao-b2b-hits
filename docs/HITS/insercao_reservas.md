@@ -33,7 +33,7 @@ Esse caminho evita login e busca adicionais entre criação e correção e imped
 
 ### Pré-checagem obrigatória de duplicidade
 
-Antes do botão de nova reserva, a unidade correspondente ao hotel deve estar ativa e a busca pelo Localizador do Canal deve incluir reservas de todos os status. Para B2B, o número de confirmação do portal é o valor consultado e gravado nesse campo. A automação só libera a criação quando o contador estabilizar em zero. Resultado positivo, contador instável ou ilegível, resultado sem voucher legível ou ausência do número de confirmação bloqueiam a gravação.
+Antes do botão de nova reserva, a unidade correspondente ao hotel deve estar ativa e a busca pelo Localizador do Canal deve incluir reservas de todos os status. Para B2B, o número de confirmação do portal é o valor consultado e gravado nesse campo, e o Canal de Vendas deve ser `B2B`. A automação só libera a criação quando o contador estabilizar em zero. Resultado positivo, contador instável ou ilegível, resultado sem voucher legível ou ausência do número de confirmação bloqueiam a gravação.
 
 
 
