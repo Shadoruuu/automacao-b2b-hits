@@ -15,6 +15,7 @@ voucher já existe e não precisa ser recriado.
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 import unicodedata
 from datetime import datetime
 
@@ -39,6 +40,28 @@ def _normalizar_nome_hotel(nome: str) -> str:
     texto = re.sub(r"\s+", " ", nome or "").strip().casefold()
     texto = unicodedata.normalize("NFKD", texto)
     return "".join(c for c in texto if not unicodedata.combining(c))
+
+
+def _normalizar_nome_empresa(nome: str) -> str:
+    """Normaliza nomes para comparar a empresa lida com o autocomplete do HITS."""
+    texto = _normalizar_nome_hotel(nome)
+    return re.sub(r"[^a-z0-9]+", " ", texto).strip()
+
+
+def _pontuacao_empresa(consulta: str, sugestao: str) -> float:
+    """Compara nomes mesmo quando a sugestão inclui CNPJ, e-mail ou endereço."""
+    a = _normalizar_nome_empresa(consulta)
+    b = _normalizar_nome_empresa(sugestao)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if b.startswith(a) or a.startswith(b):
+        return 0.96
+    tokens_a, tokens_b = set(a.split()), set(b.split())
+    cobertura = len(tokens_a & tokens_b) / max(len(tokens_a), 1)
+    sequencia = SequenceMatcher(None, a, b).ratio()
+    return max(cobertura, sequencia)
 
 
 # Regra de categoria da Coobrastur (pedido de 2026-11-23: "as coobrastur devem
@@ -1060,15 +1083,77 @@ class SistemaReservas:
         self._registrar_verificacao("nome_hospede", reserva.dados.get("nome_hospede", ""), self._pagina.input_value(cfg["nome"]))
         self._registrar_verificacao("email_hospede", email, self._pagina.input_value(cfg["email"]))
         self._registrar_verificacao("celular_hospede", celular, self._pagina.input_value(cfg["celular"]))
+        # Empresa é opcional no conteúdo de alguns pedidos. Sem nome lido,
+        # preserva a seleção padrão do HITS em vez de associar uma empresa fixa.
+        empresa_lida = next(
+            (
+                str(reserva.dados.get(chave) or "").strip()
+                for chave in (
+                    "empresa",
+                    "nome_empresa",
+                    "empresa_nome",
+                    "empresa_agencia",
+                    "agencia_empresa",
+                    "agencia",
+                    "nome_agencia",
+                )
+                if str(reserva.dados.get(chave) or "").strip()
+            ),
+            "",
+        )
+        if not empresa_lida:
+            return
+
         self._pagina.click(cfg["empresa_botao_limpar"])
-        self._pagina.fill(cfg["empresa_input"], cfg["empresa_texto_busca"])
+        self._pagina.fill(cfg["empresa_input"], empresa_lida)
         self._pagina.wait_for_timeout(800)
-        # Lista de sugestões é um grid virtualizado (ui-grid) com cópias
-        # ocultas do mesmo texto — precisa filtrar por visibilidade.
-        if not self._clicar_texto_visivel(cfg["empresa_sugestao_texto"]):
+
+        # O autocomplete do HITS renderiza li.auto-complete-item. Restringir
+        # a busca a esses itens impede que um hotel homônimo no cabeçalho seja
+        # confundido com a empresa. Ainda conferimos posição relativa ao campo
+        # para cobrir listas ocultas ou instâncias duplicadas do componente.
+        campo = self._pagina.locator(cfg["empresa_input"])
+        caixa = campo.bounding_box()
+        candidatos = self._pagina.locator(cfg["empresa_sugestao_item"])
+        melhor = None
+        melhor_pontuacao = -1.0
+        melhor_rotulo = ""
+        for i in range(candidatos.count()):
+            item = candidatos.nth(i)
+            try:
+                if not item.is_visible():
+                    continue
+                box = item.bounding_box()
+                if not box or not caixa:
+                    continue
+                if box["y"] < caixa["y"] + caixa["height"] - 1:
+                    continue
+                if box["x"] + box["width"] < caixa["x"] - 10:
+                    continue
+                if box["x"] > caixa["x"] + caixa["width"] + 200:
+                    continue
+
+                rotulo = item.locator(cfg["empresa_sugestao_rotulo"])
+                texto = (rotulo.first.inner_text() if rotulo.count() else item.inner_text()).strip()
+                pontuacao = _pontuacao_empresa(empresa_lida, texto)
+                if pontuacao > melhor_pontuacao:
+                    melhor = item
+                    melhor_pontuacao = pontuacao
+                    melhor_rotulo = texto
+            except Exception:
+                continue
+
+        if melhor is None or melhor_pontuacao < 0.45:
             raise ErroTemporario(
-                f"Não encontrei a sugestão '{cfg['empresa_sugestao_texto']}' visível para Empresa."
+                f"Não encontrei sugestão compatível de empresa abaixo do campo Empresa para '{empresa_lida}'."
             )
+        melhor.click()
+        valor_selecionado = self._pagina.input_value(cfg["empresa_input"])
+        if _pontuacao_empresa(empresa_lida, valor_selecionado) < 0.45:
+            raise ErroTemporario(
+                f"O HITS não confirmou a empresa '{melhor_rotulo}' no campo Empresa."
+            )
+        log.info("Empresa associada pela sugestão do campo: %s", melhor_rotulo)
 
     def _preencher_busca_apartamento(self, reserva: Reserva) -> None:
         cfg = settings.SELETORES["busca_apartamento"]

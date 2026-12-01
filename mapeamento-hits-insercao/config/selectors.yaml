@@ -39,11 +39,10 @@ contato:
   celular: "#notAutoreservationCellPhone"
   empresa_input: "#Company"
   empresa_botao_limpar: "#btn_clearCompany_company"
-  # Texto digitado no campo Empresa para abrir a lista de sugestões:
-  empresa_texto_busca: "coobrastur"
-  # Selecionar de verdade a sugestão (não só digitar) preenche CNPJ e também
-  # auto-popula Segmento/Canal de origem como "Clube de Férias":
-  empresa_sugestao_texto: "COOBRASTUR VIAGENS E TURISMO LTDA"
+  # Autocomplete associado ao campo Empresa. Mantê-lo específico impede que
+  # texto igual no seletor de hotel do cabeçalho seja tratado como sugestão.
+  empresa_sugestao_item: "li.auto-complete-item"
+  empresa_sugestao_rotulo: "strong"
 
 busca_apartamento:
   checkin: "#input_checkIn_roomSearch"

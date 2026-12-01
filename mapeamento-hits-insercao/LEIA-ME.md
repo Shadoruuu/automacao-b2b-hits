@@ -47,7 +47,7 @@ Os nomes abaixo vêm do nosso `settings.py`. Os valores ficam no `.env` e **não
    "Localizador do canal"). Se já existe, não cria.
 5. **Nova reserva**: `#btn_new_reservation`.
 6. **Contato** (`contato.*`): o nome vai em `#reservationContactName`. O HITS **exige pelo menos um** e-mail ou celular.
-   Depois, a **Empresa** (`#Company`): digitar e **clicar na sugestão** da lista. Só digitar não preenche CNPJ e segmento.
+   Depois, a **Empresa** (`#Company`), quando vier informada na reserva: digitar o nome lido e escolher a sugestão mais próxima dentro de `li.auto-complete-item`, abaixo do campo. A busca não usa texto global da página, para não clicar no seletor de hotel do cabeçalho. Só digitar não preenche CNPJ e segmento; sem empresa informada, manter a opção padrão do HITS.
 7. **Busca de apartamento** (`busca_apartamento.*`): check-in, noites (o check-out é recalculado sozinho), quartos,
    adultos e crianças. Ao mudar `#rChd`, o HITS abre um campo de idade por criança, `#rChdAge{n}`.
 8. **Categoria** (`resultado_categoria.*`): cada bloco é uma categoria com tarifa. A escolha usa os blocos que a própria

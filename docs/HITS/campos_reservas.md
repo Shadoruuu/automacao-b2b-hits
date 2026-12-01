@@ -28,7 +28,7 @@ Os nomes/rótulos de entrada abaixo vêm de `mapeamento-hits-insercao/config/cam
 | Contato | Nome | `#reservationContactName` | A fonte diz que HITS exige nome e ao menos e-mail ou celular | OBSERVADO na origem |
 | Contato | E-mail | `#notAutoreservationFirstContact` | Campo do contato da reserva | OBSERVADO na origem |
 | Contato | Celular | `#notAutoreservationCellPhone` | Campo do contato da reserva | OBSERVADO na origem |
-| Empresa | Empresa e sugestão | `#Company` | Selecionar item sugerido; digitar sozinho não conclui seleção | OBSERVADO na origem; empresa específica é Coobrastur |
+| Empresa | Empresa e sugestão | `#Company` | Quando informada, escolher a sugestão mais próxima dentro do autocomplete abaixo do campo; sem empresa lida, manter o padrão do HITS | OBSERVADO no autocomplete (`li.auto-complete-item`); não usar correspondência global de texto |
 | Busca de acomodação | Check-in | `#input_checkIn_roomSearch` | Data de entrada | OBSERVADO na origem |
 | Busca de acomodação | Noites | `#Nights` | Check-out recalculado automaticamente | OBSERVADO na origem |
 | Busca de acomodação | Quartos | `#rQtdRooms` | Quantidade de quartos | OBSERVADO na origem |
