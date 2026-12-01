@@ -22,9 +22,28 @@ class Reserva:
             if cfg.get("obrigatorio") and not (self.dados.get(nome) or "").strip()
         ]
 
+    def localizador_canal(self) -> str:
+        """Resolve o valor a pesquisar e gravar no Localizador do Canal.
+
+        Para B2B Reservas, usa o número de confirmação do portal. O campo de
+        origem `numero_confirmacao` permanece preservado e separado.
+        """
+        portal_reserva = self.dados.get("reserva")
+        numero_confirmacao = self.dados.get("numero_confirmacao")
+        if isinstance(portal_reserva, dict):
+            numero_confirmacao = numero_confirmacao or portal_reserva.get("numero_confirmacao")
+        if str(self.dados.get("portal") or "").strip().upper() == "B2B_RESERVAS" and numero_confirmacao:
+            return str(numero_confirmacao).strip()
+        return str(
+            self.dados.get("localizador_canal")
+            or self.dados.get("numero_reserva")
+            or numero_confirmacao
+            or ""
+        ).strip()
+
     def chave_dedup(self) -> str:
         """Identidade única da reserva para impedir cadastros duplicados."""
-        numero = (self.dados.get("numero_reserva") or "").strip()
+        numero = self.localizador_canal()
         if settings.ESTRATEGIA_DEDUP == "numero_reserva" and numero:
             return f"num:{numero.lower()}"
         base = "|".join(
@@ -40,7 +59,7 @@ class Reserva:
         própria chave de deduplicação, não pode ter "mudado" dentro dela."""
         mudancas: dict[str, tuple[str, str]] = {}
         for campo in settings.CAMPOS:
-            if campo == "numero_reserva":
+            if campo in {"numero_reserva", "numero_confirmacao", "localizador_canal"}:
                 continue
             novo = (self.dados.get(campo) or "").strip()
             antigo = (anteriores.get(campo) or "").strip()

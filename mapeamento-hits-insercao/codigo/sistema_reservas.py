@@ -500,14 +500,13 @@ class SistemaReservas:
         # pode existir mesmo que a navegação/voucher falhe. Não repetir a
         # criação automaticamente nesse estado incerto.
         self._confirmacao_criacao_disparada = False
-        # A busca do HITS só consegue garantir a deduplicação quando recebe
-        # o Localizador do Canal explícito. Não usar número de confirmação
-        # como substituto sem regra de negócio confirmada.
-        localizador = (reserva.dados.get("numero_reserva") or "").strip()
+        # Para B2B, localizador_canal() mapeia o numero de confirmacao do portal
+        # para o campo Localizador do Canal do HITS.
+        localizador = reserva.localizador_canal()
         if not localizador:
             raise ErroValidacao(
-                "Inserção bloqueada: o voucher não trouxe Localizador do Canal. "
-                "Sem identificador confiável, não é possível confirmar no HITS que a reserva ainda não existe."
+                "Insercao bloqueada: o voucher nao trouxe numero de confirmacao B2B nem Localizador do Canal. "
+                "Sem identificador confiavel, nao e possivel confirmar no HITS que a reserva ainda nao existe."
             )
         # Campos sem contrapartida confirmada no sistema (a observação
         # salva é um texto padronizado, não o texto bruto do e-mail; a
@@ -1430,7 +1429,7 @@ class SistemaReservas:
         if valor_salvo is None or abs(valor_salvo - valor_total_esperado) >= 0.01:
             obtido = "não lido" if valor_salvo is None else _formatar_valor_brl(valor_salvo)
             raise ErroSistema(
-                f"A reserva {reserva.dados.get('numero_reserva', '')} foi criada, mas o total de diárias "
+                f"A reserva {reserva.localizador_canal()} foi criada, mas o total de diárias "
                 f"salvo no HITS não foi confirmado (esperado {_formatar_valor_brl(valor_total_esperado)}, "
                 f"lido {obtido}). Não recrie a reserva; confira pelo voucher."
             )
@@ -1670,7 +1669,7 @@ class SistemaReservas:
         self._pagina.click(cfg["botao_adicionar"])
         self._selecionar(cfg["tipo_select"], cfg["tipo_label_observacao_recepcao"])
         texto = _montar_texto_observacao(
-            numero_reserva=reserva.dados.get("numero_reserva", ""),
+            numero_reserva=reserva.localizador_canal(),
             categoria_usada=self.categoria_usada or "",
             valor_diaria=(self.valor_diaria or "") if com_valor else "",
             motivo_fallback=motivo if usou_fallback_luxo else None,
@@ -1681,7 +1680,7 @@ class SistemaReservas:
 
     def _editar_gestor_canal(self, reserva: Reserva) -> None:
         cfg = settings.SELETORES["gestor_canal"]
-        localizador = reserva.dados.get("numero_reserva", "")
+        localizador = reserva.localizador_canal()
         self._pagina.click(cfg["botao_editar"])
         self._pagina.fill(cfg["localizador_canal"], localizador)
         self._pagina.fill(cfg["canal_vendas"], "COOBRASTUR")
