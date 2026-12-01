@@ -31,6 +31,7 @@ def novo_voucher(portal: str) -> dict[str, Any]:
             "empresa_cnpj_original": None,
             "instrucoes_cobranca": [],
             "meio_pagamento_informado": None,
+            "estacionamento_com_custo": False,
         },
         "reserva": {"localizador": None, "numero_confirmacao": None, "identificador_portal": None, "status_portal": None},
         "hits": {

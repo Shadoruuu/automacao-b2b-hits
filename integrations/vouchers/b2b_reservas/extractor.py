@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 from integrations.vouchers.schema import novo_voucher
 from integrations.vouchers.validation import validar
@@ -318,15 +319,25 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
             dados["auditoria"]["opcoes_candidatas"]["hits.composicao_quarto"] = [
                 "CASAL (regra para 1 hospede)", "TWIN (configuracao explicita no voucher)"
             ]
-    elif quantidade_hospedes == 2 and dados["acomodacao"]["composicao"] in {"CASAL", "TWIN"}:
-        dados["hits"]["composicao_quarto"] = dados["acomodacao"]["composicao"]
-        fontes["hits.composicao_quarto"] = {"regra": "configuracao explicita do voucher para 2 hospedes"}
+    elif quantidade_hospedes == 2:
+        if dados["acomodacao"]["composicao"] in {"CASAL", "TWIN"}:
+            dados["hits"]["composicao_quarto"] = dados["acomodacao"]["composicao"]
+            fontes["hits.composicao_quarto"] = {"regra": "configuracao explicita do voucher para 2 hospedes"}
+        elif "acomodacao.composicao" not in dados["auditoria"]["opcoes_candidatas"]:
+            dados["hits"]["composicao_quarto"] = "TWIN"
+            fontes["hits.composicao_quarto"] = {"regra": "TWIN padrao para 2 hospedes, salvo CASAL explicito no voucher"}
 
     # Alguns formatos imprimem a categoria do quarto sem rótulo entre o
     # endereço do hotel e a pensão. Preserva como candidata para conferência.
     for indice, linha in enumerate(linhas):
-        if _norm(linha) == "luxo" and indice > 0 and "hotel" in _norm(" ".join(linhas[max(0, indice - 3):indice])):
+        if (_norm(linha) == "luxo" and indice > 0 and not dados["acomodacao"]["categoria"]
+                and "hotel" in _norm(" ".join(linhas[max(0, indice - 3):indice]))):
             dados["auditoria"]["opcoes_candidatas"]["acomodacao.categoria"] = [linha.strip()]
+            dados["acomodacao"]["categoria"] = linha.strip()
+            dados["auditoria"]["opcoes_candidatas"].pop("acomodacao.categoria", None)
+            fontes.pop("acomodacao.categoria.candidata", None)
+            dados["auditoria"]["valores_originais"]["acomodacao.categoria"] = linha.strip()
+            fontes["acomodacao.categoria"] = {"linha": indice + 1, "rotulo": "Categoria no bloco do hotel"}
             fontes["acomodacao.categoria.candidata"] = {"linha": indice + 1, "rotulo": "Categoria sem rótulo explícito"}
             break
 
@@ -447,6 +458,79 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
         dados["hits"]["empresa_cnpj"] = dados["pagamento"]["empresa_cnpj"]
         fontes["hits.empresa_cnpj"] = {"regra": "cobranca FATURADO usa CNPJ do bloco Empresa"}
 
+    estacionamento_com_custo = False
+    for linha in linhas:
+        linha_norm = _norm(linha)
+        if "estacionamento" not in linha_norm:
+            continue
+        if any(termo in linha_norm for termo in ("sem custo", "gratuito", "cortesia")):
+            estacionamento_com_custo = False
+        elif ("com custo" in linha_norm or "cobrado" in linha_norm or "cobrada" in linha_norm
+              or "taxa" in linha_norm or re.search(r"R\s*\$", linha, re.I)):
+            estacionamento_com_custo = True
+    dados["pagamento"]["estacionamento_com_custo"] = estacionamento_com_custo
+    dados["hits"]["observacao_hits"] = _montar_observacao_hits(dados)
+    fontes["hits.observacao_hits"] = {"regra": "modelo B2B preenchido com os dados extraidos e regras de ocupacao/pagamento"}
+
     dados["hits"]["email_contato_hospede"] = dados["agencia"]["email_contato"]
     return validar(dados)
+
+
+def _formatar_valor_observacao(valor: str | None, moeda: str | None) -> str | None:
+    if not valor:
+        return None
+    original = str(valor).replace("\u00a0", "").strip()
+    if "," in original and "." in original:
+        if original.rfind(",") > original.rfind("."):
+            original = original.replace(".", "").replace(",", ".")
+        else:
+            original = original.replace(",", "")
+    elif "," in original:
+        original = original.replace(",", ".")
+    try:
+        numero = Decimal(original)
+    except InvalidOperation:
+        return None
+    formatado = f"{numero:,.2f}"
+    if moeda == "BRL":
+        formatado = formatado.replace(",", "X").replace(".", ",").replace("X", ".")
+        return f"R$ {formatado}"
+    return f"{moeda} {formatado}" if moeda else formatado
+
+
+def _montar_observacao_hits(dados: dict) -> str:
+    linhas: list[str] = []
+    quantidade = dados["hospede"].get("quantidade_hospedes")
+    if quantidade == 1:
+        tipo_ocupacao = "SGL"
+    elif quantidade == 2:
+        tipo_ocupacao = dados["hits"].get("composicao_quarto")
+    else:
+        tipo_ocupacao = dados["hits"].get("composicao_quarto")
+
+    primeira_linha = [valor for valor in (
+        tipo_ocupacao,
+        dados["acomodacao"].get("categoria"),
+        _formatar_valor_observacao(
+            dados["financeiro"].get("valor_diaria"), dados["financeiro"].get("moeda")
+        ),
+    ) if valor]
+    if primeira_linha:
+        linhas.append(" ".join(str(valor).upper() if indice < 2 else str(valor) for indice, valor in enumerate(primeira_linha)))
+    if quantidade == 1:
+        linhas.append("SINGLE")
+
+    confirmacao = dados["reserva"].get("numero_confirmacao") or dados["reserva"].get("localizador")
+    linhas.append(f"B2B ({confirmacao})" if confirmacao else "B2B")
+    modalidade = dados["pagamento"].get("modalidade")
+    if modalidade == "CV":
+        linhas.append("PAGTO DAS DIÁRIAS VIA CV (B2B)")
+    elif modalidade == "FATURADO":
+        linhas.append("PAGTO DAS DIÁRIAS FATURADO PARA CNPJ DA EMPRESA (B2B)")
+    elif modalidade == "PAGAMENTO_DIRETO":
+        linhas.append("PAGTO DIRETO PELO HÓSPEDE NA ACOMODAÇÃO (B2B)")
+    linhas.append("NF CONFORME VOUCHER")
+    if dados["pagamento"].get("estacionamento_com_custo"):
+        linhas.append("ESTACIONAMENTO COM CUSTO")
+    return "\n".join(linhas)
 

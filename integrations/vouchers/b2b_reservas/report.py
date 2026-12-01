@@ -40,6 +40,14 @@ def _dados_para_saida(dados: dict[str, Any], revelar: bool) -> dict[str, Any]:
     pagamento["empresa_cnpj_original"] = _ocultar_cnpj(pagamento.get("empresa_cnpj_original"))
     saida["hits"]["email_contato_hospede"] = agencia.get("email_contato")
     saida["hits"]["empresa_cnpj"] = _ocultar_cnpj(saida["hits"].get("empresa_cnpj"))
+    observacao = saida["hits"].get("observacao_hits")
+    if observacao:
+        for chave in ("localizador", "numero_confirmacao", "identificador_portal"):
+            identificador = saida["reserva"].get(chave)
+            if identificador and len(str(identificador)) > 4:
+                oculto = f"{'*' * (len(str(identificador)) - 4)}{str(identificador)[-4:]}"
+                observacao = observacao.replace(str(identificador), oculto)
+        saida["hits"]["observacao_hits"] = observacao
     for chave in ("localizador", "numero_confirmacao", "identificador_portal"):
         valor = saida["reserva"].get(chave)
         if valor and len(str(valor)) > 4:
