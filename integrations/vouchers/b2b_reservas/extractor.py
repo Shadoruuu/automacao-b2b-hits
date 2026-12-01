@@ -312,9 +312,7 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
     quantidade_hospedes = dados["hospede"]["quantidade_hospedes"]
     if quantidade_hospedes == 1:
         dados["hits"]["composicao_quarto"] = "CASAL"
-        dados["hits"]["observacao_hits"] = "SINGLE"
         fontes["hits.composicao_quarto"] = {"regra": "ocupacao de 1 hospede usa quarto CASAL"}
-        fontes["hits.observacao_hits"] = {"regra": "ocupacao individual recebe observacao SINGLE"}
         if dados["acomodacao"]["composicao"] == "TWIN":
             dados["auditoria"]["opcoes_candidatas"]["hits.composicao_quarto"] = [
                 "CASAL (regra para 1 hospede)", "TWIN (configuracao explicita no voucher)"
@@ -517,9 +515,6 @@ def _montar_observacao_hits(dados: dict) -> str:
     ) if valor]
     if primeira_linha:
         linhas.append(" ".join(str(valor).upper() if indice < 2 else str(valor) for indice, valor in enumerate(primeira_linha)))
-    if quantidade == 1:
-        linhas.append("SINGLE")
-
     confirmacao = dados["reserva"].get("numero_confirmacao") or dados["reserva"].get("localizador")
     linhas.append(f"B2B ({confirmacao})" if confirmacao else "B2B")
     modalidade = dados["pagamento"].get("modalidade")
