@@ -1,0 +1,33 @@
+# Extração do voucher B2B Reservas
+
+## Execução
+
+Com Outlook Classic aberto e `.env` configurado:
+
+```powershell
+python -m integrations.outlook.main --extrair-voucher --pasta B2B
+```
+
+O comando lê até os 20 e-mails mais recentes da pasta selecionada e processa o primeiro com exatamente um link candidato no host aprovado `portal.b2breservas.com.br`. Para restringir a uma mensagem, use `--id-email <EntryID>`. A listagem normal (`--listar-emails`) continua sem acessar link algum.
+
+Por padrão, o relatório mascara nomes, e-mails, CNPJ e identificadores. Em terminal local controlado, `--mostrar-dados-pessoais` exibe os campos completos para conferência.
+
+## Fluxo técnico e limites
+
+1. Reaproveita a leitura Outlook COM e o extrator de links já existente.
+2. Faz uma requisição HTTP sem cookies, credenciais ou sessão. A allowlist é o host exato do portal; cada redirecionamento é validado e deve permanecer no mesmo host. Não altera User-Agent para se passar por navegador, não configura proxy, não repete automaticamente a requisição e interrompe em respostas HTTP não exitosas.
+3. Identifica HTML, PDF, texto, imagem ou outro formato. HTML usa o parser da biblioteca padrão; PDF usa `pypdf`. Imagens são identificadas, mas ainda não passam por OCR.
+4. O adaptador `b2b_reservas` extrai campos por rótulos observados no documento. Valores não explicitamente encontrados permanecem nulos. O acesso a portal, autenticação, captcha e Playwright não são tentados como forma de contornar uma restrição.
+5. O relatório registra status HTTP, formato, resultado da leitura, tamanho e hash SHA-256. O conteúdo recebido é preservado em `data/vouchers/`, diretório ignorado pelo Git, com nome baseado no hash; links assinados não são armazenados. Cada execução faz uma única busca, sem retries automáticos, e não grava cópias locais idênticas.
+
+No voucher real inicial, a resposta HTTP foi um PDF e não exigiu navegador. Os rótulos observados incluem “Hóspedes”, “Cliente”, “Confirmação da Reserva”, “Check-In”, “Check-Out”, “Categoria”, “Tipo Apto”, “Valor médio da Diária para o período”, “Nome para faturamento” e “CNPJ para faturamento”. O campo “Cliente” é apresentado como candidato à agência, pois não foi confirmado como sinônimo do nome de faturamento. O número de confirmação é mantido separado do localizador; não foi criado localizador quando o documento não o mostrou.
+
+## Campos e revisão
+
+- Check-in/check-out são normalizados em ISO e as diárias são calculadas pela diferença entre as datas.
+- Categoria e descrição (por exemplo, metragem) ficam separados do tipo original do apartamento. Código como `SGL` é preservado sem converter em configuração de camas.
+- Apenas o rótulo explícito de valor médio/diária preenche `valor_diaria`. Valor total não é dividido nem transformado em diária.
+- CNPJ é normalizado para letras/dígitos e o original permanece em `agencia.cnpj_original`/auditoria. Nome e CNPJ sob faturamento são preservados nesses campos; qualquer CNPJ fora desse contexto não é atribuído automaticamente à agência.
+- E-mails que coincidem com o domínio do remetente do hotel são excluídos do contato da agência. A seleção de e-mail por domínio compatível com nome de faturamento fica registrada como regra de origem; opções sem correspondência permanecem ambíguas.
+- `localizador` e `observacao_hits` ficam nulos se não forem apresentados. O status permanece `AGUARDANDO_VALIDACAO`; não há etapa de inserção no HITS.
+

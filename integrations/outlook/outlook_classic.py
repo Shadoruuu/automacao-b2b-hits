@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import unicodedata
+from typing import Any
+
+from integrations.outlook.config import OutlookConfig
+from integrations.outlook.message import MensagemEmail
+
+
+OL_FOLDER_INBOX = 6
+PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001E"
+
+
+class OutlookClassicError(RuntimeError):
+    pass
+
+
+def _normalizar(valor: str) -> str:
+    sem_acentos = "".join(
+        caractere for caractere in unicodedata.normalize("NFKD", valor.casefold())
+        if not unicodedata.combining(caractere)
+    )
+    return " ".join(sem_acentos.split())
+
+
+class OutlookClassicReader:
+    """Consulta apenas a pasta filha configurada da Inbox no Outlook Classic."""
+
+    def __init__(self, mailbox_name: str):
+        try:
+            import pythoncom
+            import win32com.client
+        except ImportError as exc:
+            raise OutlookClassicError(
+                "pywin32 não está instalado neste ambiente. Instale requirements.txt no .venv."
+            ) from exc
+
+        pythoncom.CoInitialize()
+        self._pythoncom = pythoncom
+        try:
+            # Não iniciar uma segunda instância: o primeiro startup pode abrir
+            # diálogos de perfil/credencial invisíveis e deixar a automação presa.
+            self._outlook = win32com.client.GetActiveObject("Outlook.Application")
+            self._session = self._outlook.GetNamespace("MAPI")
+        except Exception as exc:
+            self._pythoncom.CoUninitialize()
+            raise OutlookClassicError(
+                "Não consegui obter o Outlook Classic ativo via COM. Abra o Outlook Classic no mesmo usuário "
+                "e sessão do terminal, conclua qualquer solicitação de perfil/login e execute novamente. "
+                "O leitor não inicia outra instância automaticamente."
+            ) from exc
+        self._mailbox_name = mailbox_name
+
+    def _store(self) -> Any:
+        lojas = self._session.Stores
+        nomes = [str(lojas.Item(i).DisplayName) for i in range(1, lojas.Count + 1)]
+        alvo = _normalizar(self._mailbox_name)
+        exatos = [lojas.Item(i) for i in range(1, lojas.Count + 1)
+                  if _normalizar(str(lojas.Item(i).DisplayName)) == alvo]
+        candidatos = exatos or [lojas.Item(i) for i in range(1, lojas.Count + 1)
+                               if alvo and alvo in _normalizar(str(lojas.Item(i).DisplayName))]
+        if len(candidatos) == 1:
+            return candidatos[0]
+        if len(candidatos) > 1:
+            raise OutlookClassicError(
+                f"Mais de uma caixa corresponde a '{self._mailbox_name}'. Ajuste OUTLOOK_MAILBOX_NAME."
+            )
+        disponiveis = ", ".join(nomes) if nomes else "nenhuma caixa no perfil"
+        raise OutlookClassicError(
+            f"A caixa '{self._mailbox_name}' não foi encontrada no perfil Outlook. "
+            f"Caixas disponíveis: {disponiveis}. Ajuste OUTLOOK_MAILBOX_NAME."
+        )
+
+    @staticmethod
+    def _pasta_direta(pai: Any, nome: str) -> Any | None:
+        alvo = _normalizar(nome)
+        pastas = pai.Folders
+        for indice in range(1, pastas.Count + 1):
+            pasta = pastas.Item(indice)
+            if _normalizar(str(pasta.Name)) == alvo:
+                return pasta
+        return None
+
+    def _pai_configurado(self, inbox: Any, caminho: str) -> Any:
+        partes = [parte.strip() for parte in caminho.replace("\\", "/").split("/") if parte.strip()]
+        if not partes or _normalizar(partes[0]) != "inbox":
+            raise OutlookClassicError(
+                "OUTLOOK_FOLDER_PARENT deve começar com Inbox; o leitor só percorre o caminho configurado."
+            )
+        atual = inbox
+        for parte in partes[1:]:
+            atual = self._pasta_direta(atual, parte)
+            if atual is None:
+                raise OutlookClassicError(
+                    f"A pasta pai '{parte}' não existe no caminho '{caminho}'. "
+                    "Crie a estrutura dentro da Caixa de Entrada antes de executar."
+                )
+        return atual
+
+    @staticmethod
+    def _email_smtp(item: Any) -> str:
+        endereco = str(getattr(item, "SenderEmailAddress", "") or "").strip()
+        if str(getattr(item, "SenderEmailType", "")).upper() != "EX":
+            return endereco
+        try:
+            sender = item.Sender
+            usuario = sender.GetExchangeUser() if sender else None
+            smtp = str(usuario.PrimarySmtpAddress or "").strip() if usuario else ""
+            if smtp:
+                return smtp
+        except Exception:
+            pass
+        try:
+            return str(item.PropertyAccessor.GetProperty(PR_SMTP_ADDRESS) or endereco).strip()
+        except Exception:
+            return endereco
+
+    def listar_emails(self, config: OutlookConfig, folder_override: str | None = None,
+                      *, somente_nao_lidos: bool = False) -> list[MensagemEmail]:
+        nome_pasta = folder_override.strip() if folder_override else config.folder_name
+        try:
+            inbox = self._store().GetDefaultFolder(OL_FOLDER_INBOX)
+            pai = self._pai_configurado(inbox, config.folder_parent)
+            pasta = self._pasta_direta(pai, nome_pasta)
+        except OutlookClassicError:
+            raise
+        except OutlookClassicError:
+            raise
+        except Exception as exc:
+            raise OutlookClassicError(
+                f"Não consegui abrir a Caixa de Entrada da caixa '{config.mailbox_name}'."
+            ) from exc
+        if pasta is None:
+            raise OutlookClassicError(
+                f"A pasta '{nome_pasta}' não existe como filha direta de '{config.folder_parent}' "
+                f"na caixa '{config.mailbox_name}'. Crie '{nome_pasta}' dentro da Caixa de Entrada e tente novamente."
+            )
+
+        try:
+            itens = pasta.Items
+            if somente_nao_lidos:
+                # Restringe no Outlook antes de ler o corpo de qualquer mensagem.
+                itens = itens.Restrict("[UnRead] = True")
+            itens.Sort("[ReceivedTime]", True)
+            quantidade_disponivel = int(itens.Count)
+            if somente_nao_lidos:
+                emails_nao_lidos = []
+                for indice in range(1, quantidade_disponivel + 1):
+                    item = itens.Item(indice)
+                    if int(getattr(item, "Class", 0)) == 43:
+                        emails_nao_lidos.append(item)
+                if len(emails_nao_lidos) != 1:
+                    raise OutlookClassicError(
+                        f"Esperava exatamente 1 e-mail não lido na pasta '{nome_pasta}', "
+                        f"mas encontrei {len(emails_nao_lidos)}. Nenhum corpo foi lido."
+                    )
+                itens_selecionados = emails_nao_lidos
+            else:
+                itens_selecionados = None
+            mensagens: list[MensagemEmail] = []
+            indice = 1
+            while (indice <= quantidade_disponivel if itens_selecionados is None
+                   else indice <= len(itens_selecionados)) and len(mensagens) < config.email_limit:
+                item = itens.Item(indice) if itens_selecionados is None else itens_selecionados[indice - 1]
+                indice += 1
+                # 43 é olMail; ignora convites e outros tipos sem abrir conteúdo.
+                if int(getattr(item, "Class", 0)) != 43:
+                    continue
+                recebido = getattr(item, "ReceivedTime", None)
+                mensagens.append(MensagemEmail(
+                    id=str(getattr(item, "EntryID", "") or ""),
+                    remetente_nome=str(getattr(item, "SenderName", "") or ""),
+                    remetente_email=self._email_smtp(item),
+                    assunto=str(getattr(item, "Subject", "") or ""),
+                    recebido_em=recebido,
+                    tem_anexos=int(item.Attachments.Count) > 0,
+                    corpo_texto=str(getattr(item, "Body", "") or ""),
+                    corpo_html=str(getattr(item, "HTMLBody", "") or ""),
+                ))
+            return mensagens
+        except OutlookClassicError:
+            raise
+        except Exception as exc:
+            raise OutlookClassicError(
+                f"Falha ao listar mensagens da pasta '{nome_pasta}' no Outlook Classic."
+            ) from exc
+
+    def fechar(self) -> None:
+        try:
+            self._pythoncom.CoUninitialize()
+        except Exception:
+            pass
+

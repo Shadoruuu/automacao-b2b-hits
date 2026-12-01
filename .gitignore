@@ -1,4 +1,8 @@
 # Local credentials and environment files
+.venv/
+.vscode/
+__pycache__/
+*.py[cod]
 .env
 .env.*
 !.env.example
@@ -9,3 +13,7 @@ gitignore/*.secret
 storage_state*.json
 playwright/.auth/
 *.log
+data/
+*.sqlite
+*.sqlite3
+*.db
