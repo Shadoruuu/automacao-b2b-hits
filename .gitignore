@@ -1,0 +1,11 @@
+# Local credentials and environment files
+.env
+.env.*
+!.env.example
+gitignore/*.env
+gitignore/*.secret
+
+# Browser sessions and runtime artifacts
+storage_state*.json
+playwright/.auth/
+*.log
