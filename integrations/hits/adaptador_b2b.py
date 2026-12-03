@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 
 from . import config
 from .erros import ErroValidacao
-from .regras import formatar_valor_brl, resolver_hotel
+from .regras import formatar_valor_brl, nivel_da_categoria_vendida, resolver_hotel
 from .reserva import Reserva
 
 
@@ -98,6 +98,11 @@ def adaptar(voucher: dict, hoteis: list[dict] | None = None) -> ResultadoAdaptac
     moeda = financeiro.get("moeda")
     if moeda and moeda != "BRL":
         bloqueios.append(f"Moeda {moeda}: o HITS recebe valores em BRL.")
+    categoria = acomodacao.get("categoria")
+    if not categoria:
+        bloqueios.append("Categoria não informada no voucher: o robô não escolhe categoria às cegas.")
+    elif not nivel_da_categoria_vendida(categoria):
+        bloqueios.append(f"Categoria {categoria!r} do voucher não é Luxo nem Standard: escolha manual.")
     elif not moeda:
         avisos.append("Moeda não informada no voucher; assumido BRL.")
 
@@ -138,6 +143,8 @@ def adaptar(voucher: dict, hoteis: list[dict] | None = None) -> ResultadoAdaptac
         "data_saida": _data_br(periodo.get("checkout")),
         "qtd_hospedes": str(quantidade or ""),
         "tipo_quarto": composicao or "",
+        "categoria_voucher": acomodacao.get("categoria") or "",
+        "categoria_obrigatoria": nivel_da_categoria_vendida(acomodacao.get("categoria")) or "",
         "valor": formatar_valor_brl(float(total)) if total is not None else "",
         "agencia": agencia.get("nome") or "",
         "empresa": empresa,

@@ -100,6 +100,18 @@ def e_standard(cabecalho: str) -> bool:
     return bool(re.search(r"\bSTANDARD\b|\bSTD\b", cabecalho))
 
 
+def nivel_da_categoria_vendida(categoria: str | None) -> str | None:
+    """Nível do HITS para a categoria escrita no voucher ("LUXO", "STANDARD",
+    "STD"). Outras (Superior, Suíte...) ficam None: o robô não as escolhe
+    sozinho, e o adaptador B2B bloqueia antes."""
+    texto = sem_acento(categoria or "").upper()
+    if re.search(r"\bLUXO\b", texto) and not any(m in texto for m in NIVEIS_ACIMA):
+        return "LUXO"
+    if e_standard(texto) and not any(m in texto for m in NIVEIS_ACIMA):
+        return "STANDARD"
+    return None
+
+
 def nivel_coobrastur(nomes_categorias: list[str]) -> str:
     """"STANDARD" se o hotel tem alguma categoria Standard; senão "LUXO"."""
     return "STANDARD" if any(e_standard(cabecalho_categoria(n)) for n in nomes_categorias) else "LUXO"
@@ -107,6 +119,7 @@ def nivel_coobrastur(nomes_categorias: list[str]) -> str:
 
 def escolher_categoria(
     descricoes: list[str], qtd_hospedes: int, tipo_quarto: str = "", nivel: str | None = None,
+    nivel_obrigatorio: str | None = None,
 ) -> tuple[int, str, bool, str | None]:
     """Escolhe a categoria entre os blocos devolvidos pela busca do HITS.
 
@@ -119,6 +132,11 @@ def escolher_categoria(
     motivo_conferir vem preenchido quando nada do padrão servia e foi usada
     qualquer categoria disponível (pedido de 2026-11-23). Levanta
     ErroTemporario só quando não há categoria utilizável.
+
+    `nivel_obrigatorio` ("STANDARD" ou "LUXO") vem da categoria VENDIDA no
+    voucher (B2B): só esse nível serve, sem cair para outro nem para
+    "qualquer categoria". Pedido de 2026-12-03: o B2B vendeu LUXO e o robô
+    criou em CAST (Casal Standard) no Xanxerê — incorreto.
     """
     cabecalhos = [cabecalho_categoria(d) for d in descricoes]
     pede_twin = bool(re.search(r"\bTWIN\b|SOLTEIRO", sem_acento(tipo_quarto).upper()))
@@ -137,7 +155,8 @@ def escolher_categoria(
     else:
         ordem = []
 
-    for nivel_alvo in ("STANDARD", "LUXO"):
+    niveis = (nivel_obrigatorio,) if nivel_obrigatorio else ("STANDARD", "LUXO")
+    for nivel_alvo in niveis:
         elegiveis = [i for i, cab in enumerate(cabecalhos) if do_nivel(cab, nivel_alvo)]
         for tipo, montar_casal in ordem:
             for i in elegiveis:
@@ -145,6 +164,12 @@ def escolher_categoria(
                     pedido = "TWIN" if pede_twin else ("CASAL" if qtd_hospedes <= 2 else tipo)
                     return i, f"{pedido} {'STD' if nivel_alvo == 'STANDARD' else 'LUXO'}", montar_casal, None
 
+    if nivel_obrigatorio:
+        raise ErroTemporario(
+            f"O voucher vendeu {nivel_obrigatorio} e a busca não devolveu categoria {nivel_obrigatorio} "
+            f"para {qtd_hospedes} hóspede(s){' TWIN' if pede_twin else ''} nessas datas — reserva não criada, "
+            "escolha a categoria manualmente."
+        )
     nao_pne = [i for i, cab in enumerate(cabecalhos) if "PNE" not in cab
                and (pede_twin or not TIPOS["TWIN"].search(cab))]
     if nao_pne:

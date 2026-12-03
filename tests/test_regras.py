@@ -139,3 +139,26 @@ class TestCardEHotel:
         assert regras.pontuacao_empresa("Empresa Ficticia S/A", "EMPRESA FICTICIA S A") == 1.0
         assert regras.pontuacao_empresa("Empresa Ficticia", "EMPRESA FICTICIA S/A - 44.555.666/0001-77") == 0.96
         assert regras.pontuacao_empresa("Empresa Ficticia", "Outra Coisa Ltda") < 0.45
+
+
+CAST = "CAST" + chr(10) + "CASAL STANDARD" + chr(10) + "2 Max." + chr(10) + "BRL 259,00"
+
+
+class TestCategoriaVendida:
+    def test_luxo_vendido_nao_vira_standard(self):
+        # 2026-12-03, Xanxerê: o B2B vendeu LUXO e o robô criou em CAST.
+        assert regras.escolher_categoria([CAST, LUXO_CA], 1, "CASAL", nivel_obrigatorio="LUXO")[:2] == (1, "CASAL LUXO")
+
+    def test_sem_luxo_nao_cai_para_outra(self):
+        with pytest.raises(ErroTemporario, match="vendeu LUXO"):
+            regras.escolher_categoria([CAST, SUPERIOR_CA], 1, "CASAL", nivel_obrigatorio="LUXO")
+
+    def test_sem_nivel_obrigatorio_mantem_regra_coobrastur(self):
+        assert regras.escolher_categoria([LUXO_CA, CAST], 1)[:2] == (1, "CASAL STD")
+
+    @pytest.mark.parametrize("texto, nivel", [
+        ("LUXO", "LUXO"), ("Luxo Casal", "LUXO"), ("STANDARD", "STANDARD"), ("STD", "STANDARD"),
+        ("SUPERIOR LUXO", None), ("SUITE", None), ("", None), (None, None),
+    ])
+    def test_nivel_da_categoria_vendida(self, texto, nivel):
+        assert regras.nivel_da_categoria_vendida(texto) == nivel

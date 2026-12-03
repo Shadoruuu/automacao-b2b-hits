@@ -36,7 +36,7 @@ SAIDA_OK, SAIDA_BLOQUEADA, SAIDA_ERRO = 0, 3, 4
 
 # ------------------------------------------------------------ orquestração
 def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | None = None,
-            espera_s: float | None = None) -> str:
+            espera_s: float | None = None, refazer_sobre: tuple[str, ...] = ()) -> str:
     """Cria (se preciso) e corrige a reserva. Devolve o status final do registro.
 
     Nunca recria: se o registro já tem voucher, só retoma a correção; depois
@@ -47,6 +47,18 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
     localizador = reserva.localizador_canal()
     hotel = reserva.dados.get("hotel", "")
     anterior = registro.obter(localizador)
+
+    if refazer_sobre:
+        # Recriação pedida pelo usuário sobre reserva(s) já CANCELADA(s) no
+        # HITS (2026-12-03: 763635 criada em categoria errada). O registro
+        # local só pode apontar para um voucher da lista; o robô confere no
+        # HITS que todos os vouchers do localizador estão Cancelados.
+        if anterior and anterior.get("voucher") and anterior["voucher"] not in refazer_sobre:
+            raise ErroDuplicado(
+                f"O registro local aponta o voucher {anterior['voucher']}, fora de --refazer-sobre-cancelada."
+            )
+        reserva.dados["refazer_sobre_canceladas"] = list(refazer_sobre)
+        anterior = None
 
     if anterior and anterior["status"] in NAO_TOCAR:
         log.info("Localizador %s já está '%s' (voucher %s); nada a fazer.",
@@ -167,9 +179,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--id-email", help="EntryID da mensagem do Outlook.")
     parser.add_argument("--nao-lido", action="store_true", help="Usa o único e-mail não lido da pasta.")
     parser.add_argument("--mostrar-dados-pessoais", action="store_true")
+    parser.add_argument("--refazer-sobre-cancelada", metavar="VOUCHER", action="append", default=[],
+                        help="Com --criar: recria mesmo que o localizador já tenha este voucher, "
+                             "desde que ele esteja Cancelado no HITS (o robô confere).")
     args = parser.parse_args(argv)
     if args.criar and not args.confirmo_escrita:
         parser.error("--criar grava no HITS: repita com --confirmo-escrita.")
+    if args.refazer_sobre_cancelada and not args.criar:
+        parser.error("--refazer-sobre-cancelada só vale com --criar.")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         datefmt="%H:%M:%S", stream=sys.stdout)
@@ -214,7 +231,8 @@ def main(argv: list[str] | None = None) -> int:
 
         registro = Registro()
         try:
-            status = inserir(reserva, sistema, registro)
+            status = inserir(reserva, sistema, registro,
+                             refazer_sobre=tuple(v.strip() for v in args.refazer_sobre_cancelada if v.strip()))
         except (ErroDuplicado, ErroTemporario, ErroSistema, ErroValidacao) as erro:
             situacao = registro.obter(reserva.localizador_canal()) or {}
             print(f"Não concluída ({situacao.get('status')}, voucher {situacao.get('voucher')}): {erro}",

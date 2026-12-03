@@ -107,3 +107,21 @@ def test_simulacao_mascara_dados_pessoais(voucher_extraido):
     assert resumo["pode_gravar"] is True
     assert "MARIA" not in str(resumo) and "reservas@" not in str(resumo)
     assert resumo["hits"]["observacao"].startswith("SGL LUXO R$ 195,00\nB2B (99887766)")
+
+
+def test_refazer_sobre_cancelada_recria_e_passa_a_lista_ao_robo(reserva, registro):
+    # 2026-12-03: 763635 criada em CAST (errado), cancelada pelo usuário, refeita.
+    registro.registrar("99887766", "concluida", "ok", voucher="763635")
+    robo = RoboFalso()
+    assert inserir(reserva, robo, registro, espera_s=0, refazer_sobre=("763635",)) == "concluida"
+    assert robo.criadas == 1
+    assert reserva.dados["refazer_sobre_canceladas"] == ["763635"]
+    assert registro.obter("99887766")["voucher"] == "761900"
+
+
+def test_refazer_sobre_outro_voucher_nao_recria(reserva, registro):
+    registro.registrar("99887766", "concluida", "ok", voucher="763635")
+    robo = RoboFalso()
+    with pytest.raises(ErroDuplicado):
+        inserir(reserva, robo, registro, espera_s=0, refazer_sobre=("111111",))
+    assert robo.criadas == 0

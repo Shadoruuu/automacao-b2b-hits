@@ -203,6 +203,10 @@ class SistemaReservas:
             hotel = self._hotel_hits(reserva.dados.get("hotel", "")) if self._multi_propriedade else ""
             self._entrar_na_lista(hotel)
             vouchers_existentes = self._verificar_duplicidade(localizador, hotel)
+            if vouchers_existentes and self._so_canceladas_autorizadas(reserva, vouchers_existentes):
+                log.info("Localizador %s só tem reserva(s) Cancelada(s) autorizada(s) (%s): recriando.",
+                         localizador, ", ".join(vouchers_existentes))
+                vouchers_existentes = []
             if vouchers_existentes:
                 raise ErroDuplicado(
                     f"Localizador do canal '{localizador}' já existe no HITS "
@@ -385,6 +389,31 @@ class SistemaReservas:
         if not vouchers:
             log.info("Pré-checagem concluída: nenhum registro encontrado para o localizador do canal.")
         return vouchers or []
+
+    def _so_canceladas_autorizadas(self, reserva: Reserva, vouchers: list[str]) -> bool:
+        """True só se TODOS os vouchers achados foram autorizados pelo usuário
+        (--refazer-sobre-cancelada) E o card de cada um mostra "Cancelada".
+        Lê a reserva pela grade já filtrada e volta a ela (só leitura)."""
+        autorizados = set(reserva.dados.get("refazer_sobre_canceladas") or [])
+        if not autorizados or set(vouchers) - autorizados:
+            return False
+        seletor_cards = config.SELETORES["detalhe_apartamento"]["card"]
+        for voucher in vouchers:
+            self._pagina.click(config.SELETORES["busca_voucher"]["botao_editar_template"].format(voucher=voucher))
+            status = ""
+            for _ in range(20):
+                cards = self._pagina.locator(seletor_cards)
+                if cards.count():
+                    status = parsear_card_apartamento(cards.first.inner_text()).get("status", "")
+                    if status:
+                        break
+                self._pagina.wait_for_timeout(500)
+            log.info("Voucher %s do mesmo localizador está '%s'.", voucher, status or "sem status lido")
+            self._fechar_visualizacao_reserva()
+            self._pagina.wait_for_timeout(800)
+            if status.casefold() != "cancelada":
+                return False
+        return True
 
     def verificar_duplicidade(self, reserva: Reserva) -> list[str]:
         """Só leitura: abre o HITS, vai ao hotel da reserva e devolve os
@@ -1152,8 +1181,10 @@ class SistemaReservas:
         # da própria busca; `categoria_nivel` é só um palpite (não manda mais).
         # motivo_conferir vem preenchido quando nada do padrão servia e foi
         # preciso usar qualquer categoria disponível (fica avisado).
+        # B2B: a categoria vendida no voucher manda (2026-12-03, LUXO virou CAST).
         indice, rotulo, montar_casal, motivo_conferir = escolher_categoria(
             descricoes, qtd_hospedes, reserva.dados.get("tipo_quarto", ""), reserva.dados.get("categoria_nivel"),
+            nivel_obrigatorio=reserva.dados.get("categoria_obrigatoria") or None,
         )
         # O aviso de idade de criança que faltou vai junto (observação + e-mail).
         self.motivo_fallback = "\n".join(m for m in (motivo_conferir, self.aviso_criancas) if m) or None
