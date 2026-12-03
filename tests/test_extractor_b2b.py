@@ -69,6 +69,22 @@ def test_dois_hospedes_com_casal_explicito(texto_voucher_pdf):
     assert d["hits"]["composicao_quarto"] == "CASAL"
 
 
+def test_forma_de_pagamento_cartao_basta_para_cv(texto_voucher_pdf):
+    # Vouchers 25541608 e 25540598 (2026-12-03): sem a linha "Itens de Faturamento: DEBITAR NO CARTAO".
+    texto = re.sub(r"\s*Itens de Faturamento:.*\nTAXA TURISMO\n", "\n", texto_voucher_pdf)
+    texto = texto.replace("DEBITAR SOMENTE DIARIAS E CAFE DA MANHA", "DEBITAR SOMENTE DIARIAS")
+    d = extrair(texto)
+    assert d["pagamento"]["modalidade"] == "CV"
+    assert "PAGTO DAS DIÁRIAS VIA CV (B2B)" in d["hits"]["observacao_hits"]
+
+
+def test_cartao_e_faturado_no_mesmo_voucher_fica_para_conferencia(texto_voucher_pdf):
+    texto = texto_voucher_pdf.replace("DEBITAR SOMENTE DIARIAS E CAFE DA MANHA", "FATURADO SOMENTE DIARIAS")
+    d = extrair(texto)
+    assert d["pagamento"]["modalidade"] is None
+    assert set(d["auditoria"]["opcoes_candidatas"]["pagamento.modalidade"]) == {"CV", "FATURADO"}
+
+
 def test_faturado_usa_cnpj_da_empresa(texto_voucher_pdf):
     texto = texto_voucher_pdf.replace("Forma de pagamento: Cartão de Crédito  Token: ZZ99TOK",
                                       "Forma de pagamento: FATURADO")

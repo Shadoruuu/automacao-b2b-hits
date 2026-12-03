@@ -61,9 +61,9 @@ Estados do registro: `criada`, `concluida`, `correcao_pendente`, `incerta`, `dup
 
 Login em `login.hitspms.net` (`#Email`, `#Password`, botão "Login"), escolha de hotel da conta de rede, troca de unidade e pesquisa de duplicidade pelo Localizador do Canal: rodou sem intervenção, em ~25 s.
 
+Primeira criação ao vivo (2026-12-03, voucher 25541608 → HITS 763635, Tri Hotel Xanxerê): troca de hotel, duplicidade, Empresa pelo CNPJ, criação, observação, Gestor de Canal e anexo do PDF automáticos. Uma intervenção: retirar a taxa de estacionamento (agora automatizada).
+
 ## Ainda não validado ao vivo
 
-- Todo o caminho de criação (`--criar`): nenhum teste de escrita foi feito.
-- Busca de Empresa pelo CNPJ no autocomplete (cai para o nome se não houver sugestão).
-- Campo `#SalesChannel` com o valor `B2B`.
-- Seletores de Anexos e da taxa de estacionamento (pendências 11 e 12).
+- Retirada automática da taxa de estacionamento (gravada a partir da intervenção; roda dentro da etapa `diaria`, antes de conferir o total).
+- Reserva com mais de uma noite e reserva FATURADO.

@@ -186,6 +186,13 @@ taxa_estacionamento:
   # é item removível. O código interrompe se não localizar um controle de
   # exclusão inequívoco ou se a confirmação não identificar o item.
   dialogo: ".modal.fade:visible, .swal2-popup:visible, .sweet-alert:visible, [role=dialog]:visible"
+  # Caminho gravado ao vivo em 2026-12-03 (intervenção do usuário, voucher
+  # 763635, Xanxerê): link "Taxas" do resumo → modal → desmarcar "Taxas de
+  # hospedagem" (#chkSelectAll, ng-click selectAll()) → botão done (saveFee()).
+  link_taxas: "#link_openModalFees_summary"
+  marcar_todas: "#chkSelectAll"
+  rotulo_marcar_todas: "label:has(#chkSelectAll)"
+  botao_salvar: "button[ng-click^='saveFee']"
 
 # Contato da reserva JÁ CRIADA (Cobranças da Central, 2026-11-30) — mapeado
 # ao vivo no voucher 760021 (Antonio Prado) sem salvar: o lápis libera

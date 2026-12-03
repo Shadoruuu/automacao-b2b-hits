@@ -36,7 +36,6 @@ from .regras import (
     pontuacao_empresa,
     remover_linha,
     resolver_hotel,
-    sem_acento,
     so_digitos,
     so_digitos_ou_texto,
     texto_observacao,
@@ -296,11 +295,14 @@ class SistemaReservas:
             # depois pelo voucher. A observação marca "VALOR A DEFINIR".
             if com_valor:
                 self._etapa("diaria", self._corrigir_valor_diaria, reserva,
-                            orientacao=f"Grave o total {reserva.dados.get('valor')} nas diárias e clique em Seguir.")
+                            orientacao=(f"Grave o total {reserva.dados.get('valor')} nas diárias, retire as "
+                                        "Taxas de hospedagem (estacionamento) e clique em Seguir."))
             else:
                 self.valor_diaria = None
-            self._etapa("taxa_estacionamento", self._remover_taxa_estacionamento_se_vinculada,
-                        orientacao="Retire a taxa de estacionamento (se houver) e clique em Seguir.")
+            if not com_valor:
+                # Com valor, a taxa já sai dentro da etapa "diaria", antes de conferir o total.
+                self._etapa("taxa_estacionamento", self._remover_taxa_estacionamento_se_vinculada,
+                            orientacao="Retire a taxa de estacionamento (se houver) e clique em Seguir.")
             self._etapa("observacao", self._adicionar_observacao, reserva, usou_fallback_luxo, motivo,
                         usou_fallback_twin, com_valor,
                         orientacao="Grave a observação (texto no log do terminal) e clique em Seguir.")
@@ -613,11 +615,15 @@ class SistemaReservas:
                 if not self._clicar_cartao_hotel(alvo):
                     raise ErroTemporario(f"Não achei o cartão do hotel {nome_hotel_hits!r} na escolha de hotel.")
             else:
-                self._pagina.locator(".my-hotels:visible").click()
-                self._pagina.wait_for_timeout(1000)
-                self._pagina.fill("#modalMyBrandSearchFor", nome_busca)
-                self._pagina.wait_for_timeout(1200)
-                if not self._clicar_cartao_hotel(alvo):
+                try:
+                    if self._abrir_modal_hoteis():
+                        self._pagina.fill("#modalMyBrandSearchFor", nome_busca)
+                        self._pagina.wait_for_timeout(1200)
+                    trocou = self._clicar_cartao_hotel(alvo)
+                except ErroTemporario as erro:
+                    log.info("Modal de hotéis indisponível (%s): voltando à escolha de hotel.", erro)
+                    trocou = self._escolher_hotel_pela_tela_inicial(alvo)
+                if not trocou:
                     raise ErroTemporario(f"Não achei o cartão do hotel {nome_hotel_hits!r} pra trocar de unidade.")
             if not self._visivel(config.SELETORES["login"]["seletor_pos_login"], timeout=30000):
                 raise ErroTemporario(f"Cliquei em {nome_hotel_hits!r}, mas o menu do HITS não apareceu.")
@@ -634,6 +640,53 @@ class SistemaReservas:
             except Exception:
                 pass
             raise ErroTemporario(f"Falha ao trocar de unidade pra {nome_hotel_hits!r}: {erro}") from erro
+
+    def _escolher_hotel_pela_tela_inicial(self, alvo_normalizado: str) -> bool:
+        """Plano B da troca de hotel. Achado ao vivo em 2026-12-03: com a
+        sessão salva o HITS abre #/home sem hotel escolhido (o storage_state
+        guarda cookies, não o hotel da aba) e .my-hotels não abre o modal.
+        A tela de escolha (#/login, cartões .card-property) funcionou no
+        mesmo dia; se a sessão tiver caído, refaz o login, que já entra no
+        hotel de self._hotel_alvo."""
+        base = config.SISTEMA_URL.split("#", 1)[0].rstrip("/")
+        self._pagina.goto(f"{base}/#/login")
+        try:
+            self._pagina.wait_for_load_state("networkidle", timeout=10000)
+        except Exception:
+            pass
+        if self._na_tela_de_login() and not self._visivel(".card-property", timeout=8000):
+            if "login.hitspms.net" in (self._pagina.url or ""):
+                self._sessao_confirmada = False
+                self._garantir_login()
+                return True
+        if self._visivel(".card-property", timeout=8000):
+            return self._clicar_cartao_hotel(alvo_normalizado)
+        return False
+
+    def _abrir_modal_hoteis(self, tentativas: int = 4) -> bool:
+        """Abre o modal "Meus hotéis". Achado ao vivo em 2026-12-03 (voucher
+        25541608): com sessão salva válida, o clique em .my-hotels logo após
+        abrir #/home não abria nada (cabeçalho ainda carregando) e o fill
+        esperava 15 s em vão. Agora espera a página assentar e clica de novo
+        até o campo de busca aparecer. Devolve False se o modal abriu sem o
+        campo de busca mas com cartões (o clique no cartão não depende dele)."""
+        try:
+            self._pagina.wait_for_load_state("networkidle", timeout=10000)
+        except Exception:
+            pass
+        for _ in range(tentativas):
+            try:
+                botao = self._pagina.locator(".my-hotels:visible").first
+                botao.wait_for(state="visible", timeout=15000)
+                botao.click()
+            except Exception as erro:
+                raise ErroTemporario(f"Controle .my-hotels indisponível: {erro}") from erro
+            if self._visivel("#modalMyBrandSearchFor", timeout=5000):
+                return True
+            if self._pagina.locator(".card-property:visible").count():
+                return False
+            self._pagina.wait_for_timeout(2000)
+        raise ErroTemporario("O modal de hotéis não abriu depois de clicar em .my-hotels.")
 
     def _clicar_cartao_hotel(self, alvo_normalizado: str, tentativas: int = 40) -> bool:
         """Clica no cartão .card-property cujo id (ex.: "TRI HOTEL SMART
@@ -969,7 +1022,8 @@ class SistemaReservas:
             return
 
         if cnpj:
-            escolhido = self._buscar_sugestao_empresa(cnpj, lambda texto: 1.0 if cnpj in so_digitos(texto) else 0.0)
+            escolhido = self._buscar_sugestao_empresa(
+                cnpj, lambda texto: 1.0 if cnpj in so_digitos(texto) else 0.0, unica_basta=True)
             if escolhido:
                 log.info("Empresa associada pelo CNPJ: %s", escolhido)
                 return
@@ -987,14 +1041,22 @@ class SistemaReservas:
         log.info("Empresa associada pela sugestão do campo: %s", escolhido)
 
     def _buscar_sugestao_empresa(self, consulta: str, pontuar, usar_rotulo: bool = False,
-                                 minimo: float = 0.45) -> str | None:
+                                 minimo: float = 0.45, unica_basta: bool = False) -> str | None:
         """Digita `consulta` no campo Empresa e clica na melhor sugestão
         (pontuação >= `minimo`). Devolve o rótulo escolhido ou None.
 
         Só considera li.auto-complete-item logo ABAIXO do campo, para não
         confundir com o seletor de hotel do cabeçalho (texto homônimo)."""
         cfg = config.SELETORES["contato"]
-        self._pagina.click(cfg["empresa_botao_limpar"])
+        # Achado ao vivo em 2026-12-03: com a lista de sugestões aberta (busca
+        # anterior pelo CNPJ), o botão de limpar fica coberto e o clique
+        # esperava 15 s. Fecha a lista antes; se ainda assim não der, o fill
+        # substitui o texto do campo.
+        try:
+            self._pagina.keyboard.press("Escape")
+            self._pagina.click(cfg["empresa_botao_limpar"], timeout=3000)
+        except Exception:  # noqa: BLE001
+            log.info("Botão de limpar Empresa indisponível; substituindo o texto do campo.")
         self._pagina.fill(cfg["empresa_input"], consulta)
         candidatos = self._pagina.locator(cfg["empresa_sugestao_item"])
         try:
@@ -1003,6 +1065,7 @@ class SistemaReservas:
             return None
         caixa = self._pagina.locator(cfg["empresa_input"]).bounding_box()
         melhor, melhor_pontuacao, melhor_rotulo = None, -1.0, ""
+        validos = 0
         for i in range(candidatos.count()):
             item = candidatos.nth(i)
             try:
@@ -1018,10 +1081,16 @@ class SistemaReservas:
                 rotulo = item.locator(cfg["empresa_sugestao_rotulo"])
                 texto_rotulo = (rotulo.first.inner_text() if rotulo.count() else item.inner_text()).strip()
                 pontuacao = pontuar(texto_rotulo if usar_rotulo else item.inner_text())
+                validos += 1
                 if pontuacao > melhor_pontuacao:
                     melhor, melhor_pontuacao, melhor_rotulo = item, pontuacao, texto_rotulo
             except Exception:  # noqa: BLE001
                 continue
+        if melhor is not None and melhor_pontuacao < minimo and unica_basta and validos == 1:
+            # Achado ao vivo em 2026-12-03 (CNPJ da PAYTRACK): a sugestão mostra
+            # nome, e-mail e cidade, mas não o CNPJ. Pesquisa pelos 14 dígitos
+            # com UMA sugestão só é inequívoca.
+            melhor_pontuacao = minimo
         if melhor is None or melhor_pontuacao < minimo:
             return None
         melhor.click()
@@ -1191,88 +1260,43 @@ class SistemaReservas:
             self._pagina.click(botao)
 
     def _remover_taxa_estacionamento_se_vinculada(self) -> None:
-        """Remove somente um item HITS identificado como taxa de estacionamento.
+        """Retira as taxas de hospedagem (estacionamento) da reserva aberta.
 
-        Texto livre da reserva (incluindo a observação ``ESTACIONAMENTO COM
-        CUSTO``) nunca é tratado como taxa. Se a linha ou a confirmação não
-        puderem ser associadas sem ambiguidade ao item, interrompe a correção
-        para revisão humana.
+        Caminho gravado ao vivo em 2026-12-03 (intervenção do usuário no
+        voucher 763635, Xanxerê): o HITS lança sozinho a taxa de
+        estacionamento (R$ 10,00/diária no Xanxerê), que o voucher B2B não
+        inclui; o total só bate com o voucher sem ela. Link "Taxas" do resumo
+        → desmarcar "Taxas de hospedagem" → done. Idempotente: se já estiver
+        desmarcada, fecha sem salvar. A conferência do total (em
+        _corrigir_valor_diaria) é que garante que nada além disso mudou o valor.
         """
-        from playwright.sync_api import TimeoutError as TimeoutPlaywright
-
         cfg = config.SELETORES["taxa_estacionamento"]
-        padrao_rotulo = re.compile(
-            r"^(?:(?:taxa|tarifa)\s+(?:de\s+)?estacionamento|estacionamento)"
-            r"(?:\s+(?:diaria|diario))?(?:\s*[-:]?\s*(?:r\$?\s*)?[\d.,]+)?$",
-            re.IGNORECASE,
-        )
-
-        def _normalizar(texto: str) -> str:
-            texto = sem_acento(re.sub(r"\s+", " ", texto or "")).strip().casefold()
-            return texto
-
-        candidatos = []
-        for elemento in self._pagina.get_by_text(padrao_rotulo).all():
-            texto = elemento.inner_text().strip()
-            if not padrao_rotulo.fullmatch(_normalizar(texto)):
-                continue
-            # Evita contar contêiner e texto filho como duas taxas distintas.
-            tem_filho_igual = elemento.evaluate(
-                "e => Array.from(e.children).some(c => (c.innerText || '').trim() === (e.innerText || '').trim())"
-            )
-            if not tem_filho_igual:
-                candidatos.append(elemento)
-
-        if not candidatos:
+        link = self._pagina.locator(cfg["link_taxas"]).first
+        if not link.count():
+            log.info("Reserva sem link de Taxas: nenhuma taxa de hospedagem a retirar.")
             return
-        if len(candidatos) != 1:
-            raise ErroSistema(
-                "Há mais de um item de estacionamento na reserva; nenhum foi removido automaticamente."
-            )
-
-        item = candidatos[0]
-        controle_remover = None
-        for nivel in range(1, 7):
-            contenedor = item.locator(f"xpath=ancestor::*[{nivel}]")
-            if not contenedor.count():
-                break
-            for controle in contenedor.locator("button:visible, a:visible").all():
-                atributos = controle.evaluate(
-                    "e => [e.innerText, e.title, e.getAttribute('aria-label'), e.getAttribute('ng-click'), e.id].join(' ')"
-                )
-                if re.search(r"(?i)(delete|remove|exclude|excluir|remover|cancelar)", atributos):
-                    controle_remover = controle
-                    break
-            if controle_remover:
-                break
-        if controle_remover is None:
-            raise ErroSistema(
-                "A taxa de estacionamento está vinculada, mas o HITS não apresentou um controle de remoção identificável."
-            )
-
-        controle_remover.click()
-        self._pagina.wait_for_timeout(250)
-        dialogo = self._pagina.locator(cfg["dialogo"]).last
-        if dialogo.count() and dialogo.is_visible():
-            texto_dialogo = _normalizar(dialogo.inner_text())
-            if "estacionamento" not in texto_dialogo:
-                self._pagina.keyboard.press("Escape")
-                raise ErroSistema(
-                    "O HITS pediu confirmação sem identificar a taxa de estacionamento; a remoção foi cancelada."
-                )
-            confirmar = dialogo.get_by_text(re.compile(r"^(sim|excluir|remover)$", re.IGNORECASE)).last
-            if not confirmar.count():
-                self._pagina.keyboard.press("Escape")
-                raise ErroSistema("Não foi possível confirmar a remoção segura da taxa de estacionamento.")
-            confirmar.click()
+        link.click()
+        marcar = self._pagina.locator(cfg["marcar_todas"]).first
         try:
-            item.wait_for(state="detached", timeout=4000)
-        except TimeoutPlaywright as erro:
-            if item.count() and item.is_visible():
-                raise ErroSistema(
-                    "O HITS não confirmou a retirada da taxa de estacionamento; confira a reserva antes de tentar novamente."
-                ) from erro
-        log.info("Taxa de estacionamento vinculada removida da reserva aberta no HITS.")
+            marcar.wait_for(state="attached", timeout=8000)
+        except Exception as erro:
+            raise ErroTemporario("O modal de Taxas não abriu (sem 'Taxas de hospedagem').") from erro
+        self._pagina.wait_for_timeout(500)
+        if not marcar.is_checked():
+            log.info("Taxas de hospedagem já estavam desmarcadas.")
+            self._pagina.locator(cfg["botao_salvar"]).first.click()  # fecha o modal sem mudar nada
+            return
+        try:
+            marcar.click(timeout=3000)
+        except Exception:
+            self._pagina.locator(cfg["rotulo_marcar_todas"]).first.click()
+        self._pagina.wait_for_timeout(300)
+        if marcar.is_checked():
+            raise ErroTemporario("Não consegui desmarcar 'Taxas de hospedagem' no modal de Taxas.")
+        self._pagina.locator(cfg["botao_salvar"]).first.click()
+        self._pagina.wait_for_timeout(1000)
+        self._clicar_texto_visivel("Não", tentativas=3, intervalo_ms=200)
+        log.info("Taxas de hospedagem (estacionamento) retiradas da reserva.")
 
     def _anexar_pdf_b2b_se_disponivel(self, reserva: Reserva) -> None:
         """Anexa, pela função Anexos do HITS, o PDF original lido do Outlook B2B."""
@@ -1364,6 +1388,9 @@ class SistemaReservas:
             )
         self._pagina.click(cfg["botao_confirmar"])
         self._clicar_texto_visivel("Não", tentativas=6, intervalo_ms=200)
+        # O card soma a taxa de estacionamento que o HITS lança sozinho; sem
+        # retirá-la o total nunca bate com o voucher (2026-12-03, 763635).
+        self._remover_taxa_estacionamento_se_vinculada()
 
         # Conferir no card da reserva depois do salvamento, não apenas nos
         # campos do modal antes do clique. Se não confirmar, deixar a reserva
