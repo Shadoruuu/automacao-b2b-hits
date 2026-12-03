@@ -5,8 +5,9 @@ reserva existe, e uma nova execução do mesmo localizador só retoma a
 correção. Estados:
   criada             voucher existe; correção ainda não rodou/terminou
   concluida          criada, corrigida e conferida campo a campo no HITS
-  conferir           criada, mas a conferência final achou divergência que o
-                     robô não sabe editar (ou falhou) — conferir à mão
+  conferir           criada e corrigida, mas a conferência final falhou ou achou
+                     divergência que o robô não sabe editar — uma nova execução
+                     refaz só a conferência (lê e corrige o que sabe)
   correcao_pendente  criada, mas a correção falhou — retomar pelo voucher
   incerta            a criação foi disparada e o resultado não se confirmou
   duplicada          o HITS já tinha o localizador
@@ -23,7 +24,8 @@ from pathlib import Path
 from . import config
 
 RETOMAR_CORRECAO = ("criada", "correcao_pendente")
-NAO_TOCAR = ("concluida", "conferir", "incerta", "duplicada")
+RETOMAR_CONFERENCIA = ("conferir",)
+NAO_TOCAR = ("concluida", "incerta", "duplicada")
 
 
 class Registro:

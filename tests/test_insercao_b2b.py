@@ -192,5 +192,6 @@ class TestConferenciaFinal:
             inserir(reserva, robo, registro, tentativas=1, espera_s=0)
         assert registro.obter("99887766")["status"] == "conferir"
         outro = RoboFalso()
-        assert inserir(reserva, outro, registro, espera_s=0) == "conferir"
-        assert outro.criadas == 0 and outro.correcoes == []
+        assert inserir(reserva, outro, registro, espera_s=0) == "concluida"
+        # A nova execução só confere: não recria nem refaz a correção.
+        assert outro.criadas == 0 and outro.correcoes == [] and outro.conferidas == ["761900"]

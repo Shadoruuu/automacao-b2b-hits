@@ -29,7 +29,7 @@ from integrations.outlook.privacy import mascarar_email, mascarar_nome
 from . import config
 from .adaptador_b2b import ResultadoAdaptacao, adaptar
 from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao
-from .registro import NAO_TOCAR, RETOMAR_CORRECAO, Registro
+from .registro import NAO_TOCAR, RETOMAR_CONFERENCIA, RETOMAR_CORRECAO, Registro
 from .regras import texto_observacao
 from .reserva import Reserva
 from .retry import com_retry
@@ -71,7 +71,12 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
                  localizador, anterior["status"], anterior.get("voucher"))
         return anterior["status"]
 
-    if anterior and anterior["status"] in RETOMAR_CORRECAO and anterior.get("voucher"):
+    retomar_so_conferencia = bool(anterior and anterior["status"] in RETOMAR_CONFERENCIA
+                                  and anterior.get("voucher"))
+    if retomar_so_conferencia:
+        voucher = anterior["voucher"]
+        log.info("Retomando só a conferência do voucher %s (criada e corrigida antes).", voucher)
+    elif anterior and anterior["status"] in RETOMAR_CORRECAO and anterior.get("voucher"):
         voucher = anterior["voucher"]
         log.info("Retomando a correção do voucher %s (sem recriar).", voucher)
     else:
@@ -96,17 +101,18 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
         log.info("Reserva criada: voucher %s.", voucher)
         tempos["duplicidade+inserção"] = time.perf_counter() - inicio
 
-    inicio = time.perf_counter()
-    try:
-        # A aba fica aberta: a conferência segue na mesma reserva, sem pesquisar de novo.
-        com_retry(tentativas, espera_s)(sistema.corrigir_reserva)(
-            voucher, reserva, sistema.usou_fallback_luxo, sistema.motivo_fallback, sistema.usou_fallback_twin,
-            fechar_aba=False,
-        )
-    except (ErroTemporario, ErroSistema, ErroValidacao) as erro:
-        registro.registrar(localizador, "correcao_pendente", f"Correção falhou: {erro}", voucher=voucher)
-        raise
-    tempos["correção"] = time.perf_counter() - inicio
+    if not retomar_so_conferencia:
+        inicio = time.perf_counter()
+        try:
+            # A aba fica aberta: a conferência segue na mesma reserva, sem pesquisar de novo.
+            com_retry(tentativas, espera_s)(sistema.corrigir_reserva)(
+                voucher, reserva, sistema.usou_fallback_luxo, sistema.motivo_fallback, sistema.usou_fallback_twin,
+                fechar_aba=False,
+            )
+        except (ErroTemporario, ErroSistema, ErroValidacao) as erro:
+            registro.registrar(localizador, "correcao_pendente", f"Correção falhou: {erro}", voucher=voucher)
+            raise
+        tempos["correção"] = time.perf_counter() - inicio
 
     inicio = time.perf_counter()
     try:

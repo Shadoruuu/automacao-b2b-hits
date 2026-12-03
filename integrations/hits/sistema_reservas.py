@@ -459,6 +459,10 @@ class SistemaReservas:
 
         resultado: dict[str, tuple[str, str, str]] = {}
         try:
+            # O anexo do PDF (último passo da correção) deixa a janela Anexos
+            # aberta, e com ela a URL vira .../<voucher>/attachment (achado ao
+            # vivo em 2026-12-03): fecha antes de conferir se a reserva está aberta.
+            self._fechar_janela_anexos()
             if not re.search(rf"reservations/{re.escape(voucher)}/edit", self._pagina.url or ""):
                 hotel = self._hotel_hits(reserva.dados.get("hotel", "")) if self._multi_propriedade else ""
                 self._abrir_reserva_conferida(voucher, hotel)
@@ -907,18 +911,37 @@ class SistemaReservas:
         # (de uma tentativa anterior, com formulário em andamento) apenas
         # refoca essa aba em vez de abrir a listagem — fecha primeiro pra
         # garantir estado limpo (confirmado pelo usuário em 2026-07-25).
+        self._fechar_menu_se_aberto()
         self._fechar_aba_se_existir()
         cfg = config.SELETORES["navegacao"]
-        # _clicar_texto_visivel já repete até o item aparecer (até ~5 s); as
-        # esperas fixas de 2 s antes dele eram tempo morto (medido em 2026-12-03).
+        # _clicar_texto_visivel já repete até o item aparecer; as esperas
+        # fixas de 2 s antes dele eram tempo morto (medido em 2026-12-03).
         self._pagina.click(cfg["seletor_menu"])
         self._pagina.wait_for_timeout(500)
-        if not self._clicar_texto_visivel(cfg["texto_submenu_reserva"]):
-            raise ErroTemporario(f"Não encontrei '{cfg['texto_submenu_reserva']}' visível no menu.")
-        self._pagina.wait_for_timeout(500)
-        if not self._clicar_texto_visivel(cfg["texto_item_reservas"]):
+        # Achado ao vivo em 2026-12-03: o clique em "Reserva" às vezes não
+        # expande o submenu (menu ainda animando). Clica de novo em vez de
+        # esperar mais: a 2ª tentativa recolhe, a 3ª expande outra vez.
+        for _ in range(3):
+            if not self._clicar_texto_visivel(cfg["texto_submenu_reserva"]):
+                raise ErroTemporario(f"Não encontrei '{cfg['texto_submenu_reserva']}' visível no menu.")
+            self._pagina.wait_for_timeout(500)
+            if self._clicar_texto_visivel(cfg["texto_item_reservas"], tentativas=8):
+                break
+        else:
             raise ErroTemporario(f"Não encontrei '{cfg['texto_item_reservas']}' visível no submenu.")
         self._pagina.wait_for_timeout(800)
+
+    def _fechar_menu_se_aberto(self) -> None:
+        """Menu lateral aberto (de uma tentativa que falhou no meio) cobre a
+        página com .overlay-nav, que intercepta qualquer clique — inclusive o
+        de fechar abas (achado ao vivo em 2026-12-03)."""
+        overlay = self._pagina.locator(".overlay-nav:visible")
+        if overlay.count():
+            try:
+                overlay.first.click(timeout=2000)
+            except Exception:  # noqa: BLE001
+                self._pagina.keyboard.press("Escape")
+            self._pagina.wait_for_timeout(500)
 
     def _localizador_canal_em_uso(self, localizador: str) -> bool:
         return bool(self._pesquisar_localizador_canal(localizador))
