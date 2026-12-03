@@ -48,6 +48,9 @@ from .reserva import Reserva
 
 log = logging.getLogger(__name__)
 
+# Acima disso a busca por localizador não filtrou (ver _pesquisar_localizador_canal).
+MAX_VOUCHERS_POR_LOCALIZADOR = 5
+
 
 # Únicos campos confirmados editáveis numa reserva já criada, sem precisar
 # de uma sessão ao vivo pra descobrir seletor novo (mesmo passo que
@@ -1044,6 +1047,14 @@ class SistemaReservas:
                 "A busca do HITS indica registros para o localizador, mas não foi possível ler os vouchers. "
                 "Criação bloqueada por resultado inconclusivo."
             )
+        if len(set(vouchers)) > MAX_VOUCHERS_POR_LOCALIZADOR:
+            # Um localizador de canal tem 1 reserva (2-3 com recriações). Dezenas
+            # = o filtro não aplicou (lista anterior na tela): repetir a busca,
+            # nunca declarar duplicidade nem criar.
+            raise ErroTemporario(
+                f"A busca pelo localizador devolveu {len(set(vouchers))} reservas — o filtro não aplicou. "
+                "Criação bloqueada; a pesquisa será repetida."
+            )
         return vouchers
 
     def buscar_reserva_por_localizador(
@@ -1214,10 +1225,26 @@ class SistemaReservas:
                 continue
         raise ErroTemporario("Não encontrei o ícone de fechar a visualização da reserva.")
 
-    def _contador_estavel(self, tentativas: int = 6, intervalo_ms: int = 400) -> str:
+    def _contador_estavel(self, tentativas: int = 6, intervalo_ms: int = 400,
+                          espera_carregando_ms: int = 30000) -> str:
+        """Duas leituras iguais seguidas do contador "N registro(s)", nunca com
+        o aviso "Por favor aguarde..." na tela. Achado ao vivo em 2026-12-03:
+        com o HITS lento, o contador ficou parado no total ANTERIOR ao filtro
+        (150 reservas de todos os status) enquanto o filtro do localizador
+        carregava — duas leituras iguais deram falso positivo de duplicidade."""
         anterior = None
-        for _ in range(tentativas):
+        leituras = 0
+        esperado_ms = 0
+        while leituras < tentativas:
+            if self._carregando():
+                anterior = None  # leitura durante o carregamento não vale
+                if esperado_ms >= espera_carregando_ms:
+                    break
+                self._pagina.wait_for_timeout(300)
+                esperado_ms += 300
+                continue
             atual = self._pagina.get_by_text(re.compile(r"registro\(s\)")).first.inner_text()
+            leituras += 1
             if anterior is not None and atual == anterior:
                 return atual
             anterior = atual
@@ -1225,6 +1252,20 @@ class SistemaReservas:
         raise ErroTemporario(
             "O contador da busca de duplicidade não estabilizou; não é possível confirmar ausência de reserva."
         )
+
+    _JS_CARREGANDO = """() => [...document.querySelectorAll('.block-ui-container')].some(e => {
+        const cs = getComputedStyle(e), r = e.getBoundingClientRect();
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0.05
+            && r.width > 0 && r.height > 0; })"""
+
+    def _carregando(self) -> bool:
+        """Aviso "Por favor aguarde..." (block-ui) realmente na tela. Parado, ele
+        continua no DOM com opacidade 0 — o Playwright o considera visível,
+        por isso a checagem é pela opacidade (medido ao vivo em 2026-12-03)."""
+        try:
+            return bool(self._pagina.evaluate(self._JS_CARREGANDO))
+        except Exception:  # noqa: BLE001 — página navegando: trata como carregando
+            return True
 
     # -------------------------- etapas de criação ------------------------
     def _preencher_contato(self, reserva: Reserva) -> None:
