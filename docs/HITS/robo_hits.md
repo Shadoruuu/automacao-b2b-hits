@@ -61,9 +61,10 @@ Estados do registro: `criada`, `concluida`, `correcao_pendente`, `incerta`, `dup
 
 Login em `login.hitspms.net` (`#Email`, `#Password`, botão "Login"), escolha de hotel da conta de rede, troca de unidade e pesquisa de duplicidade pelo Localizador do Canal: rodou sem intervenção, em ~25 s.
 
-Primeira criação ao vivo (2026-12-03, voucher 25541608 → HITS 763635, Tri Hotel Xanxerê): troca de hotel, duplicidade, Empresa pelo CNPJ, criação, observação, Gestor de Canal e anexo do PDF automáticos. Uma intervenção: retirar a taxa de estacionamento (agora automatizada).
+Criação ao vivo (2026-12-03, reserva de teste no Tri Hotel Xanxerê): troca de hotel, duplicidade, Empresa pelo CNPJ, categoria vendida (LUXO → CALX), criação, retirada da taxa de estacionamento, observação, Gestor de Canal e anexo do PDF, tudo automático.
+
+Para refazer uma reserva já cancelada no HITS: `--criar --confirmo-escrita --refazer-sobre-cancelada <voucher cancelado>`.
 
 ## Ainda não validado ao vivo
 
-- Retirada automática da taxa de estacionamento (gravada a partir da intervenção; roda dentro da etapa `diaria`, antes de conferir o total).
 - Reserva com mais de uma noite e reserva FATURADO.

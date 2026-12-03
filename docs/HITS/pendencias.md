@@ -14,8 +14,9 @@
 8. Confirmar política para screenshot, logs, dados pessoais, retenção e auditoria.
 9. Confirmar com fornecedor/administrador se leitura via API interna é autorizada; preferir endpoint documentado oficialmente.
 10. Mapear cancelamento apenas se entrar formalmente no escopo e receber aprovação específica.
-11. ~~Revalidar o fluxo `Anexos`~~ — anexou o PDF ao vivo em 2026-12-03 (voucher 763635).
-12. Taxa de estacionamento: caminho gravado ao vivo em 2026-12-03 (link "Taxas" → desmarcar "Taxas de hospedagem" → done) e automatizado; falta ver a automação rodar sozinha numa próxima reserva. Desmarcar "Taxas de hospedagem" retira todas as taxas desse grupo; a conferência do total contra o voucher é a trava.
+11. ~~Revalidar o fluxo `Anexos`~~ — anexou o PDF ao vivo em 2026-12-03 (reserva de teste no Xanxerê).
+12. ~~Taxa de estacionamento~~ — retirada automática validada ao vivo em 2026-12-03, guiada pelo total (só age quando sobra exatamente a taxa do hotel). Falta ver reserva de várias noites.
+13. Confirmar se a pesquisa por Localizador do Canal com "todos os status" inclui reservas Canceladas (em 2026-12-03 não trouxe a cancelada).
 
 O conhecimento de tela mais direto já está documentado em `insercao_reservas.md`, `campos_reservas.md`, `navegacao.md` e `interface.md`; pendências aqui tratam de reconfirmação e regras ainda não fechadas.
 

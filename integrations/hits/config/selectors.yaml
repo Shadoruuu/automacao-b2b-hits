@@ -187,7 +187,7 @@ taxa_estacionamento:
   # exclusão inequívoco ou se a confirmação não identificar o item.
   dialogo: ".modal.fade:visible, .swal2-popup:visible, .sweet-alert:visible, [role=dialog]:visible"
   # Caminho gravado ao vivo em 2026-12-03 (intervenção do usuário, voucher
-  # 763635, Xanxerê): link "Taxas" do resumo → modal → desmarcar "Taxas de
+  # de teste, Xanxerê): link "Taxas" do resumo → modal → desmarcar "Taxas de
   # hospedagem" (#chkSelectAll, ng-click selectAll()) → botão done (saveFee()).
   link_taxas: "#link_openModalFees_summary"
   marcar_todas: "#chkSelectAll"

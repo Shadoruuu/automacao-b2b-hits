@@ -50,7 +50,7 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
 
     if refazer_sobre:
         # Recriação pedida pelo usuário sobre reserva(s) já CANCELADA(s) no
-        # HITS (2026-12-03: 763635 criada em categoria errada). O registro
+        # HITS (ex.: reserva de teste criada em categoria errada). O registro
         # local só pode apontar para um voucher da lista; o robô confere no
         # HITS que todos os vouchers do localizador estão Cancelados.
         if anterior and anterior.get("voucher") and anterior["voucher"] not in refazer_sobre:

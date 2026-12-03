@@ -110,17 +110,17 @@ def test_simulacao_mascara_dados_pessoais(voucher_extraido):
 
 
 def test_refazer_sobre_cancelada_recria_e_passa_a_lista_ao_robo(reserva, registro):
-    # 2026-12-03: 763635 criada em CAST (errado), cancelada pelo usuário, refeita.
-    registro.registrar("99887766", "concluida", "ok", voucher="763635")
+    # Reserva de teste criada em categoria errada, cancelada pelo usuário e refeita.
+    registro.registrar("99887766", "concluida", "ok", voucher="700001")
     robo = RoboFalso()
-    assert inserir(reserva, robo, registro, espera_s=0, refazer_sobre=("763635",)) == "concluida"
+    assert inserir(reserva, robo, registro, espera_s=0, refazer_sobre=("700001",)) == "concluida"
     assert robo.criadas == 1
-    assert reserva.dados["refazer_sobre_canceladas"] == ["763635"]
+    assert reserva.dados["refazer_sobre_canceladas"] == ["700001"]
     assert registro.obter("99887766")["voucher"] == "761900"
 
 
 def test_refazer_sobre_outro_voucher_nao_recria(reserva, registro):
-    registro.registrar("99887766", "concluida", "ok", voucher="763635")
+    registro.registrar("99887766", "concluida", "ok", voucher="700001")
     robo = RoboFalso()
     with pytest.raises(ErroDuplicado):
         inserir(reserva, robo, registro, espera_s=0, refazer_sobre=("111111",))

@@ -80,12 +80,21 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - Falha de segurança encontrada e corrigida: o observador gravava o conteúdo do campo de senha no `texto` do alvo (só `valor` era mascarado). Corrigido no JS e com segunda barreira no Python; os 3 arquivos já gravados foram limpos.
 - 2ª execução, sem sessão salva: login, escolha de hotel e pesquisa automáticos, zero intervenções; mesmo resultado (voucher 762475). Estado: CONFIRMADO ao vivo para login, troca de unidade e duplicidade.
 
-## 2026-12-03 — Primeira criação ao vivo (voucher 25541608 → HITS 763635, Tri Hotel Xanxerê)
+## 2026-12-03 — Primeira criação ao vivo (reserva de teste, Tri Hotel Xanxerê)
 - Autorização específica do usuário para inserir esta reserva. Antes: simulação e duas verificações de duplicidade (somente leitura), localizador livre.
-- Extrator: "Forma de pagamento: Cartão de Crédito" (com token) passou a valer como CV mesmo sem a linha "DEBITAR NO CARTAO" (vouchers 25541608 e 25540598). Cartão + faturado no mesmo voucher continua bloqueado. Regra a confirmar com o usuário.
+- Extrator: "Forma de pagamento: Cartão de Crédito" (com token) passou a valer como CV mesmo sem a linha "DEBITAR NO CARTAO" (dois vouchers reais da pasta B2B). Cartão + faturado no mesmo voucher continua bloqueado. Regra a confirmar com o usuário.
 - Sessão salva abre `#/home` sem hotel escolhido (o storage_state não guarda o hotel da aba) e `.my-hotels` não abre o modal. Plano B: ir para `#/login` e clicar no cartão do hotel. Validado em 3 execuções.
-- Empresa: a sugestão do autocomplete mostra nome, e-mail e cidade, não o CNPJ. Pesquisa pelos 14 dígitos com uma sugestão só passou a ser aceita (PAYTRACK TECNOLOGIA LTDA). O botão de limpar fica coberto pela lista aberta: fecha com Escape antes.
+- Empresa: a sugestão do autocomplete mostra nome, e-mail e cidade, não o CNPJ. Pesquisa pelos 14 dígitos com uma sugestão só passou a ser aceita . O botão de limpar fica coberto pela lista aberta: fecha com Escape antes.
 - Criada como Confirmada: CAST, apto 008, café da manhã, 1 adulto. Total lido R$ 259,00 contra R$ 249,00 do voucher: o HITS lança sozinho a taxa de estacionamento (R$ 10,00/diária no Xanxerê, igual a `hoteis_rede.yaml`).
 - Intervenção do usuário gravada: card → `#link_openModalFees_summary` ("Taxas") → desmarcar `#chkSelectAll` ("Taxas de hospedagem") → botão `saveFee()`. Automatizado dentro da etapa `diaria`, antes da conferência do total.
 - Depois da intervenção, observação, Gestor de Canal (B2B) e anexo do PDF saíram automáticos. Estado final no registro: `concluida`.
-- A confirmar pelo usuário: categoria LUXO do voucher virou CAST no Xanxerê.
+- Usuário confirmou: "Cartão de Crédito" no B2B é CV. CAST é Casal Standard: a categoria estava ERRADA (o voucher vendeu LUXO).
+- A reserva de teste foi cancelada pelo usuário e refeita.
+
+## 2026-12-03 — Reinserção de teste (Tri Hotel Xanxerê)
+- Categoria: a regra da Coobrastur ("Standard quando houver") valia também para o B2B. Agora a categoria vendida no voucher manda: LUXO → só Luxo Casal (CALX no Xanxerê); sem Luxo disponível, para. Categoria fora de Luxo/Standard bloqueia.
+- `--refazer-sobre-cancelada VOUCHER`: recria só se os vouchers achados para o localizador forem os informados e estiverem Cancelados.
+- A pesquisa de duplicidade NÃO trouxe a reserva cancelada (0 registros): ou o filtro "todos os status" não inclui Cancelada, ou o cancelamento tira o localizador. Não afeta a trava contra duplicidade (reservas ativas aparecem).
+- Taxa de estacionamento: a caixa "Taxas de hospedagem" (`#chkSelectAll`) leu desmarcada com a taxa aplicada; o estado dela não serve para decidir. A retirada passou a ser guiada pelo total: só alterna a caixa quando o total excede o voucher exatamente pela taxa do hotel (`hoteis_rede.yaml` × noites), confere e desfaz se não bater. Validado ao vivo: 259,00 → 249,00 sem intervenção.
+- A gravação de intervenção passou a guardar se checkbox/radio ficou marcado ou desmarcado (o value era sempre "on").
+- Resultado conferido por leitura: CALX, R$ 249,00, Confirmada. Tudo automático, exceto uma pausa de teste na diária (antes da retirada guiada pelo total).

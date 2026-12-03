@@ -70,7 +70,7 @@ def test_dois_hospedes_com_casal_explicito(texto_voucher_pdf):
 
 
 def test_forma_de_pagamento_cartao_basta_para_cv(texto_voucher_pdf):
-    # Vouchers 25541608 e 25540598 (2026-12-03): sem a linha "Itens de Faturamento: DEBITAR NO CARTAO".
+    # Vouchers reais de 2026-12-03 vieram sem a linha "Itens de Faturamento: DEBITAR NO CARTAO".
     texto = re.sub(r"\s*Itens de Faturamento:.*\nTAXA TURISMO\n", "\n", texto_voucher_pdf)
     texto = texto.replace("DEBITAR SOMENTE DIARIAS E CAFE DA MANHA", "DEBITAR SOMENTE DIARIAS")
     d = extrair(texto)

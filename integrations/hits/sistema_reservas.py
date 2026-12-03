@@ -694,7 +694,7 @@ class SistemaReservas:
 
     def _abrir_modal_hoteis(self, tentativas: int = 4) -> bool:
         """Abre o modal "Meus hotéis". Achado ao vivo em 2026-12-03 (voucher
-        25541608): com sessão salva válida, o clique em .my-hotels logo após
+        de teste): com sessão salva válida, o clique em .my-hotels logo após
         abrir #/home não abria nada (cabeçalho ainda carregando) e o fill
         esperava 15 s em vão. Agora espera a página assentar e clica de novo
         até o campo de busca aparecer. Devolve False se o modal abriu sem o
@@ -1116,7 +1116,7 @@ class SistemaReservas:
             except Exception:  # noqa: BLE001
                 continue
         if melhor is not None and melhor_pontuacao < minimo and unica_basta and validos == 1:
-            # Achado ao vivo em 2026-12-03 (CNPJ da PAYTRACK): a sugestão mostra
+            # Achado ao vivo em 2026-12-03 (busca pelo CNPJ): a sugestão mostra
             # nome, e-mail e cidade, mas não o CNPJ. Pesquisa pelos 14 dígitos
             # com UMA sugestão só é inequívoca.
             melhor_pontuacao = minimo
@@ -1291,43 +1291,82 @@ class SistemaReservas:
             self._pagina.click(botao)
 
     def _remover_taxa_estacionamento_se_vinculada(self) -> None:
-        """Retira as taxas de hospedagem (estacionamento) da reserva aberta.
+        """Sem total esperado (reserva sem valor) não há como conferir a
+        retirada da taxa; fica para a equipe. Com valor, a taxa sai dentro
+        de _corrigir_valor_diaria (_retirar_taxa_estacionamento)."""
+        log.warning("Reserva sem valor: confira manualmente a taxa de estacionamento, se houver.")
 
-        Caminho gravado ao vivo em 2026-12-03 (intervenção do usuário no
-        voucher 763635, Xanxerê): o HITS lança sozinho a taxa de
-        estacionamento (R$ 10,00/diária no Xanxerê), que o voucher B2B não
-        inclui; o total só bate com o voucher sem ela. Link "Taxas" do resumo
-        → desmarcar "Taxas de hospedagem" → done. Idempotente: se já estiver
-        desmarcada, fecha sem salvar. A conferência do total (em
-        _corrigir_valor_diaria) é que garante que nada além disso mudou o valor.
-        """
+    def _taxa_estacionamento_do_hotel(self, reserva: Reserva) -> float:
+        nome = self._hotel_hits(reserva.dados.get("hotel", "")) if reserva.dados.get("hotel") else ""
+        for hotel in config.HOTEIS_REDE:
+            if hotel.get("nome") == nome:
+                return float(hotel.get("taxa_estacionamento_diaria") or 0)
+        return 0.0
+
+    def _total_dos_cards(self) -> float | None:
+        cards = self._pagina.locator(config.SELETORES["detalhe_apartamento"]["card"])
+        valores = []
+        for indice in range(cards.count()):
+            campos = parsear_card_apartamento(cards.nth(indice).inner_text())
+            if campos.get("valor"):
+                valores.append(valor_texto_para_float(campos["valor"]))
+        return sum(valores) if valores else None
+
+    def _esperar_total(self, esperado: float, tentativas: int = 20) -> float | None:
+        total = None
+        for _ in range(tentativas):
+            total = self._total_dos_cards()
+            if total is not None and abs(total - esperado) < 0.01:
+                break
+            self._pagina.wait_for_timeout(500)
+        return total
+
+    def _alternar_taxas_hospedagem(self) -> None:
+        """Link "Taxas" do resumo → clique em "Taxas de hospedagem"
+        (#chkSelectAll) → done (saveFee). Caminho gravado ao vivo em
+        2026-12-03 numa intervenção do usuário. O estado da caixa NÃO é
+        confiável para decidir (na 2ª reserva de teste, a caixa lia
+        desmarcada com a taxa aplicada); quem decide é o total."""
         cfg = config.SELETORES["taxa_estacionamento"]
-        link = self._pagina.locator(cfg["link_taxas"]).first
-        if not link.count():
-            log.info("Reserva sem link de Taxas: nenhuma taxa de hospedagem a retirar.")
-            return
-        link.click()
+        self._pagina.locator(cfg["link_taxas"]).first.click()
         marcar = self._pagina.locator(cfg["marcar_todas"]).first
         try:
             marcar.wait_for(state="attached", timeout=8000)
         except Exception as erro:
             raise ErroTemporario("O modal de Taxas não abriu (sem 'Taxas de hospedagem').") from erro
         self._pagina.wait_for_timeout(500)
-        if not marcar.is_checked():
-            log.info("Taxas de hospedagem já estavam desmarcadas.")
-            self._pagina.locator(cfg["botao_salvar"]).first.click()  # fecha o modal sem mudar nada
-            return
         try:
             marcar.click(timeout=3000)
         except Exception:
             self._pagina.locator(cfg["rotulo_marcar_todas"]).first.click()
         self._pagina.wait_for_timeout(300)
-        if marcar.is_checked():
-            raise ErroTemporario("Não consegui desmarcar 'Taxas de hospedagem' no modal de Taxas.")
         self._pagina.locator(cfg["botao_salvar"]).first.click()
         self._pagina.wait_for_timeout(1000)
         self._clicar_texto_visivel("Não", tentativas=3, intervalo_ms=200)
-        log.info("Taxas de hospedagem (estacionamento) retiradas da reserva.")
+
+    def _retirar_taxa_estacionamento(self, reserva: Reserva, esperado: float, noites: int) -> None:
+        """O HITS lança sozinho a taxa de estacionamento do hotel (R$ 10,00 por
+        diária no Xanxerê), que o voucher B2B não inclui. Só mexe quando o
+        total lido excede o esperado EXATAMENTE pela taxa do hotel
+        (hoteis_rede.yaml × noites); depois confere de novo e, se não bater,
+        desfaz a alternância e para."""
+        total = self._esperar_total(esperado, tentativas=6)
+        if total is None or abs(total - esperado) < 0.01:
+            return
+        taxa = self._taxa_estacionamento_do_hotel(reserva) * noites
+        if taxa <= 0 or abs(total - esperado - taxa) >= 0.01:
+            return   # diferença que não é a taxa: a conferência final acusa
+        log.info("Total %s inclui a taxa de estacionamento (%s): retirando.",
+                 formatar_valor_brl(total), formatar_valor_brl(taxa))
+        self._alternar_taxas_hospedagem()
+        depois = self._esperar_total(esperado)
+        if depois is not None and abs(depois - esperado) < 0.01:
+            log.info("Taxa de estacionamento retirada; total %s.", formatar_valor_brl(depois))
+            return
+        log.warning("Retirar as Taxas de hospedagem não levou o total a %s (lido %s); desfazendo.",
+                    formatar_valor_brl(esperado), "?" if depois is None else formatar_valor_brl(depois))
+        self._alternar_taxas_hospedagem()
+        raise ErroSistema("A taxa de estacionamento não saiu como esperado; confira as Taxas da reserva.")
 
     def _anexar_pdf_b2b_se_disponivel(self, reserva: Reserva) -> None:
         """Anexa, pela função Anexos do HITS, o PDF original lido do Outlook B2B."""
@@ -1420,8 +1459,8 @@ class SistemaReservas:
         self._pagina.click(cfg["botao_confirmar"])
         self._clicar_texto_visivel("Não", tentativas=6, intervalo_ms=200)
         # O card soma a taxa de estacionamento que o HITS lança sozinho; sem
-        # retirá-la o total nunca bate com o voucher (2026-12-03, 763635).
-        self._remover_taxa_estacionamento_se_vinculada()
+        # retirá-la o total nunca bate com o voucher (achado ao vivo em 2026-12-03).
+        self._retirar_taxa_estacionamento(reserva, valor_total_esperado, noites)
 
         # Conferir no card da reserva depois do salvamento, não apenas nos
         # campos do modal antes do clique. Se não confirmar, deixar a reserva

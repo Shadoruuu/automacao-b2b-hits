@@ -437,7 +437,7 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
         textos_instrucao.append(f"{rotulo_instrucao}: {valor_instrucao}")
         normal_instrucao = _norm(valor_instrucao)
         # "Forma de pagamento: Cartão de Crédito" (com token) é o cartão virtual do B2B,
-        # mesmo sem a linha "DEBITAR NO CARTAO" (vouchers 25541608 e 25540598).
+        # mesmo sem a linha "DEBITAR NO CARTAO" (confirmado pelo usuário em 2026-12-03).
         if (re.search(r"\bdebit\w*\b.{0,40}\bcartao\b", normal_instrucao)
                 or "cartao virtual" in normal_instrucao
                 or re.fullmatch(r"cv", normal_instrucao)

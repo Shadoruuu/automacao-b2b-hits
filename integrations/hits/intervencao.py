@@ -83,6 +83,8 @@ _JS_OBSERVADOR = r"""
       let valor = el.value;
       if (ehSenha(el)) valor = '[senha]';
       else if (el.tagName === 'SELECT') valor = (el.selectedOptions[0] || {}).text || el.value;
+      // Checkbox/radio: o value é sempre "on"; o que importa é o estado final.
+      else if (el.type === 'checkbox' || el.type === 'radio') valor = el.checked ? 'marcado' : 'desmarcado';
       enviar('alteracao', el, {valor: (valor || '').toString().slice(0, 120)});
     }, true);
     document.addEventListener('keydown', e => {
