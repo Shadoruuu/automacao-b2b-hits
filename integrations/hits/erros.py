@@ -6,7 +6,7 @@ class ErroTemporario(Exception):
 
 
 class ErroValidacao(Exception):
-    """E-mail sem os campos obrigatórios. Repetir não resolve."""
+    """Dados da reserva ausentes ou inválidos. Repetir não resolve."""
 
 
 class ErroSistema(Exception):
@@ -16,9 +16,3 @@ class ErroSistema(Exception):
 class ErroDuplicado(Exception):
     """Já existe outra reserva com o mesmo Localizador do Canal no sistema.
     Não deve ser criada de novo — repetir não resolve."""
-
-
-class ConsultaCancelada(Exception):
-    """Usuário pediu pra parar uma consulta/coleta em andamento (botão
-    "Parar" do painel) — não é uma falha, a automação só é interrompida no
-    próximo ponto de checagem seguro (ver automacao_rate_shopping/painel/app.py)."""

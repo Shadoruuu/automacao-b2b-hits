@@ -1,0 +1,154 @@
+"""Converte o voucher B2B extraído (dict aninhado de integrations.vouchers)
+na Reserva plana que o robô do HITS grava.
+
+Também decide o que BLOQUEIA a gravação: qualquer dúvida no voucher vira
+bloqueio para conferência humana, nunca palpite gravado no HITS.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from . import config
+from .erros import ErroValidacao
+from .regras import formatar_valor_brl, resolver_hotel
+from .reserva import Reserva
+
+
+@dataclass
+class ResultadoAdaptacao:
+    reserva: Reserva | None
+    bloqueios: list[str] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)
+
+    @property
+    def pode_gravar(self) -> bool:
+        return self.reserva is not None and not self.bloqueios
+
+
+def _decimal(valor) -> Decimal | None:
+    """'195.00', '1.850,00', '1,850.00', 'R$ 195,00' -> Decimal."""
+    if valor is None:
+        return None
+    texto = "".join(c for c in str(valor) if c.isdigit() or c in ",.")
+    if not texto:
+        return None
+    if "," in texto and "." in texto:
+        if texto.rfind(",") > texto.rfind("."):
+            texto = texto.replace(".", "").replace(",", ".")
+        else:
+            texto = texto.replace(",", "")
+    elif "," in texto:
+        texto = texto.replace(",", ".")
+    try:
+        return Decimal(texto)
+    except InvalidOperation:
+        return None
+
+
+def _data_br(iso: str | None) -> str:
+    return date.fromisoformat(iso).strftime("%d/%m/%Y") if iso else ""
+
+
+def adaptar(voucher: dict, hoteis: list[dict] | None = None) -> ResultadoAdaptacao:
+    hoteis = config.HOTEIS_REDE if hoteis is None else hoteis
+    bloqueios: list[str] = []
+    avisos: list[str] = []
+
+    if voucher.get("portal") != "B2B_RESERVAS":
+        return ResultadoAdaptacao(None, [f"Portal não suportado: {voucher.get('portal')!r}."])
+    reserva_portal = voucher.get("reserva") or {}
+    hospede = voucher.get("hospede") or {}
+    acomodacao = voucher.get("acomodacao") or {}
+    periodo = voucher.get("periodo") or {}
+    financeiro = voucher.get("financeiro") or {}
+    pagamento = voucher.get("pagamento") or {}
+    agencia = voucher.get("agencia") or {}
+    hits = voucher.get("hits") or {}
+    validacao = voucher.get("validacao") or {}
+
+    if reserva_portal.get("status_portal") == "CANCELADA":
+        bloqueios.append("O voucher indica reserva CANCELADA.")
+    bloqueios += [f"Campo ausente no voucher: {c}" for c in validacao.get("campos_ausentes", [])]
+    bloqueios += [f"Campo a conferir no voucher: {c}" for c in validacao.get("campos_ambiguos", [])]
+
+    localizador = reserva_portal.get("numero_confirmacao") or reserva_portal.get("localizador")
+    if not localizador:
+        bloqueios.append("Sem número de confirmação/localizador: não há como checar duplicidade no HITS.")
+
+    hotel_lido = (voucher.get("hotel") or {}).get("nome") or ""
+    hotel = ""
+    if hotel_lido:
+        try:
+            hotel = resolver_hotel(hotel_lido, hoteis)
+        except ErroValidacao:
+            bloqueios.append(f"Hotel '{hotel_lido}' não está em hoteis_rede.yaml.")
+
+    quantidade = hospede.get("quantidade_hospedes")
+    if not quantidade:
+        bloqueios.append("Quantidade de hóspedes não identificada.")
+    composicao = hits.get("composicao_quarto")
+    if not composicao:
+        bloqueios.append("Composição do quarto (CASAL/TWIN) não definida.")
+    unidades = acomodacao.get("quantidade_unidades")
+    if unidades and int(unidades) > 1:
+        bloqueios.append(f"Voucher com {unidades} quartos: o robô grava 1 apartamento por reserva.")
+
+    moeda = financeiro.get("moeda")
+    if moeda and moeda != "BRL":
+        bloqueios.append(f"Moeda {moeda}: o HITS recebe valores em BRL.")
+    elif not moeda:
+        avisos.append("Moeda não informada no voucher; assumido BRL.")
+
+    noites = periodo.get("quantidade_diarias")
+    diaria = _decimal(financeiro.get("valor_diaria"))
+    total_informado = _decimal(financeiro.get("valor_total"))
+    total = None
+    if total_informado is not None:
+        total = total_informado
+        if diaria is not None and noites and abs(diaria * noites - total_informado) >= Decimal("0.01"):
+            avisos.append(f"Total do voucher ({total_informado}) difere de diária × noites ({diaria * noites}).")
+    elif diaria is not None and noites:
+        total = diaria * noites
+        avisos.append(f"Total calculado: diária {diaria} × {noites} noite(s) = {total}.")
+    if total is None:
+        bloqueios.append("Valor total da hospedagem não pôde ser determinado.")
+
+    email = hits.get("email_contato_hospede") or ""
+    if not email:
+        bloqueios.append("Sem e-mail de contato: o HITS exige ao menos um contato.")
+
+    if pagamento.get("modalidade") == "FATURADO":
+        empresa = pagamento.get("empresa_nome") or ""
+    else:
+        empresa = agencia.get("nome_faturamento") or agencia.get("nome") or ""
+
+    dados = {
+        "portal": "B2B_RESERVAS",
+        "numero_confirmacao": localizador or "",
+        "numero_reserva": localizador or "",
+        "reserva": dict(reserva_portal),
+        "nome_hospede": hospede.get("nome_principal") or "",
+        "email_hospede": email,
+        "celular_hospede": "",
+        "hotel": hotel,
+        "hotel_voucher": hotel_lido,
+        "data_entrada": _data_br(periodo.get("checkin")),
+        "data_saida": _data_br(periodo.get("checkout")),
+        "qtd_hospedes": str(quantidade or ""),
+        "tipo_quarto": composicao or "",
+        "valor": formatar_valor_brl(float(total)) if total is not None else "",
+        "agencia": agencia.get("nome") or "",
+        "empresa": empresa,
+        "empresa_cnpj": hits.get("empresa_cnpj") or "",
+        "forma_pagamento": pagamento.get("modalidade") or "",
+        "observacoes": "",
+        "observacao_hits": hits.get("observacao_hits") or "",
+        "auditoria": voucher.get("auditoria") or {},
+    }
+    reserva = Reserva(dados=dados)
+    faltantes = reserva.campos_faltantes()
+    if faltantes:
+        bloqueios.append(f"Campos obrigatórios do HITS vazios: {', '.join(faltantes)}.")
+    return ResultadoAdaptacao(reserva, list(dict.fromkeys(bloqueios)), avisos)

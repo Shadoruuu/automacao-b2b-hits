@@ -1,0 +1,235 @@
+"""Voucher B2B → reserva no HITS.
+
+Modos (exatamente um):
+  --simular                 não abre o HITS: mostra o que seria gravado e o que bloqueia
+  --verificar-duplicidade   abre o HITS (janela visível) e só pesquisa o localizador
+  --criar --confirmo-escrita  cria e corrige a reserva no HITS
+
+Origem do voucher: --arquivo voucher.pdf [--assunto "..."] ou o Outlook
+(--pasta, --id-email, --nao-lido), com as mesmas regras do relatório.
+
+Exemplos:
+  python -m integrations.hits.insercao_b2b --simular --arquivo data/vouchers/x.pdf
+  python -m integrations.hits.insercao_b2b --verificar-duplicidade --pasta B2B --id-email <EntryID>
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+
+from integrations.outlook.privacy import mascarar_email, mascarar_nome
+
+from . import config
+from .adaptador_b2b import ResultadoAdaptacao, adaptar
+from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao
+from .registro import NAO_TOCAR, RETOMAR_CORRECAO, Registro
+from .regras import texto_observacao
+from .reserva import Reserva
+from .retry import com_retry
+
+log = logging.getLogger("integrations.hits.insercao_b2b")
+
+SAIDA_OK, SAIDA_BLOQUEADA, SAIDA_ERRO = 0, 3, 4
+
+
+# ------------------------------------------------------------ orquestração
+def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | None = None,
+            espera_s: float | None = None) -> str:
+    """Cria (se preciso) e corrige a reserva. Devolve o status final do registro.
+
+    Nunca recria: se o registro já tem voucher, só retoma a correção; depois
+    do clique de confirmação, erro vira "incerta" e exige conferência.
+    """
+    tentativas = config.TENTATIVAS if tentativas is None else tentativas
+    espera_s = config.ESPERA_INICIAL_SEGUNDOS if espera_s is None else espera_s
+    localizador = reserva.localizador_canal()
+    hotel = reserva.dados.get("hotel", "")
+    anterior = registro.obter(localizador)
+
+    if anterior and anterior["status"] in NAO_TOCAR:
+        log.info("Localizador %s já está '%s' (voucher %s); nada a fazer.",
+                 localizador, anterior["status"], anterior.get("voucher"))
+        return anterior["status"]
+
+    if anterior and anterior["status"] in RETOMAR_CORRECAO and anterior.get("voucher"):
+        voucher = anterior["voucher"]
+        log.info("Retomando a correção do voucher %s (sem recriar).", voucher)
+    else:
+        try:
+            voucher = com_retry(tentativas, espera_s)(sistema.criar_reserva)(reserva)
+        except ErroDuplicado as erro:
+            registro.registrar(localizador, "duplicada", str(erro), hotel=hotel)
+            raise
+        except ErroValidacao as erro:
+            registro.registrar(localizador, "bloqueada", str(erro), hotel=hotel)
+            raise
+        except ErroSistema as erro:
+            status = "incerta" if getattr(sistema, "_confirmacao_criacao_disparada", False) else "erro"
+            registro.registrar(localizador, status, str(erro), hotel=hotel)
+            raise
+        except ErroTemporario as erro:
+            registro.registrar(localizador, "erro", str(erro), hotel=hotel)
+            raise
+        registro.registrar(localizador, "criada", "Reserva criada; correção em seguida.",
+                           hotel=hotel, voucher=voucher, dados=_dados_sem_auditoria(reserva))
+        log.info("Reserva criada: voucher %s.", voucher)
+
+    try:
+        com_retry(tentativas, espera_s)(sistema.corrigir_reserva)(
+            voucher, reserva, sistema.usou_fallback_luxo, sistema.motivo_fallback, sistema.usou_fallback_twin,
+        )
+    except (ErroTemporario, ErroSistema, ErroValidacao) as erro:
+        registro.registrar(localizador, "correcao_pendente", f"Correção falhou: {erro}", voucher=voucher)
+        raise
+    divergentes = [c for c, (_, _, st) in sistema.obter_verificacao().items() if st == "divergente"]
+    detalhe = "Concluída." + (f" Conferir campos divergentes: {divergentes}" if divergentes else "")
+    registro.registrar(localizador, "concluida", detalhe, voucher=voucher)
+    return "concluida"
+
+
+def _dados_sem_auditoria(reserva: Reserva) -> dict:
+    return {k: v for k, v in reserva.dados.items() if k != "auditoria"}
+
+
+# ------------------------------------------------------------- apresentação
+def resumo_simulacao(resultado: ResultadoAdaptacao, revelar: bool = False) -> dict:
+    reserva = resultado.reserva
+    if reserva is None:
+        return {"pode_gravar": False, "bloqueios": resultado.bloqueios}
+    dados = reserva.dados
+    nome = dados.get("nome_hospede", "")
+    email = dados.get("email_hospede", "")
+    return {
+        "pode_gravar": resultado.pode_gravar,
+        "bloqueios": resultado.bloqueios,
+        "avisos": resultado.avisos,
+        "hits": {
+            "hotel": dados.get("hotel") or f"(não resolvido: {dados.get('hotel_voucher')!r})",
+            "localizador_canal": reserva.localizador_canal(),
+            "canal_vendas": reserva.canal_vendas(),
+            "contato_nome": nome if revelar else mascarar_nome(nome),
+            "contato_email": email if revelar else mascarar_email(email),
+            "empresa": dados.get("empresa") if revelar else mascarar_nome(dados.get("empresa", "")),
+            "empresa_cnpj_final": (dados.get("empresa_cnpj") or "")[-4:],
+            "check_in": dados.get("data_entrada"),
+            "check_out": dados.get("data_saida"),
+            "hospedes": dados.get("qtd_hospedes"),
+            "composicao": dados.get("tipo_quarto"),
+            "valor_total": dados.get("valor"),
+            "anexa_pdf": bool(_pdf_disponivel(reserva)),
+            # A categoria do HITS só se sabe na busca de disponibilidade; aqui
+            # a observação sai com o texto do voucher.
+            "observacao": texto_observacao(reserva, categoria_usada="(definida na busca)", valor_diaria=""),
+        },
+    }
+
+
+def _pdf_disponivel(reserva: Reserva):
+    try:
+        return reserva.arquivo_pdf_b2b()
+    except (OSError, ValueError):
+        return None
+
+
+# ------------------------------------------------------------------- CLI
+def _ler_voucher(args) -> dict:
+    if args.arquivo:
+        from integrations.vouchers.b2b_reservas.processor import processar_pdf_local
+
+        _mensagem, dados = processar_pdf_local(args.arquivo, assunto=args.assunto or "")
+        return dados
+    from integrations.outlook.config import OutlookConfig
+    from integrations.outlook.outlook_classic import OutlookClassicReader
+    from integrations.outlook.selecao import selecionar_voucher
+
+    cfg = OutlookConfig.from_env()
+    reader = OutlookClassicReader(cfg.mailbox_name)
+    try:
+        _mensagem, dados, _links = selecionar_voucher(
+            reader, cfg, pasta=args.pasta, id_email=args.id_email, somente_nao_lidos=args.nao_lido)
+        return dados
+    finally:
+        reader.fechar()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Voucher B2B → reserva no HITS.")
+    modo = parser.add_mutually_exclusive_group(required=True)
+    modo.add_argument("--simular", action="store_true", help="Não abre o HITS.")
+    modo.add_argument("--verificar-duplicidade", action="store_true", help="Abre o HITS e só pesquisa o localizador.")
+    modo.add_argument("--criar", action="store_true", help="Cria e corrige a reserva no HITS.")
+    parser.add_argument("--confirmo-escrita", action="store_true", help="Obrigatório com --criar.")
+    parser.add_argument("--arquivo", help="Voucher PDF local em vez do Outlook.")
+    parser.add_argument("--assunto", help="Assunto do e-mail (completa o check-in, se faltar no PDF).")
+    parser.add_argument("--pasta", help="Pasta do Outlook dentro da Caixa de Entrada.")
+    parser.add_argument("--id-email", help="EntryID da mensagem do Outlook.")
+    parser.add_argument("--nao-lido", action="store_true", help="Usa o único e-mail não lido da pasta.")
+    parser.add_argument("--mostrar-dados-pessoais", action="store_true")
+    args = parser.parse_args(argv)
+    if args.criar and not args.confirmo_escrita:
+        parser.error("--criar grava no HITS: repita com --confirmo-escrita.")
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                        datefmt="%H:%M:%S", stream=sys.stdout)
+    try:
+        voucher = _ler_voucher(args)
+    except Exception as erro:  # noqa: BLE001 — mensagem curta, sem stack com dados
+        print(f"Não consegui ler o voucher: {erro}", file=sys.stderr)
+        return SAIDA_ERRO
+    resultado = adaptar(voucher)
+    print(json.dumps(resumo_simulacao(resultado, args.mostrar_dados_pessoais), ensure_ascii=False, indent=2))
+    if args.simular:
+        return SAIDA_OK if resultado.pode_gravar else SAIDA_BLOQUEADA
+    if not resultado.pode_gravar:
+        print("Bloqueada: nada foi aberto no HITS. Resolva os bloqueios acima.", file=sys.stderr)
+        if resultado.reserva and resultado.reserva.localizador_canal():
+            registro = Registro()
+            registro.registrar(resultado.reserva.localizador_canal(), "bloqueada", "; ".join(resultado.bloqueios),
+                               hotel=resultado.reserva.dados.get("hotel", ""))
+            registro.fechar()
+        return SAIDA_BLOQUEADA
+
+    problemas = config.validar_configuracao()
+    if problemas:
+        print("Configuração: " + "; ".join(problemas), file=sys.stderr)
+        return SAIDA_ERRO
+
+    from .sistema_reservas import SistemaReservas
+
+    reserva = resultado.reserva
+    with SistemaReservas() as sistema:
+        if args.verificar_duplicidade:
+            try:
+                vouchers = sistema.verificar_duplicidade(reserva)
+            except (ErroTemporario, ErroSistema, ErroValidacao) as erro:
+                print(f"Verificação não concluída: {erro}", file=sys.stderr)
+                return SAIDA_ERRO
+            if vouchers:
+                print(f"JÁ EXISTE no HITS: localizador {reserva.localizador_canal()} → voucher(s) {', '.join(vouchers)}")
+            else:
+                print(f"LIVRE: nenhum registro no HITS com o localizador {reserva.localizador_canal()}.")
+            return SAIDA_OK
+
+        registro = Registro()
+        try:
+            status = inserir(reserva, sistema, registro)
+        except (ErroDuplicado, ErroTemporario, ErroSistema, ErroValidacao) as erro:
+            situacao = registro.obter(reserva.localizador_canal()) or {}
+            print(f"Não concluída ({situacao.get('status')}, voucher {situacao.get('voucher')}): {erro}",
+                  file=sys.stderr)
+            if sistema.ultimo_screenshot:
+                print(f"Screenshot: {sistema.ultimo_screenshot}", file=sys.stderr)
+            return SAIDA_ERRO
+        finally:
+            registro.fechar()
+        situacao = Registro()
+        final = situacao.obter(reserva.localizador_canal())
+        situacao.fechar()
+        print(f"Resultado: {status} — voucher {final.get('voucher')} — {final.get('detalhe')}")
+        return SAIDA_OK
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

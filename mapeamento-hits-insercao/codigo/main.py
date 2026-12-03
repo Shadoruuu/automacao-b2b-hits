@@ -1,3 +1,8 @@
+"""REFERÊNCIA (não executável neste projeto): orquestração Coobrastur do projeto
+de origem, mantida para consulta. Depende de módulos que não existem aqui
+(nucleo.*, automacao_insercao.*). O robô e os seletores foram movidos para
+integrations/hits/; a inserção B2B deste projeto é integrations/hits/insercao_b2b.py.
+"""
 """Ponto de entrada: monitora a pasta de e-mails e cadastra as reservas no sistema web.
 
 Uso (a partir da raiz do projeto):

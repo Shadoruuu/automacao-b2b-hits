@@ -8,6 +8,7 @@ def novo_voucher(portal: str) -> dict[str, Any]:
     return {
         "portal": portal,
         "hospede": {"nome_principal": None, "demais_hospedes": [], "quantidade_hospedes": None},
+        "hotel": {"nome": None, "cidade_uf": None},
         "agencia": {
             "nome": None, "email_contato": None, "cnpj": None,
             "cnpj_original": None, "nome_faturamento": None,

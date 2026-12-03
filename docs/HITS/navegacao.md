@@ -15,7 +15,7 @@ Estado: **OBSERVADO segundo o material de origem**. Não é login atual validado
 ## Navegação da busca e edição
 A referência entra pela listagem, usa filtro “Mais” → “Localizador do canal” para prevenir duplicidade, e filtro “Voucher” para localizar uma reserva existente. Ao abrir, a URL termina em `reservations/<voucher>/edit`, mas a navegação pode levar até 15 segundos; o código verifica o voucher no cabeçalho antes de continuar.
 
-Seletores/textos detalhados estão em `mapeamento-hits-insercao/config/selectors.yaml`. Trate-os como evidência de origem com data, não como seletores automaticamente aprovados para automação neste projeto.
+Seletores/textos detalhados estão em `integrations/hits/config/selectors.yaml` (movido de `mapeamento-hits-insercao/config/` em 2026-12-03). Trate-os como evidência de origem com data, não como seletores automaticamente aprovados para automação neste projeto.
 
 ## Inventário de unidades visível na conta (observação ao vivo — 2026-11-30)
 A tela “Select brand” apresentou 24 cartões, e a navegação sequencial alcançou a área/controle de observações de uma reserva em cada unidade sem salvar alterações:

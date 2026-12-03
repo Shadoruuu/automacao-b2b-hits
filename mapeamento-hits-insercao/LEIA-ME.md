@@ -7,7 +7,23 @@ São IDs e caminhos reais, não exemplos.
 > **Sem credenciais.** A pasta não leva senhas, `.env`, sessões salvas (`storage_state*.json`)
 > nem dados de hóspedes. O login e o endereço completo do portal ficam em variáveis de ambiente (ver abaixo).
 
-## O que tem na pasta
+> **Atualização 2026-12-03:** o código e os YAMLs desta pasta foram **movidos para
+> `integrations/hits/`** e passaram a rodar neste projeto (sem `nucleo.*`). Aqui ficou só
+> `codigo/main.py`, como referência da orquestração Coobrastur. A tabela abaixo descreve o
+> material como chegou; os caminhos atuais são:
+>
+> | Antes | Agora |
+> |---|---|
+> | `config/selectors.yaml`, `campos.yaml`, `hoteis_rede.yaml` | `integrations/hits/config/` |
+> | `codigo/sistema_reservas.py` | `integrations/hits/sistema_reservas.py` (regras puras em `regras.py`) |
+> | `codigo/hits_api.py` | `integrations/hits/api.py` |
+> | `codigo/reserva.py` | `integrations/hits/reserva.py` |
+> | `codigo/apoio/*` | `integrations/hits/erros.py`, `retry.py`, `popups.py` |
+>
+> Configuração: o `.env` deste projeto usa `HITS_BASE_URL`, `HITS_USERNAME`, `HITS_PASSWORD`
+> (os nomes `SISTEMA_*` abaixo continuam aceitos). Ver `docs/HITS/robo_hits.md`.
+
+## O que tem na pasta (como recebido em 30/11/2026)
 
 | Arquivo | O que é |
 |---|---|

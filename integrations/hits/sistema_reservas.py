@@ -1,372 +1,50 @@
-"""Automação do sistema real de reservas — HITS PMS (Tri Hotéis/Coobrastur) —
-via Playwright (API síncrona).
+"""Robô do HITS PMS (Playwright, API síncrona): cria, corrige e anota reservas.
 
-Todos os seletores vêm de config/selectors.yaml — nada de seletor no código.
-A sessão do navegador é salva em config/storage_state.json e reaproveitada,
-o que evita logins repetidos e contorna 2FA (veja login_manual.py).
+Seletores em config/selectors.yaml; regras puras (categoria, valores,
+observação, leitura de cards) em regras.py. A sessão do navegador é salva em
+STORAGE_STATE_PATH e reaproveitada, evitando logins repetidos.
 
-O fluxo real do HITS PMS é separado em duas etapas públicas, de propósito:
-criar_reserva() pesquisa se o Localizador do Canal já existe (evita
-duplicidade), cadastra a reserva e gera o voucher; corrigir_reserva()
-localiza esse voucher depois e aplica o valor de diária (nasce zerado na
-criação) + a observação padrão + Gestor de Canal. Se a correção falhar, o
-voucher já existe e não precisa ser recriado.
+O fluxo é separado em duas etapas públicas, de propósito: criar_reserva()
+pesquisa se o Localizador do Canal já existe (evita duplicidade), cadastra a
+reserva e gera o voucher; corrigir_reserva() aplica o valor de diária (nasce
+zerado na criação), a observação, o Gestor de Canal e o anexo. Se a correção
+falhar, o voucher já existe e não precisa ser recriado.
+
+Com config.MODO_ACOMPANHADO (padrão), uma etapa que falha pausa o robô e pede
+intervenção manual pelo painel na própria página (ver intervencao.py).
 """
 from __future__ import annotations
 
+import logging
 import re
-from difflib import SequenceMatcher
-import unicodedata
 from datetime import datetime
-from pathlib import Path
 
-from nucleo.config import settings
-from automacao_insercao.parser.reserva import Reserva
-from nucleo.utils.erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao
-from nucleo.utils import popups
-from nucleo.utils.logger import obter_logger
-
-log = obter_logger(__name__)
-
-
-def _sem_acento(texto: str) -> str:
-    texto = unicodedata.normalize("NFKD", texto or "")
-    return "".join(c for c in texto if not unicodedata.combining(c))
-
-
-def _normalizar_nome_hotel(nome: str) -> str:
-    # Mesma normalização de automacao_conferencia/executar.py::_normalizar —
-    # a grafia do hotel no e-mail (livre) pode divergir da grafia exata do
-    # HITS (nucleo/config/hoteis_rede.yaml) em acento/espaçamento.
-    texto = re.sub(r"\s+", " ", nome or "").strip().casefold()
-    texto = unicodedata.normalize("NFKD", texto)
-    return "".join(c for c in texto if not unicodedata.combining(c))
-
-
-def _normalizar_nome_empresa(nome: str) -> str:
-    """Normaliza nomes para comparar a empresa lida com o autocomplete do HITS."""
-    texto = _normalizar_nome_hotel(nome)
-    return re.sub(r"[^a-z0-9]+", " ", texto).strip()
-
-
-def _pontuacao_empresa(consulta: str, sugestao: str) -> float:
-    """Compara nomes mesmo quando a sugestão inclui CNPJ, e-mail ou endereço."""
-    a = _normalizar_nome_empresa(consulta)
-    b = _normalizar_nome_empresa(sugestao)
-    if not a or not b:
-        return 0.0
-    if a == b:
-        return 1.0
-    if b.startswith(a) or a.startswith(b):
-        return 0.96
-    tokens_a, tokens_b = set(a.split()), set(b.split())
-    cobertura = len(tokens_a & tokens_b) / max(len(tokens_a), 1)
-    sequencia = SequenceMatcher(None, a, b).ratio()
-    return max(cobertura, sequencia)
-
-
-# Regra de categoria da Coobrastur (pedido de 2026-11-23: "as coobrastur devem
-# sempre estar em categoria standard"). No HITS, 12 dos 23 hotéis não têm
-# Standard — a categoria básica deles é a Luxo, e é nela que a equipe lança a
-# Coobrastur (ex.: Antônio Prado "CASAL LUXO R$210,00"). Então o NÍVEL é:
-# Standard quando o hotel tem Standard; senão a Luxo básica. Nunca Superior,
-# Suíte, Master, Flat, Slim nem PNE.
-_NIVEIS_ACIMA = ("SUPERIOR", "SUITE", "MASTER", "FLAT", "SLIM", "EXECUTIVA", "TEMATICA", "PNE")
-_TIPOS = {
-    "CASAL": re.compile(r"\bCA(SAL)?\b(?!\s*\+\s*\d)"),
-    "CASAL +1": re.compile(r"\bCA(SAL)?\s*\+\s*1\b|\bC\+1"),
-    "TWIN": re.compile(r"\bTW(IN)?\b"),
-    "TRIPLO": re.compile(r"\bTPL\b|\bTRIPL"),
-}
-
-
-def _cabecalho_categoria(descricao: str) -> str:
-    """Código + nome da categoria (1ª e 2ª linha do bloco da busca), sem o
-    resto do bloco (disponibilidade, "A partir de BRL..."), que só atrapalha."""
-    linhas = [l.strip() for l in descricao.split("\n") if l.strip()]
-    return _sem_acento(" ".join(linhas[:2])).upper()
-
-
-def _e_standard(cabecalho: str) -> bool:
-    return bool(re.search(r"\bSTANDARD\b|\bSTD\b", cabecalho))
-
-
-def nivel_coobrastur(nomes_categorias: list[str]) -> str:
-    """"STANDARD" se o hotel tem alguma categoria Standard; senão "LUXO"."""
-    return "STANDARD" if any(_e_standard(_cabecalho_categoria(n)) for n in nomes_categorias) else "LUXO"
-
-
-def _escolher_categoria(
-    descricoes: list[str], qtd_hospedes: int, tipo_quarto: str = "", nivel: str | None = None,
-) -> tuple[int, str, bool, str | None]:
-    """Escolhe a categoria da reserva Coobrastur. Função pura (sem navegador).
-
-    `descricoes`: blocos de categoria da busca de disponibilidade, na ordem
-    da tela — essa busca é o nível do que de fato EXISTE pra aquelas datas.
-    `tipo_quarto`: texto do voucher ("Double Twin (Quarto duplo de solteiro)"
-    pede twin). `nivel` ("STANDARD"/"LUXO") é só um palpite vindo de fora e
-    NÃO manda mais na escolha: o nível é decidido pelos próprios blocos da
-    busca (pedido de 2026-11-23 — um cálculo à parte pelo mapa do dia vinha
-    "LUXO" errado em hotel que tem Standard e fazia a reserva falhar).
-
-    Preferência: Standard → Luxo básica, sempre pela composição do hóspede
-    (casal / casal+1 / twin / triplo). Nunca Superior/Suíte/Master/Flat/Slim
-    nem PNE enquanto houver outra opção.
-
-    Devolve (índice, rótulo da observação, montar_casal, motivo_conferir):
-    - rótulo no padrão da equipe com o nível usado ("CASAL STD", "TWIN STD",
-      ou "CASAL LUXO" em hotel sem Standard — pedido de 2026-11-26);
-    - montar_casal: sempre False desde 2026-11-26 (casal nunca vai em twin;
-      antes caía no twin com "MONTAR CASAL" na observação);
-    - motivo_conferir: None na escolha limpa; quando nada do padrão servia e
-      foi preciso usar QUALQUER categoria disponível (pedido de 2026-11-23:
-      "quando ele não acha a categoria, adicione em alguma que esteja
-      disponível e deixe avisado"), vem o texto do aviso — a reserva é criada
-      assim mesmo e o aviso vai na observação + alerta por e-mail.
-
-    Só levanta ErroTemporario quando a busca não devolveu nenhuma categoria
-    utilizável (só PNE) — aí não há o que escolher.
-    """
-    cabecalhos = [_cabecalho_categoria(d) for d in descricoes]
-    pede_twin = bool(re.search(r"\bTWIN\b|SOLTEIRO", _sem_acento(tipo_quarto).upper()))
-
-    def do_nivel(cab: str, nivel_alvo: str) -> bool:
-        if any(m in cab for m in _NIVEIS_ACIMA):     # Superior/Suíte/.../PNE: nunca
-            return False
-        if nivel_alvo == "STANDARD":
-            return _e_standard(cab)
-        return not _e_standard(cab)                  # LUXO: a básica do hotel (com ou sem a palavra LUXO)
-
-    if qtd_hospedes <= 2:
-        # Casal NUNCA vai pra twin (pedido de 2026-11-26) — antes caía no twin
-        # com "MONTAR CASAL" na observação.
-        ordem = [("TWIN", False)] if pede_twin else [("CASAL", False), ("CASAL +1", False)]
-    elif qtd_hospedes == 3:
-        ordem = [("CASAL +1", False), ("TRIPLO", False)]
-    else:
-        ordem = []                                   # composição sem regra → cai no fallback avisado
-
-    # Standard primeiro; depois a Luxo básica do hotel. Decidido pelos blocos
-    # da busca, não por um nível passado de fora.
-    for nivel_alvo in ("STANDARD", "LUXO"):
-        elegiveis = [i for i, cab in enumerate(cabecalhos) if do_nivel(cab, nivel_alvo)]
-        for tipo, montar_casal in ordem:
-            for i in elegiveis:
-                if _TIPOS[tipo].search(cabecalhos[i]):
-                    # O rótulo descreve o que o hóspede tem, não o quarto usado: casal
-                    # num CA+1 (Canela) a equipe escreve "CASAL STD". O nível é o da
-                    # categoria usada — a menor do hotel (pedido de 2026-11-26: no
-                    # Vittoria, que só tem Luxo, vai "CASAL LUXO"; antes era sempre STD).
-                    pedido = "TWIN" if pede_twin else ("CASAL" if qtd_hospedes <= 2 else tipo)
-                    return i, f"{pedido} {'STD' if nivel_alvo == 'STANDARD' else 'LUXO'}", montar_casal, None
-
-    # Fallback avisado: nada do padrão servia (categoria esgotada pra essas
-    # datas, ou composição fora da regra). Em vez de falhar e deixar um voucher
-    # órfão, usa QUALQUER categoria disponível que não seja PNE e marca pra
-    # conferência manual (pedido de 2026-11-23).
-    nao_pne = [i for i, cab in enumerate(cabecalhos) if "PNE" not in cab
-               and (pede_twin or not _TIPOS["TWIN"].search(cab))]   # casal nunca em twin
-    if nao_pne:
-        i = nao_pne[0]
-        pedido = "TWIN" if pede_twin else "CASAL"
-        motivo = (
-            f"CONFERIR CATEGORIA - SEM STD/LUXO P/ {qtd_hospedes} HÓSPEDE(S)"
-            f"{' TWIN' if pede_twin else ''}, USEI {cabecalhos[i]}"
-        )
-        return i, f"{pedido} {'STD' if _e_standard(cabecalhos[i]) else 'LUXO'}", False, motivo
-    raise ErroTemporario(
-        f"A busca não devolveu categoria utilizável para {qtd_hospedes} hóspede(s) nessas datas "
-        f"(só PNE{'' if pede_twin else '/TWIN — casal nunca vai em twin'}/indisponível) — "
-        "reserva não criada, confira manualmente."
-    )
-
-
-def _criancas_da_reserva(dados: dict, total: int) -> tuple[int, list[int]]:
-    """(nº de crianças, idades lidas) da reserva. `idades_criancas` vem como
-    lista ou texto "5, 8"; sempre sobra ao menos 1 adulto no total."""
-    bruto = dados.get("idades_criancas") or []
-    if isinstance(bruto, str):
-        bruto = re.findall(r"\d+", bruto)
-    idades = [int(i) for i in bruto]
-    criancas = min(max(len(idades), int(dados.get("criancas") or 0)), max(total - 1, 0))
-    return criancas, idades[:criancas]
-
-
-IDADE_SEM_CAMA = 5   # criança abaixo disso não conta como cama (pedido de 2026-11-26)
-
-
-def _ocupantes_de_cama(dados: dict, total: int) -> int:
-    """Pessoas que ocupam cama, pra escolher a categoria: criança com menos de
-    5 anos entra no HITS com a idade mas não conta como cama adicional
-    (2 adultos + bebê = CASAL). Criança sem idade conta (na dúvida, cama)."""
-    _, idades = _criancas_da_reserva(dados, total)
-    return total - sum(1 for i in idades if i < IDADE_SEM_CAMA)
-
-
-def _calcular_noites(data_entrada: str, data_saida: str) -> int:
-    """Quantidade de noites a partir das datas já formatadas (FORMATO_DATA_SISTEMA)."""
-    fmt = settings.FORMATO_DATA_SISTEMA
-    entrada = datetime.strptime(data_entrada, fmt)
-    saida = datetime.strptime(data_saida, fmt)
-    noites = (saida - entrada).days
-    if noites <= 0:
-        raise ErroValidacao(
-            f"Datas inválidas: check-out ({data_saida}) não é depois do check-in ({data_entrada})."
-        )
-    return noites
-
-
-def _normalizar_espacos(texto: str | None) -> str:
-    return re.sub(r"\s+", " ", texto or "").strip()
-
-
-def _so_digitos_ou_texto(valor: str | None) -> str:
-    """Compara contato sem a máscara que o HITS põe no telefone ("(54) 9..."):
-    telefone vira só dígitos; e-mail fica minúsculo."""
-    valor = str(valor or "").strip()
-    return valor.lower() if "@" in valor else re.sub(r"\D", "", valor)
-
-
-def acrescentar_linha(texto_atual: str | None, linha: str) -> str | None:
-    """Texto da observação com `linha` no fim, depois de uma linha em
-    branco — ou None se `linha` já está lá (não escreve duas vezes)."""
-    atual = (texto_atual or "").rstrip()
-    if _normalizar_espacos(linha) in _normalizar_espacos(atual):
-        return None
-    return f"{atual}\n\n{linha}" if atual else linha
-
-
-def remover_linha(texto_atual: str | None, linha: str) -> str | None:
-    """Texto da observação sem as linhas iguais a `linha` (e sem as linhas
-    em branco que sobrarem no fim) — ou None se `linha` não está lá.
-    Compara a linha inteira, sem diferença de espaços: uma anotação manual
-    parecida, mas não igual, nunca é apagada."""
-    alvo = _normalizar_espacos(linha)
-    linhas = (texto_atual or "").split("\n")
-    restantes = [l for l in linhas if _normalizar_espacos(l) != alvo]
-    if len(restantes) == len(linhas):
-        return None
-    return "\n".join(restantes).rstrip()
-
-
-def _parsear_card_apartamento(texto: str) -> dict[str, str]:
-    """Extrai os campos do card de apartamento de uma reserva já existente
-    (ver config/selectors.yaml -> detalhe_apartamento.card) via regex — o
-    card mistura ícones de fonte (Material Icons, ex. "date_range") com o
-    texto de verdade, sem sub-seletor por campo, então não dá pra ler campo
-    a campo. Devolve só os campos que conseguiu achar (dict pode vir
-    incompleto se o card tiver um formato inesperado).
-
-    Texto real do card (achado ao vivo em 2026-08-01, voucher 680346):
-    "hotel CALX ,Apartamento 0201 BRL 585,00 date_range In 20/01/27 14:00
-    qua | Out 23/01/27 12:00 sáb ... 2 Ad. / 0 Cr. ... Confirmada ..."
-    — datas vêm com ano de 2 dígitos (formato "shortYear" do Angular).
-    """
-    limpo = re.sub("[​﻿ ]", " ", texto)
-    limpo = re.sub(r"\s+", " ", limpo).strip()
-
-    campos: dict[str, str] = {}
-
-    categoria = re.search(r"\b([A-Z]{2,8})\s*,\s*Apartamento", limpo)
-    if categoria:
-        campos["categoria"] = categoria.group(1)
-
-    apartamento = re.search(r"Apartamento\s*(\d+)", limpo)
-    if apartamento:
-        campos["numero_apartamento"] = apartamento.group(1)
-
-    checkin = re.search(r"\bIn\s+(\d{2}/\d{2}/\d{2})\s+(\d{2}:\d{2})", limpo)
-    if checkin:
-        campos["check_in"] = checkin.group(1)
-        campos["check_in_hora"] = checkin.group(2)
-
-    checkout = re.search(r"\bOut\s+(\d{2}/\d{2}/\d{2})\s+(\d{2}:\d{2})", limpo)
-    if checkout:
-        campos["check_out"] = checkout.group(1)
-        campos["check_out_hora"] = checkout.group(2)
-
-    ocupacao = re.search(r"(\d+)\s*Ad\.\s*/\s*(\d+)\s*Cr\.", limpo)
-    if ocupacao:
-        campos["adultos"] = ocupacao.group(1)
-        campos["criancas"] = ocupacao.group(2)
-
-    valor = re.search(r"BRL\s*([\d.,]+)", limpo)
-    if valor:
-        campos["valor"] = valor.group(1)
-
-    # Achado ao vivo em 2026-08-24, comparando conferência OMNIBEES x HITS:
-    # reserva com check-in no dia mostra "Check-in realizado" no card em
-    # vez de "Confirmada" — status operacional do HITS que não tinha
-    # entrado nesse regex ainda, ficando sem "status" no resultado (campo
-    # ausente vira divergência falsa, ver comparador.py::_campos_batem).
-    # Não necessariamente exaustivo — outros estados operacionais podem
-    # aparecer e precisar ser adicionados aqui se achados ao vivo.
-    status = re.search(
-        r"\b(Confirmada|Cancelada|Pendente|No[- ]?[Ss]how|Check-?in realizado|Check-?out realizado)\b",
-        limpo, re.IGNORECASE,
-    )
-    if status:
-        campos["status"] = status.group(1)
-
-    return campos
-
-
-def _valor_texto_para_float(valor: str) -> float:
-    """Converte um valor em formato brasileiro ('1.850,00') para float."""
-    return float(valor.replace(".", "").replace(",", "."))
-
-
-def _formatar_valor_brl(valor: float) -> str:
-    """Formata um float como valor brasileiro ('1850.5' -> '1.850,50')."""
-    return f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-
-
-def _distribuir_centavos_por_noite(valor_total: float, noites: int) -> list[int]:
-    """Divide o valor total (em reais) em centavos inteiros por diária.
-
-    O resto do arredondamento fica nas primeiras diárias, pra soma dos
-    campos bater exatamente com o valor total em vez de perder centavos.
-    """
-    total_centavos = round(valor_total * 100)
-    base, resto = divmod(total_centavos, noites)
-    return [base + 1 if i < resto else base for i in range(noites)]
-
-
-def _montar_texto_observacao(
-    numero_reserva: str,
-    categoria_usada: str,
-    valor_diaria: str,
-    motivo_fallback: str | None = None,
-    montar_casal: bool = False,
-) -> str:
-    """Observação no mesmo padrão que a equipe usa nas Coobrastur do HITS
-    (vista em 19 hotéis em 2026-11-23), ex.:
-        CASAL STD R$210,00
-        COOBRASTUR 45020953
-        PGTO DE DIÁRIAS VIA DEPÓSITO BANCÁRIO
-        TRF CONFIDENCIAL
-        ESTACIONAMENTO COM CUSTO
-
-        PILOTO          <- no lugar das iniciais de quem lançou
-    """
-    # Sem valor (Coobrastur pelo e-mail): a 1ª linha fica só com a categoria e
-    # entra "VALOR A DEFINIR - CONFERIR VOUCHER"; a equipe preenche depois.
-    primeira = f"{categoria_usada} R${valor_diaria}" if valor_diaria else categoria_usada
-    linhas = [
-        primeira,
-        f"COOBRASTUR {numero_reserva}",
-        "PGTO DE DIÁRIAS VIA DEPÓSITO BANCÁRIO",
-        "TRF CONFIDENCIAL",
-        "ESTACIONAMENTO COM CUSTO",
-    ]
-    if not valor_diaria:
-        linhas.insert(1, "VALOR A DEFINIR - CONFERIR VOUCHER")
-    if motivo_fallback:
-        linhas.append(motivo_fallback)
-    if montar_casal:
-        linhas.append("MONTAR CASAL")
-    linhas += ["", "PILOTO"]
-    return "\n".join(linhas)
+from . import config, popups
+from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao
+from .intervencao import REPETIR, Acompanhamento, InterrupcaoManual
+from .regras import (
+    acrescentar_linha,
+    calcular_noites,
+    distribuir_centavos_por_noite,
+    escolher_categoria,
+    criancas_da_reserva,
+    formatar_valor_brl,
+    normalizar_espacos,
+    normalizar_nome_hotel,
+    ocupantes_de_cama,
+    parsear_card_apartamento,
+    pontuacao_empresa,
+    remover_linha,
+    resolver_hotel,
+    sem_acento,
+    so_digitos,
+    so_digitos_ou_texto,
+    texto_observacao,
+    valor_texto_para_float,
+)
+from .reserva import Reserva
+
+log = logging.getLogger(__name__)
 
 
 # Únicos campos confirmados editáveis numa reserva já criada, sem precisar
@@ -382,24 +60,24 @@ class SistemaReservas:
         usuario: str | None = None,
         senha: str | None = None,
         storage_state_path=None,
-        multi_propriedade: bool = False,
+        multi_propriedade: bool | None = None,
+        acompanhado: bool | None = None,
     ) -> None:
-        """Sem argumentos, comportamento idêntico ao de sempre: conta de
-        inserção/conferência (settings.SISTEMA_USUARIO/SENHA), escopada a
-        UM hotel só (achado ao vivo em 2026-08-05, ver
-        automacao_ocupacao/web/sistema_ocupacao.py). `usuario`/`senha`/
-        `storage_state_path` permitem logar com outra conta — usado por
-        automacao_conferencia/executar.py com a conta de REDE
-        (settings.REDE_SISTEMA_USUARIO/SENHA), que enxerga os 25 hotéis.
-        `multi_propriedade=True` avisa que essa conta cai numa tela extra
-        "Select brand" após o login (ver _garantir_login) e que é preciso
-        trocar de unidade antes de cada busca (ver trocar_unidade) — sem
-        isso, o caminho de login fica exatamente como sempre foi, sem
-        nenhuma espera extra pra quem usa a conta de 1 hotel só."""
-        self._usuario = usuario if usuario is not None else settings.SISTEMA_USUARIO
-        self._senha = senha if senha is not None else settings.SISTEMA_SENHA
-        self._storage_state_path = storage_state_path if storage_state_path is not None else settings.STORAGE_STATE_PATH
-        self._multi_propriedade = multi_propriedade
+        """Sem argumentos, usa a conta do .env (HITS_USERNAME/HITS_PASSWORD).
+        `multi_propriedade` (padrão: config.SISTEMA_MULTI_PROPRIEDADE) avisa
+        que a conta cai na tela "Select brand" após o login e que é preciso
+        trocar de unidade antes de cada reserva (ver trocar_unidade).
+        `acompanhado` (padrão: config.MODO_ACOMPANHADO) liga a pausa para
+        intervenção manual com o painel na página (ver intervencao.py)."""
+        self._usuario = usuario if usuario is not None else config.SISTEMA_USUARIO
+        self._senha = senha if senha is not None else config.SISTEMA_SENHA
+        self._storage_state_path = storage_state_path if storage_state_path is not None else config.STORAGE_STATE_PATH
+        self._multi_propriedade = (config.SISTEMA_MULTI_PROPRIEDADE if multi_propriedade is None
+                                   else multi_propriedade)
+        acompanhado = config.MODO_ACOMPANHADO if acompanhado is None else acompanhado
+        self._acompanhamento = Acompanhamento(ativo=acompanhado and not config.HEADLESS,
+                                              pasta=config.INTERVENCOES_DIR)
+        self._confirmacao_criacao_disparada = False
         self._playwright = None
         self._browser = None
         self._contexto = None
@@ -411,6 +89,8 @@ class SistemaReservas:
         # de novo" a cada reserva). Volta a False em qualquer falha
         # (capturar_tela), pra próxima tentativa reconferir o login do zero.
         self._sessao_confirmada: bool = False
+        # Hotel da reserva em andamento: no login de rede, já entra nele.
+        self._hotel_alvo: str = ""
         # True depois que buscar_reserva_por_localizador abre a aba
         # "reservas" pela primeira vez nesta sessão — chamadas seguintes não
         # reabrem a aba (evita fechar+reabrir a cada busca, que revelava o
@@ -423,6 +103,7 @@ class SistemaReservas:
         self.usou_fallback_twin: bool = False
         self.aviso_criancas: str | None = None
         self.categoria_usada: str | None = None
+        self.categoria_hits: str | None = None
         self.valor_diaria: str | None = None
         # campo -> (valor_email, valor_sistema, "correto"|"divergente"|"nao_aplicavel")
         self._verificacao: dict[str, tuple[str, str, str]] = {}
@@ -433,8 +114,8 @@ class SistemaReservas:
 
         self._playwright = sync_playwright().start()
         estado = self._storage_state_path
-        if settings.HEADLESS:
-            self._browser = self._playwright.chromium.launch(headless=True)
+        if config.HEADLESS:
+            self._browser = self._playwright.chromium.launch(headless=True, slow_mo=config.SLOW_MO_MS)
             self._contexto = self._browser.new_context(
                 storage_state=str(estado) if estado.exists() else None,
                 viewport={"width": 1500, "height": 950},
@@ -444,15 +125,16 @@ class SistemaReservas:
             # fixo) — o layout do HITS PMS é responsivo e alguns elementos
             # de menu só renderizam certo com a janela em tamanho real.
             self._browser = self._playwright.chromium.launch(
-                headless=False, args=["--start-maximized"]
+                headless=False, args=["--start-maximized"], slow_mo=config.SLOW_MO_MS
             )
             self._contexto = self._browser.new_context(
                 storage_state=str(estado) if estado.exists() else None,
                 no_viewport=True,
             )
-        self._contexto.set_default_timeout(settings.TIMEOUT_PADRAO_MS)
-        # Widgets de fora do HITS (popups/hotspots) — ver nucleo/utils/popups.py.
+        self._contexto.set_default_timeout(config.TIMEOUT_PADRAO_MS)
+        # Widgets de fora do HITS (popups/hotspots) — ver popups.py.
         popups.preparar_contexto(self._contexto)
+        self._acompanhamento.instalar(self._contexto)
         self._pagina = self._contexto.new_page()
         return self
 
@@ -519,29 +201,31 @@ class SistemaReservas:
             for campo in ("tipo_quarto", "agencia", "forma_pagamento", "observacoes")
         }
         try:
-            self._garantir_login()
-            if self._multi_propriedade:
-                self.trocar_unidade(self._hotel_hits(reserva.dados.get("hotel", "")))
-            self._ir_para_lista_reservas()
-            log.info(
-                "Pré-checagem de duplicidade no HITS (hotel=%s, localizador_canal=%s).",
-                reserva.dados.get("hotel", ""), localizador,
-            )
-            vouchers_existentes = self._pesquisar_localizador_canal(localizador)
+            hotel = self._hotel_hits(reserva.dados.get("hotel", "")) if self._multi_propriedade else ""
+            self._entrar_na_lista(hotel)
+            vouchers_existentes = self._verificar_duplicidade(localizador, hotel)
             if vouchers_existentes:
                 raise ErroDuplicado(
                     f"Localizador do canal '{localizador}' já existe no HITS "
                     f"(voucher(s): {', '.join(vouchers_existentes)}). "
                     "Esta reserva não foi criada, para evitar duplicidade."
                 )
-            log.info("Pré-checagem concluída: nenhum registro encontrado para o localizador do canal.")
-            self._pagina.click(settings.SELETORES["navegacao"]["botao_nova_reserva"])
-            self._preencher_contato(reserva)
-            self._preencher_busca_apartamento(reserva)
-            self._selecionar_categoria(reserva)
-            self._selecionar_apartamento()
+            self._etapa("nova_reserva", self._pagina.click, config.SELETORES["navegacao"]["botao_nova_reserva"],
+                        orientacao="Abra o formulário de nova reserva.")
+            self._etapa("contato", self._preencher_contato, reserva,
+                        orientacao="Preencha contato e Empresa e clique em Seguir.")
+            self._etapa("busca_apartamento", self._preencher_busca_apartamento, reserva,
+                        orientacao="Preencha datas/hóspedes, clique em buscar e depois em Seguir.")
+            self._etapa("categoria", self._selecionar_categoria, reserva, pode_pular=False,
+                        orientacao="Deixe a lista de categorias visível e clique em Repetir.")
+            # Nunca repetir: o clique de confirmação pode já ter criado a reserva.
+            self._etapa("apartamento", self._selecionar_apartamento, pode_repetir=False,
+                        orientacao=("NÃO clique de novo sem conferir. Se a reserva foi criada, deixe a tela "
+                                    "nela (/reservations/<voucher>/edit) e clique em Seguir. Se não foi, "
+                                    "crie manualmente e deixe a tela nela; ou Cancele."))
             self._fechar_modal_pagamento_se_aparecer()
-            return self._extrair_voucher()
+            return self._etapa("voucher", self._extrair_voucher, pode_pular=False,
+                               orientacao="Deixe a tela na reserva criada (/reservations/<voucher>/edit) e clique em Repetir.")
         except ErroTemporario as erro:
             self.capturar_tela(reserva)
             if self._confirmacao_criacao_disparada:
@@ -598,22 +282,33 @@ class SistemaReservas:
 
         try:
             if not re.search(rf"reservations/{re.escape(voucher)}/edit", self._pagina.url):
-                self._garantir_login()
+                self._etapa("login", self._garantir_login, orientacao="Faça o login e clique em Seguir.")
+                self._confirmar_login_manual()
                 if self._multi_propriedade:
-                    self.trocar_unidade(self._hotel_hits(reserva.dados.get("hotel", "")))
-                self._buscar_voucher(voucher)
+                    hotel = self._hotel_hits(reserva.dados.get("hotel", ""))
+                    self._etapa("trocar_unidade", self.trocar_unidade, hotel,
+                                orientacao=f"Selecione o hotel '{hotel}' e clique em Seguir.")
+                self._etapa("abrir_voucher", self._buscar_voucher, voucher,
+                            orientacao=f"Abra a reserva {voucher} e clique em Seguir.")
             self._fechar_modal_pagamento_se_aparecer()
             # com_valor=False (Coobrastur pelo e-mail, 2026-11-23): a reserva
             # fica com o valor zerado que nasce da criação; a equipe preenche
             # depois pelo voucher. A observação marca "VALOR A DEFINIR".
             if com_valor:
-                self._corrigir_valor_diaria(reserva)
+                self._etapa("diaria", self._corrigir_valor_diaria, reserva,
+                            orientacao=f"Grave o total {reserva.dados.get('valor')} nas diárias e clique em Seguir.")
             else:
                 self.valor_diaria = None
-            self._remover_taxa_estacionamento_se_vinculada()
-            self._adicionar_observacao(reserva, usou_fallback_luxo, motivo, usou_fallback_twin, com_valor=com_valor)
-            self._editar_gestor_canal(reserva)
-            self._anexar_pdf_b2b_se_disponivel(reserva)
+            self._etapa("taxa_estacionamento", self._remover_taxa_estacionamento_se_vinculada,
+                        orientacao="Retire a taxa de estacionamento (se houver) e clique em Seguir.")
+            self._etapa("observacao", self._adicionar_observacao, reserva, usou_fallback_luxo, motivo,
+                        usou_fallback_twin, com_valor,
+                        orientacao="Grave a observação (texto no log do terminal) e clique em Seguir.")
+            self._etapa("gestor_canal", self._editar_gestor_canal, reserva,
+                        orientacao=(f"Grave Localizador '{reserva.localizador_canal()}' e Canal "
+                                    f"'{reserva.canal_vendas()}' no Gestor de Canal e clique em Seguir."))
+            self._etapa("anexo_pdf", self._anexar_pdf_b2b_se_disponivel, reserva,
+                        orientacao="Anexe o PDF do voucher (pasta data/vouchers) e clique em Seguir.")
             try:
                 self._fechar_aba()
             except Exception:
@@ -628,6 +323,80 @@ class SistemaReservas:
         except ErroPlaywright as erro:
             self.capturar_tela(reserva)
             raise ErroTemporario(f"Falha do navegador: {erro}") from erro
+
+    # --------------------------------------------- etapas acompanhadas
+    def _etapa(self, nome: str, funcao, *args, pode_repetir: bool = True, pode_pular: bool = True,
+               orientacao: str = ""):
+        """Executa uma etapa do fluxo. Sem modo acompanhado, é só funcao(*args).
+
+        No modo acompanhado, uma falha (que não seja duplicidade/validação)
+        pausa o robô com o painel na página: a pessoa resolve na tela e
+        escolhe "seguir" (a etapa conta como feita e devolve None) ou
+        "repetir" (roda de novo). Tudo o que ela fizer fica gravado.
+        """
+        from playwright.sync_api import Error as ErroPlaywright
+
+        while True:
+            try:
+                return funcao(*args)
+            except (ErroDuplicado, ErroValidacao, InterrupcaoManual):
+                raise
+            except (ErroTemporario, ErroSistema, ErroPlaywright) as erro:
+                if not self._acompanhamento.ativo:
+                    raise
+                self.capturar_tela(invalidar_sessao=False)
+                motivo = popups.resumir_erro(erro)
+                if orientacao:
+                    motivo = f"{motivo}\n\nO que fazer: {orientacao}"
+                decisao = self._acompanhamento.pedir(self._pagina, nome, motivo,
+                                                     pode_repetir=pode_repetir, pode_pular=pode_pular)
+                if decisao != REPETIR:
+                    log.info("Etapa %s concluída manualmente.", nome)
+                    return None
+
+    def _confirmar_login_manual(self) -> None:
+        """Depois de um login feito à mão no modo acompanhado, confirma a
+        sessão e a salva (não pede login de novo nas próximas reservas)."""
+        if self._sessao_confirmada:
+            return
+        if not self._visivel(config.SELETORES["login"]["seletor_pos_login"], timeout=5000):
+            raise ErroTemporario("Login não confirmado: o menu do HITS não apareceu.")
+        self._contexto.storage_state(path=str(self._storage_state_path))
+        self._sessao_confirmada = True
+
+    def _entrar_na_lista(self, hotel: str) -> None:
+        """Login → (conta de rede) troca de unidade → lista de reservas."""
+        self._hotel_alvo = hotel
+        self._etapa("login", self._garantir_login, orientacao="Faça o login e clique em Seguir.")
+        self._confirmar_login_manual()
+        if hotel:
+            self._etapa("trocar_unidade", self.trocar_unidade, hotel,
+                        orientacao=f"Selecione o hotel '{hotel}' e clique em Seguir.")
+        self._etapa("lista_reservas", self._ir_para_lista_reservas,
+                    orientacao="Abra menu → Reserva → Reservas e clique em Seguir.")
+
+    def _verificar_duplicidade(self, localizador: str, hotel: str) -> list[str]:
+        log.info("Pré-checagem de duplicidade no HITS (hotel=%s, localizador_canal=%s).", hotel, localizador)
+        # Não pode ser pulada: sem ela não há como saber se a reserva já existe.
+        vouchers = self._etapa("duplicidade", self._pesquisar_localizador_canal, localizador, pode_pular=False,
+                               orientacao="Volte a tela para a lista de reservas sem filtros e clique em Repetir.")
+        if not vouchers:
+            log.info("Pré-checagem concluída: nenhum registro encontrado para o localizador do canal.")
+        return vouchers or []
+
+    def verificar_duplicidade(self, reserva: Reserva) -> list[str]:
+        """Só leitura: abre o HITS, vai ao hotel da reserva e devolve os
+        vouchers que já usam o Localizador do Canal dela (lista vazia = livre)."""
+        localizador = reserva.localizador_canal()
+        if not localizador:
+            raise ErroValidacao("Reserva sem Localizador do Canal para pesquisar.")
+        hotel = self._hotel_hits(reserva.dados.get("hotel", "")) if self._multi_propriedade else ""
+        try:
+            self._entrar_na_lista(hotel)
+            return self._verificar_duplicidade(localizador, hotel)
+        except (ErroTemporario, ErroSistema, ErroValidacao):
+            self.capturar_tela(reserva)
+            raise
 
     def obter_verificacao(self) -> dict[str, tuple[str, str, str]]:
         """Resultado da conferência acumulada durante criar_reserva/
@@ -689,9 +458,9 @@ class SistemaReservas:
             # bem mais lento sem necessidade nenhuma, já que o cookie de
             # sessão continua o mesmo entre uma reserva e outra).
             return
-        cfg = settings.SELETORES["login"]
-        self._pagina.goto(settings.SISTEMA_URL)
-        if self._visivel(cfg["seletor_pos_login"], timeout=3000):
+        cfg = config.SELETORES["login"]
+        self._pagina.goto(config.SISTEMA_URL)
+        if self._sessao_salva_valida(cfg):
             self._sessao_confirmada = True
             self._dispensar_popup_userguiding()
             return  # a sessão salva ainda é válida
@@ -742,10 +511,50 @@ class SistemaReservas:
         except Exception:
             pass
 
+    def _na_tela_de_login(self) -> bool:
+        """Página de credenciais (login.hitspms.net) ou rota #/login do HITS
+        (onde também fica a escolha de hotel "Select brand")."""
+        url = self._pagina.url or ""
+        return "login.hitspms.net" in url or "#/login" in url
+
+    def _na_escolha_de_hotel(self) -> bool:
+        """Tela "Select brand" logo após o login: cartões .card-property
+        sem o menu do HITS (achado ao vivo em 2026-12-03, url #/login)."""
+        return "#/login" in (self._pagina.url or "") and self._visivel(".card-property", timeout=500)
+
+    def _sessao_salva_valida(self, cfg: dict) -> bool:
+        """Achado ao vivo em 2026-12-03: com storage_state vencido, o menu do
+        HITS aparece por um instante e só então o SPA redireciona para
+        login.hitspms.net — um único "menu visível" dava falso positivo e o
+        robô seguia deslogado. Exige o menu visível, a URL fora do login, e
+        que os dois continuem assim depois da página assentar."""
+        if not self._visivel(cfg["seletor_pos_login"], timeout=3000):
+            return False
+        try:
+            self._pagina.wait_for_load_state("networkidle", timeout=5000)
+        except Exception:  # noqa: BLE001 — o HITS mantém conexões abertas; basta a espera
+            pass
+        self._pagina.wait_for_timeout(1500)
+        return not self._na_tela_de_login() and self._visivel(cfg["seletor_pos_login"], timeout=1000)
+
     def _submeter_login(self, cfg: dict) -> None:
-        self._pagina.fill(cfg["seletor_usuario"], self._usuario)
-        self._pagina.fill(cfg["seletor_senha"], self._senha)
-        self._pagina.click(cfg["seletor_botao"])
+        # Os seletores são listas ("a, b, c"): usa o primeiro visível.
+        # Confirmado ao vivo em 2026-12-03: #Email, #Password e o botão
+        # submit "Login" em login.hitspms.net.
+        if "login.hitspms.net" not in (self._pagina.url or ""):
+            try:  # o SPA leva um instante para redirecionar ao SSO
+                self._pagina.wait_for_url("**login.hitspms.net/**", timeout=10000)
+            except Exception:  # noqa: BLE001 — o fill abaixo espera o campo de qualquer forma
+                pass
+        usuario = self._pagina.locator(cfg["seletor_usuario"]).locator("visible=true").first
+        senha = self._pagina.locator(cfg["seletor_senha"]).locator("visible=true").first
+        usuario.fill(self._usuario)
+        senha.fill(self._senha)
+        botao = self._pagina.locator(cfg["seletor_botao"]).locator("visible=true")
+        if botao.count():
+            botao.first.click()
+        else:
+            senha.press("Enter")
 
     def _pos_login_confirmado(self, cfg: dict) -> bool:
         # Contas com acesso a mais de um hotel (ex.: REDE_SISTEMA_USUARIO)
@@ -754,36 +563,26 @@ class SistemaReservas:
         # SistemaOcupacao.garantir_login. A conta de 1 hotel só não passa
         # por isso, por isso esse bloco só roda com multi_propriedade=True
         # (não adiciona nenhuma espera ao caminho padrão da inserção).
-        timeout_pos_login = settings.TIMEOUT_PADRAO_MS
+        timeout_pos_login = config.TIMEOUT_PADRAO_MS
         if self._multi_propriedade:
             if self._visivel(".card-property", timeout=20000):
                 self._pagina.wait_for_timeout(800)
-                self._pagina.locator(".card-property").first.click()
-            timeout_pos_login = max(settings.TIMEOUT_PADRAO_MS, 30000)
+                # Já entra no hotel da reserva (se conhecido) em vez do
+                # primeiro cartão — poupa uma troca de unidade logo depois.
+                alvo = self._hotel_alvo and normalizar_nome_hotel(self._hotel_alvo)
+                if not (alvo and self._clicar_cartao_hotel(alvo, tentativas=8)):
+                    self._pagina.locator(".card-property").first.click()
+            timeout_pos_login = max(config.TIMEOUT_PADRAO_MS, 30000)
         return self._visivel(cfg["seletor_pos_login"], timeout=timeout_pos_login)
 
     def _hotel_hits(self, hotel_bruto: str) -> str:
-        """Resolve o nome de hotel extraído do e-mail (grafia livre, ver
-        campos.yaml) pra grafia exata de nucleo/config/hoteis_rede.yaml,
-        exigida por trocar_unidade — só chamada com multi_propriedade=True
-        (conta com acesso a mais de um hotel). Ao contrário de
-        automacao_conferencia/executar.py::_nome_hits (que só lê dados e
-        tolera nome sem correspondência, logando aviso), aqui uma reserva
-        cadastrada no hotel errado seria um dado real incorreto no sistema —
-        sem correspondência, levanta ErroValidacao (não cria a reserva, fica
-        pra revisão manual) em vez de adivinhar."""
-        alvo = _normalizar_nome_hotel(hotel_bruto)
-        for hotel in settings.HOTEIS_REDE:
-            if _normalizar_nome_hotel(hotel.get("nome", "")) == alvo:
-                return hotel["nome"]
-        raise ErroValidacao(
-            f"Hotel {hotel_bruto!r} (do e-mail) não corresponde a nenhuma unidade "
-            "cadastrada em nucleo/config/hoteis_rede.yaml — reserva não criada."
-        )
+        """Grafia exata de hoteis_rede.yaml para o hotel lido do voucher (ver
+        regras.resolver_hotel: sem correspondência, ErroValidacao)."""
+        return resolver_hotel(hotel_bruto, config.HOTEIS_REDE)
 
     def trocar_unidade(self, nome_hotel_hits: str) -> None:
         """Troca a propriedade/unidade selecionada no HITS pra
-        `nome_hotel_hits` (grafia exata de nucleo/config/hoteis_rede.yaml)
+        `nome_hotel_hits` (grafia exata de hoteis_rede.yaml)
         — só faz sentido com uma conta multi-propriedade (ver
         multi_propriedade em __init__). Mesma técnica já provada em
         SistemaOcupacao._clicar_cartao_propriedade/selecionar_unidade
@@ -795,34 +594,33 @@ class SistemaReservas:
         Implementado direto aqui (não importado de sistema_ocupacao.py) —
         cada automação deste projeto mantém sua própria classe de sessão
         web autocontida, mesmo padrão já usado em todo o projeto."""
-        import re
-
         nome_busca = re.sub(r"(?i)^tri hotel\s*&?\s*", "", nome_hotel_hits).strip() or nome_hotel_hits
         # _normalizar_nome_hotel (usada também por _hotel_hits) ignora acento
         # além de espaço/maiúscula — achado ao vivo em 2026-09-12: o cadastro
         # do hotel no HITS pode ganhar ou perder acento sem aviso, quebrando
         # uma comparação exata.
-        alvo = _normalizar_nome_hotel(nome_hotel_hits)
+        alvo = normalizar_nome_hotel(nome_hotel_hits)
+        self._hotel_alvo = nome_hotel_hits
         try:
-            self._pagina.locator(".my-hotels:visible").click()
-            self._pagina.wait_for_timeout(1000)
-            self._pagina.fill("#modalMyBrandSearchFor", nome_busca)
-            self._pagina.wait_for_timeout(1200)
-            for _ in range(40):
-                encontrado = False
-                for cartao in self._pagina.locator(".card-property").all():
-                    if not cartao.is_visible():
-                        continue
-                    id_attr = cartao.get_attribute("id") or ""
-                    if _normalizar_nome_hotel(id_attr) == alvo:
-                        cartao.click()
-                        encontrado = True
-                        break
-                if encontrado:
-                    break
-                self._pagina.wait_for_timeout(250)
+            # Achados ao vivo em 2026-12-03 (intervenções gravadas): a sessão
+            # pode cair para login.hitspms.net, e logo após o login o HITS
+            # para na escolha de hotel (#/login), onde não existe .my-hotels.
+            if "login.hitspms.net" in (self._pagina.url or ""):
+                log.info("Sessão caiu para a tela de login: entrando de novo.")
+                self._sessao_confirmada = False
+                self._garantir_login()
+            if self._na_escolha_de_hotel():
+                if not self._clicar_cartao_hotel(alvo):
+                    raise ErroTemporario(f"Não achei o cartão do hotel {nome_hotel_hits!r} na escolha de hotel.")
             else:
-                raise ErroTemporario(f"Não achei o cartão do hotel {nome_hotel_hits!r} pra trocar de unidade.")
+                self._pagina.locator(".my-hotels:visible").click()
+                self._pagina.wait_for_timeout(1000)
+                self._pagina.fill("#modalMyBrandSearchFor", nome_busca)
+                self._pagina.wait_for_timeout(1200)
+                if not self._clicar_cartao_hotel(alvo):
+                    raise ErroTemporario(f"Não achei o cartão do hotel {nome_hotel_hits!r} pra trocar de unidade.")
+            if not self._visivel(config.SELETORES["login"]["seletor_pos_login"], timeout=30000):
+                raise ErroTemporario(f"Cliquei em {nome_hotel_hits!r}, mas o menu do HITS não apareceu.")
             self._pagina.wait_for_timeout(1000)
         except ErroTemporario:
             try:
@@ -837,13 +635,25 @@ class SistemaReservas:
                 pass
             raise ErroTemporario(f"Falha ao trocar de unidade pra {nome_hotel_hits!r}: {erro}") from erro
 
+    def _clicar_cartao_hotel(self, alvo_normalizado: str, tentativas: int = 40) -> bool:
+        """Clica no cartão .card-property cujo id (ex.: "TRI HOTEL SMART
+        CHAPECÓ") corresponde ao hotel, ignorando acento/espaço/maiúscula.
+        Serve à escolha de hotel pós-login e ao modal "Meus hotéis"."""
+        for _ in range(tentativas):
+            for cartao in self._pagina.locator(".card-property").all():
+                if cartao.is_visible() and normalizar_nome_hotel(cartao.get_attribute("id") or "") == alvo_normalizado:
+                    cartao.click()
+                    return True
+            self._pagina.wait_for_timeout(250)
+        return False
+
     def _ir_para_lista_reservas(self) -> None:
         # Reabrir menu > Reserva > Reservas com uma aba "reservas" já aberta
         # (de uma tentativa anterior, com formulário em andamento) apenas
         # refoca essa aba em vez de abrir a listagem — fecha primeiro pra
         # garantir estado limpo (confirmado pelo usuário em 2026-07-25).
         self._fechar_aba_se_existir()
-        cfg = settings.SELETORES["navegacao"]
+        cfg = config.SELETORES["navegacao"]
         self._pagina.click(cfg["seletor_menu"])
         self._pagina.wait_for_timeout(2000)
         if not self._clicar_texto_visivel(cfg["texto_submenu_reserva"]):
@@ -868,7 +678,7 @@ class SistemaReservas:
         # reserva com esse localizador; devolve os vouchers encontrados
         # (lista vazia se nenhum), lidos dos botões de editar da grade
         # (mesma técnica usada por buscar_reserva_por_localizador).
-        cfg = settings.SELETORES["busca_voucher"]
+        cfg = config.SELETORES["busca_voucher"]
         # Tenta o texto exato primeiro (caminho de sempre, comprovado
         # confiável — inclusive ao vivo, ver achado abaixo) e só cai pro
         # regex (prefixo "Status (") se não achar: depois da primeira busca
@@ -891,7 +701,7 @@ class SistemaReservas:
         self._clicar_texto_visivel(cfg["texto_botao_remover_chip"])
         self._pagina.wait_for_timeout(500)
 
-        cfg_loc = settings.SELETORES["busca_localizador_canal"]
+        cfg_loc = config.SELETORES["busca_localizador_canal"]
         if not self._clicar_texto_visivel(cfg_loc["texto_filtro_mais"]):
             raise ErroTemporario(f"Não encontrei '{cfg_loc['texto_filtro_mais']}' visível.")
         self._pagina.wait_for_timeout(500)
@@ -1010,11 +820,11 @@ class SistemaReservas:
             return None
         voucher = vouchers[0]
         self._pagina.click(
-            settings.SELETORES["busca_voucher"]["botao_editar_template"].format(voucher=voucher)
+            config.SELETORES["busca_voucher"]["botao_editar_template"].format(voucher=voucher)
         )
         self._pagina.wait_for_timeout(1500)
 
-        cfg_contato = settings.SELETORES["contato"]
+        cfg_contato = config.SELETORES["contato"]
         # O nome do contato é o primeiro campo a popular quando a tela abre
         # — espera ele deixar de estar vazio antes de ler o resto, em vez
         # de confiar num tempo fixo (achado ao vivo em 2026-08-01: 1.5s às
@@ -1042,7 +852,7 @@ class SistemaReservas:
         # 1.305,76). Agora soma o valor de todos os cards encontrados; os
         # demais campos (check-in/out, status, categoria) vêm do primeiro
         # card, que são iguais em todos os quartos da mesma reserva.
-        seletor_cards = settings.SELETORES["detalhe_apartamento"]["card"]
+        seletor_cards = config.SELETORES["detalhe_apartamento"]["card"]
         # Salvaguarda contra o card ainda não ter o status renderizado no
         # momento da leitura (_parsear_card_apartamento só acha "status" se
         # o texto já tiver uma das palavras reconhecidas — sem isso, o
@@ -1055,23 +865,23 @@ class SistemaReservas:
         # rede de segurança pra card genuinamente lento.
         for _ in range(10):
             cards_agora = self._pagina.locator(seletor_cards)
-            if cards_agora.count() and "status" in _parsear_card_apartamento(cards_agora.first.inner_text()):
+            if cards_agora.count() and "status" in parsear_card_apartamento(cards_agora.first.inner_text()):
                 break
             self._pagina.wait_for_timeout(500)
 
         cards = self._pagina.locator(seletor_cards)
         quartos: list[dict[str, str]] = []
         for indice in range(cards.count()):
-            campos_quarto = _parsear_card_apartamento(cards.nth(indice).inner_text())
+            campos_quarto = parsear_card_apartamento(cards.nth(indice).inner_text())
             if campos_quarto:
                 quartos.append(campos_quarto)
 
         if quartos:
             resultado.update(quartos[0])
             resultado["quartos"] = quartos
-            valores = [_valor_texto_para_float(q["valor"]) for q in quartos if q.get("valor")]
+            valores = [valor_texto_para_float(q["valor"]) for q in quartos if q.get("valor")]
             if valores:
-                resultado["valor"] = _formatar_valor_brl(sum(valores))
+                resultado["valor"] = formatar_valor_brl(sum(valores))
 
         # Fecha só a visualização da reserva (não a aba) — deixa a grade da
         # aba "reservas" pronta pra próxima busca sem nunca revelar o
@@ -1120,7 +930,7 @@ class SistemaReservas:
 
     # -------------------------- etapas de criação ------------------------
     def _preencher_contato(self, reserva: Reserva) -> None:
-        cfg = settings.SELETORES["contato"]
+        cfg = config.SELETORES["contato"]
         self._pagina.fill(cfg["nome"], reserva.dados.get("nome_hospede", ""))
         # O sistema exige pelo menos um contato (e-mail, telefone ou celular)
         # pra confirmar a tarifa — sem isso a validação bloqueia o fluxo.
@@ -1135,41 +945,64 @@ class SistemaReservas:
         self._registrar_verificacao("nome_hospede", reserva.dados.get("nome_hospede", ""), self._pagina.input_value(cfg["nome"]))
         self._registrar_verificacao("email_hospede", email, self._pagina.input_value(cfg["email"]))
         self._registrar_verificacao("celular_hospede", celular, self._pagina.input_value(cfg["celular"]))
-        # Empresa é opcional no conteúdo de alguns pedidos. Sem nome lido,
-        # preserva a seleção padrão do HITS em vez de associar uma empresa fixa.
+        self._preencher_empresa(reserva)
+
+    def _preencher_empresa(self, reserva: Reserva) -> None:
+        """Associa a Empresa pela sugestão do autocomplete (só digitar não
+        preenche CNPJ e segmento). Tenta primeiro pelo CNPJ, que é
+        inequívoco, e depois pelo nome. Sem empresa informada, mantém a
+        opção padrão do HITS."""
+        cfg = config.SELETORES["contato"]
         empresa_lida = next(
             (
                 str(reserva.dados.get(chave) or "").strip()
-                for chave in (
-                    "empresa",
-                    "nome_empresa",
-                    "empresa_nome",
-                    "empresa_agencia",
-                    "agencia_empresa",
-                    "agencia",
-                    "nome_agencia",
-                )
+                for chave in ("empresa", "nome_empresa", "empresa_nome", "empresa_agencia",
+                              "agencia_empresa", "agencia", "nome_agencia")
                 if str(reserva.dados.get(chave) or "").strip()
             ),
             "",
         )
-        if not empresa_lida:
+        cnpj = so_digitos(reserva.dados.get("empresa_cnpj"))
+        if len(cnpj) != 14:
+            cnpj = ""
+        if not empresa_lida and not cnpj:
             return
 
-        self._pagina.click(cfg["empresa_botao_limpar"])
-        self._pagina.fill(cfg["empresa_input"], empresa_lida)
-        self._pagina.wait_for_timeout(800)
+        if cnpj:
+            escolhido = self._buscar_sugestao_empresa(cnpj, lambda texto: 1.0 if cnpj in so_digitos(texto) else 0.0)
+            if escolhido:
+                log.info("Empresa associada pelo CNPJ: %s", escolhido)
+                return
+            log.info("Nenhuma sugestão de Empresa com o CNPJ informado; tentando pelo nome.")
+        if not empresa_lida:
+            raise ErroTemporario("O HITS não sugeriu nenhuma Empresa com o CNPJ informado.")
+        escolhido = self._buscar_sugestao_empresa(
+            empresa_lida, lambda texto: pontuacao_empresa(empresa_lida, texto), usar_rotulo=True)
+        if not escolhido:
+            raise ErroTemporario(
+                f"Não encontrei sugestão compatível de empresa abaixo do campo Empresa para '{empresa_lida}'."
+            )
+        if pontuacao_empresa(empresa_lida, self._pagina.input_value(cfg["empresa_input"])) < 0.45:
+            raise ErroTemporario(f"O HITS não confirmou a empresa '{escolhido}' no campo Empresa.")
+        log.info("Empresa associada pela sugestão do campo: %s", escolhido)
 
-        # O autocomplete do HITS renderiza li.auto-complete-item. Restringir
-        # a busca a esses itens impede que um hotel homônimo no cabeçalho seja
-        # confundido com a empresa. Ainda conferimos posição relativa ao campo
-        # para cobrir listas ocultas ou instâncias duplicadas do componente.
-        campo = self._pagina.locator(cfg["empresa_input"])
-        caixa = campo.bounding_box()
+    def _buscar_sugestao_empresa(self, consulta: str, pontuar, usar_rotulo: bool = False,
+                                 minimo: float = 0.45) -> str | None:
+        """Digita `consulta` no campo Empresa e clica na melhor sugestão
+        (pontuação >= `minimo`). Devolve o rótulo escolhido ou None.
+
+        Só considera li.auto-complete-item logo ABAIXO do campo, para não
+        confundir com o seletor de hotel do cabeçalho (texto homônimo)."""
+        cfg = config.SELETORES["contato"]
+        self._pagina.click(cfg["empresa_botao_limpar"])
+        self._pagina.fill(cfg["empresa_input"], consulta)
         candidatos = self._pagina.locator(cfg["empresa_sugestao_item"])
-        melhor = None
-        melhor_pontuacao = -1.0
-        melhor_rotulo = ""
+        try:
+            candidatos.locator("visible=true").first.wait_for(state="visible", timeout=4000)
+        except Exception:  # noqa: BLE001 — sem sugestão nenhuma
+            return None
+        caixa = self._pagina.locator(cfg["empresa_input"]).bounding_box()
+        melhor, melhor_pontuacao, melhor_rotulo = None, -1.0, ""
         for i in range(candidatos.count()):
             item = candidatos.nth(i)
             try:
@@ -1178,40 +1011,27 @@ class SistemaReservas:
                 box = item.bounding_box()
                 if not box or not caixa:
                     continue
-                if box["y"] < caixa["y"] + caixa["height"] - 1:
+                if (box["y"] < caixa["y"] + caixa["height"] - 1
+                        or box["x"] + box["width"] < caixa["x"] - 10
+                        or box["x"] > caixa["x"] + caixa["width"] + 200):
                     continue
-                if box["x"] + box["width"] < caixa["x"] - 10:
-                    continue
-                if box["x"] > caixa["x"] + caixa["width"] + 200:
-                    continue
-
                 rotulo = item.locator(cfg["empresa_sugestao_rotulo"])
-                texto = (rotulo.first.inner_text() if rotulo.count() else item.inner_text()).strip()
-                pontuacao = _pontuacao_empresa(empresa_lida, texto)
+                texto_rotulo = (rotulo.first.inner_text() if rotulo.count() else item.inner_text()).strip()
+                pontuacao = pontuar(texto_rotulo if usar_rotulo else item.inner_text())
                 if pontuacao > melhor_pontuacao:
-                    melhor = item
-                    melhor_pontuacao = pontuacao
-                    melhor_rotulo = texto
-            except Exception:
+                    melhor, melhor_pontuacao, melhor_rotulo = item, pontuacao, texto_rotulo
+            except Exception:  # noqa: BLE001
                 continue
-
-        if melhor is None or melhor_pontuacao < 0.45:
-            raise ErroTemporario(
-                f"Não encontrei sugestão compatível de empresa abaixo do campo Empresa para '{empresa_lida}'."
-            )
+        if melhor is None or melhor_pontuacao < minimo:
+            return None
         melhor.click()
-        valor_selecionado = self._pagina.input_value(cfg["empresa_input"])
-        if _pontuacao_empresa(empresa_lida, valor_selecionado) < 0.45:
-            raise ErroTemporario(
-                f"O HITS não confirmou a empresa '{melhor_rotulo}' no campo Empresa."
-            )
-        log.info("Empresa associada pela sugestão do campo: %s", melhor_rotulo)
+        return melhor_rotulo
 
     def _preencher_busca_apartamento(self, reserva: Reserva) -> None:
-        cfg = settings.SELETORES["busca_apartamento"]
+        cfg = config.SELETORES["busca_apartamento"]
         entrada = reserva.dados["data_entrada"]
         saida = reserva.dados["data_saida"]
-        noites = _calcular_noites(entrada, saida)
+        noites = calcular_noites(entrada, saida, config.FORMATO_DATA_SISTEMA)
         self._pagina.fill(cfg["checkin"], entrada)
         self._pagina.fill(cfg["noites"], str(noites))
         self._pagina.fill(cfg["qtd_quartos"], "1")
@@ -1219,7 +1039,7 @@ class SistemaReservas:
         # total de pessoas; as crianças saem dele e cada uma ganha o campo de
         # idade que o HITS abre ao mudar "Criança".
         total = int(reserva.dados["qtd_hospedes"])
-        criancas, idades = _criancas_da_reserva(reserva.dados, total)
+        criancas, idades = criancas_da_reserva(reserva.dados, total)
         self._pagina.fill(cfg["adultos"], str(total - criancas))
         self._pagina.fill(cfg["criancas"], str(criancas))
         if criancas:
@@ -1243,7 +1063,7 @@ class SistemaReservas:
         self._pagina.click(cfg["botao_buscar"])
 
     def _selecionar_categoria(self, reserva: Reserva) -> None:
-        cfg = settings.SELETORES["resultado_categoria"]
+        cfg = config.SELETORES["resultado_categoria"]
         blocos = self._pagina.locator(cfg["bloco"])
         try:
             # A busca demora um instante (chamada ao servidor) — espera o
@@ -1257,13 +1077,13 @@ class SistemaReservas:
 
         descricoes = [blocos.nth(i).inner_text() for i in range(total)]
         # Pela composição de camas: criança < 5 anos não conta (2026-11-26).
-        qtd_hospedes = _ocupantes_de_cama(reserva.dados, int(reserva.dados["qtd_hospedes"]))
+        qtd_hospedes = ocupantes_de_cama(reserva.dados, int(reserva.dados["qtd_hospedes"]))
         # Regra de 2026-11-23: sempre Standard (ou a Luxo básica de hotel sem
         # Standard) — ver _escolher_categoria. O nível é decidido pelos blocos
         # da própria busca; `categoria_nivel` é só um palpite (não manda mais).
         # motivo_conferir vem preenchido quando nada do padrão servia e foi
         # preciso usar qualquer categoria disponível (fica avisado).
-        indice, rotulo, montar_casal, motivo_conferir = _escolher_categoria(
+        indice, rotulo, montar_casal, motivo_conferir = escolher_categoria(
             descricoes, qtd_hospedes, reserva.dados.get("tipo_quarto", ""), reserva.dados.get("categoria_nivel"),
         )
         # O aviso de idade de criança que faltou vai junto (observação + e-mail).
@@ -1298,7 +1118,7 @@ class SistemaReservas:
         botao_confirmar.click()
 
     def _selecionar_apartamento(self) -> None:
-        cfg = settings.SELETORES["modal_apartamento"]
+        cfg = config.SELETORES["modal_apartamento"]
         self._pagina.locator(cfg["botao_selecionar_apto_qualquer"]).first.click()
         # A partir da tentativa do clique, o servidor pode ter gravado mesmo
         # que o navegador reporte timeout. Tratar como resultado incerto.
@@ -1311,7 +1131,10 @@ class SistemaReservas:
         # depois, em corrigir_reserva -> _corrigir_valor_diaria, reabrindo
         # pelo botão "Atualizar valor de diária" do card do apartamento
         # (só existe depois que a reserva já tem voucher).
-        self._pagina.wait_for_url(re.compile(r"reservations/\d+/edit"), timeout=15000)
+        # Em 2026-11-30 a tela ficou em /reservations/create além de 15 s e a
+        # reserva (761694) tinha sido criada: espera mais antes de tratar
+        # como resultado incerto.
+        self._pagina.wait_for_url(re.compile(r"reservations/\d+/edit"), timeout=45000)
 
     def _extrair_voucher(self) -> str:
         casamento = re.search(r"reservations/(\d+)", self._pagina.url)
@@ -1322,7 +1145,7 @@ class SistemaReservas:
     # -------------------------- etapas de correção -----------------------
     def _buscar_voucher(self, voucher: str) -> None:
         self._ir_para_lista_reservas()
-        cfg = settings.SELETORES["busca_voucher"]
+        cfg = config.SELETORES["busca_voucher"]
 
         if not self._clicar_texto_visivel(cfg["texto_filtro_status"]):
             raise ErroTemporario(f"Não encontrei o filtro '{cfg['texto_filtro_status']}' visível.")
@@ -1350,11 +1173,11 @@ class SistemaReservas:
         self._pagina.wait_for_timeout(1000)
 
     def _fechar_aba(self) -> None:
-        cfg = settings.SELETORES["busca_voucher"]
+        cfg = config.SELETORES["busca_voucher"]
         self._pagina.click(cfg["botao_fechar_aba"])
 
     def _fechar_aba_se_existir(self) -> None:
-        seletor = settings.SELETORES["busca_voucher"]["botao_fechar_aba"]
+        seletor = config.SELETORES["busca_voucher"]["botao_fechar_aba"]
         if self._visivel(seletor, timeout=1000):
             self._pagina.click(seletor)
             self._pagina.wait_for_timeout(500)
@@ -1363,7 +1186,7 @@ class SistemaReservas:
         # Tela "Pagamento" (abrir conta/check-in) que pode surgir depois de
         # criar a reserva ou de reabrir um voucher — nunca preencher, só
         # fechar (não autorizado a abrir conta/check-in nesta automação).
-        botao = settings.SELETORES["pagamento"]["botao_cancelar"]
+        botao = config.SELETORES["pagamento"]["botao_cancelar"]
         if self._visivel(botao, timeout=3000):
             self._pagina.click(botao)
 
@@ -1377,7 +1200,7 @@ class SistemaReservas:
         """
         from playwright.sync_api import TimeoutError as TimeoutPlaywright
 
-        cfg = settings.SELETORES["taxa_estacionamento"]
+        cfg = config.SELETORES["taxa_estacionamento"]
         padrao_rotulo = re.compile(
             r"^(?:(?:taxa|tarifa)\s+(?:de\s+)?estacionamento|estacionamento)"
             r"(?:\s+(?:diaria|diario))?(?:\s*[-:]?\s*(?:r\$?\s*)?[\d.,]+)?$",
@@ -1385,7 +1208,7 @@ class SistemaReservas:
         )
 
         def _normalizar(texto: str) -> str:
-            texto = _sem_acento(re.sub(r"\s+", " ", texto or "")).strip().casefold()
+            texto = sem_acento(re.sub(r"\s+", " ", texto or "")).strip().casefold()
             return texto
 
         candidatos = []
@@ -1454,33 +1277,17 @@ class SistemaReservas:
     def _anexar_pdf_b2b_se_disponivel(self, reserva: Reserva) -> None:
         """Anexa, pela função Anexos do HITS, o PDF original lido do Outlook B2B."""
         try:
-            auditoria = reserva.dados.get("auditoria") or {}
-            documento = auditoria.get("documento") or {}
-            if documento.get("origem") != "ANEXO_PDF_OUTLOOK":
-                return
-            caminho_raw = documento.get("conteudo_registrado_em")
-            if not caminho_raw:
-                raise ValueError("arquivo arquivado ausente")
-            caminho = Path(str(caminho_raw)).resolve(strict=True)
-            raiz_dados = (Path(__file__).resolve().parents[2] / "data" / "vouchers").resolve()
-            if not caminho.is_relative_to(raiz_dados) or caminho.suffix.casefold() != ".pdf":
-                raise ValueError("caminho fora da pasta de vouchers")
-            if not caminho.is_file() or caminho.stat().st_size > 15_000_000:
-                raise ValueError("PDF ausente ou maior que 15 MB")
-            nome_original = str(documento.get("nome_original") or caminho.name)
-            nome_original = re.split(r"[/\\]", nome_original)[-1]
-            nome_original = re.sub(r"[^A-Za-z0-9._-]+", "_", nome_original).strip("._") or "voucher.pdf"
-            if not nome_original.lower().endswith(".pdf"):
-                nome_original = "voucher.pdf"
-            arquivo = (caminho, nome_original[:120])
+            arquivo = reserva.arquivo_pdf_b2b()
         except (OSError, ValueError) as erro:
             raise ErroSistema(f"Não foi possível validar o PDF B2B para anexar ({type(erro).__name__}).") from erro
+        if arquivo is None:
+            return
         caminho, _nome_original = arquivo
         localizador = reserva.localizador_canal()
         prefixo = re.sub(r"[^A-Za-z0-9_-]+", "_", localizador).strip("_") or "reserva"
         # Nome determinístico para a verificação de idempotência em retries.
         nome_upload = f"B2B_{prefixo}_voucher.pdf"[:120]
-        cfg = settings.SELETORES["anexos_reserva"]
+        cfg = config.SELETORES["anexos_reserva"]
         botao = self._pagina.locator(cfg["botao_abrir"])
         if not botao.count() or not botao.is_visible():
             raise ErroSistema("A função Anexos do HITS não está disponível nesta reserva.")
@@ -1520,23 +1327,23 @@ class SistemaReservas:
         # "btn_editDailyRate_card_<id interno>", sufixo não é o voucher).
         # Diferente do modal que aparece na criação, este NÃO se autoconfirma
         # — precisa preencher cada diária e clicar no "done".
-        cfg = settings.SELETORES["modal_atualizacao_diaria"]
-        noites = _calcular_noites(reserva.dados["data_entrada"], reserva.dados["data_saida"])
-        valor_total = _valor_texto_para_float(reserva.dados["valor"])
+        cfg = config.SELETORES["modal_atualizacao_diaria"]
+        noites = calcular_noites(reserva.dados["data_entrada"], reserva.dados["data_saida"], config.FORMATO_DATA_SISTEMA)
+        valor_total = valor_texto_para_float(reserva.dados["valor"])
         valor_total_esperado = round(valor_total * 100) / 100
-        centavos_por_noite = _distribuir_centavos_por_noite(valor_total, noites)
-        self.valor_diaria = _formatar_valor_brl(valor_total / noites)
+        centavos_por_noite = distribuir_centavos_por_noite(valor_total, noites)
+        self.valor_diaria = formatar_valor_brl(valor_total / noites)
 
         self._pagina.locator(cfg["botao_reabrir"]).first.click()
         soma_lida = 0.0
         for indice, centavos in enumerate(centavos_por_noite):
             campo = cfg["input_template"].format(indice=indice)
-            self._pagina.fill(campo, _formatar_valor_brl(centavos / 100))
+            self._pagina.fill(campo, formatar_valor_brl(centavos / 100))
             self._pagina.press(campo, "Tab")
             # Lê de volta o que realmente ficou no campo (pega
             # truncamento/reformatação do sistema) pra somar na conferência.
             try:
-                soma_lida += _valor_texto_para_float(self._pagina.input_value(campo) or "0")
+                soma_lida += valor_texto_para_float(self._pagina.input_value(campo) or "0")
             except ValueError:
                 pass
             # Editar a 1ª diária dispara um popup perguntando se quer
@@ -1551,8 +1358,8 @@ class SistemaReservas:
             self._clicar_texto_visivel("Não", tentativas=6, intervalo_ms=200)
         if abs(soma_lida - valor_total_esperado) >= 0.01:
             raise ErroValidacao(
-                f"A soma preenchida nas diárias ({_formatar_valor_brl(soma_lida)}) "
-                f"não corresponde ao total esperado ({_formatar_valor_brl(valor_total_esperado)}). "
+                f"A soma preenchida nas diárias ({formatar_valor_brl(soma_lida)}) "
+                f"não corresponde ao total esperado ({formatar_valor_brl(valor_total_esperado)}). "
                 "O valor não foi confirmado no HITS."
             )
         self._pagina.click(cfg["botao_confirmar"])
@@ -1561,28 +1368,28 @@ class SistemaReservas:
         # Conferir no card da reserva depois do salvamento, não apenas nos
         # campos do modal antes do clique. Se não confirmar, deixar a reserva
         # como sucesso parcial para reconciliação pelo voucher.
-        seletor_cards = settings.SELETORES["detalhe_apartamento"]["card"]
+        seletor_cards = config.SELETORES["detalhe_apartamento"]["card"]
         valor_salvo = None
         for _ in range(20):
             cards = self._pagina.locator(seletor_cards)
             valores = []
             for indice in range(cards.count()):
-                campos = _parsear_card_apartamento(cards.nth(indice).inner_text())
+                campos = parsear_card_apartamento(cards.nth(indice).inner_text())
                 if campos.get("valor"):
-                    valores.append(_valor_texto_para_float(campos["valor"]))
+                    valores.append(valor_texto_para_float(campos["valor"]))
             if valores:
                 valor_salvo = sum(valores)
                 if abs(valor_salvo - valor_total_esperado) < 0.01:
                     break
             self._pagina.wait_for_timeout(500)
         if valor_salvo is None or abs(valor_salvo - valor_total_esperado) >= 0.01:
-            obtido = "não lido" if valor_salvo is None else _formatar_valor_brl(valor_salvo)
+            obtido = "não lido" if valor_salvo is None else formatar_valor_brl(valor_salvo)
             raise ErroSistema(
                 f"A reserva {reserva.localizador_canal()} foi criada, mas o total de diárias "
-                f"salvo no HITS não foi confirmado (esperado {_formatar_valor_brl(valor_total_esperado)}, "
+                f"salvo no HITS não foi confirmado (esperado {formatar_valor_brl(valor_total_esperado)}, "
                 f"lido {obtido}). Não recrie a reserva; confira pelo voucher."
             )
-        self._registrar_verificacao("valor", reserva.dados["valor"], _formatar_valor_brl(valor_salvo))
+        self._registrar_verificacao("valor", reserva.dados["valor"], formatar_valor_brl(valor_salvo))
 
     def anotar_observacao_reserva(self, voucher: str, hotel_hits: str, linha: str) -> str:
         """Abre a reserva `voucher` do hotel `hotel_hits` (grafia de
@@ -1602,7 +1409,7 @@ class SistemaReservas:
 
         try:
             self._abrir_reserva_conferida(voucher, hotel_hits)
-            cfg = settings.SELETORES["observacoes"]
+            cfg = config.SELETORES["observacoes"]
             cartao = self._cartao_observacao(cfg["tipo_label_observacao_recepcao"])
             if cartao is None:
                 self._pagina.click(cfg["botao_adicionar"])
@@ -1655,7 +1462,7 @@ class SistemaReservas:
 
         try:
             self._abrir_reserva_conferida(voucher, hotel_hits)
-            cfg = settings.SELETORES["observacoes"]
+            cfg = config.SELETORES["observacoes"]
             cartoes = self._pagina.locator(cfg["cartao"])
             cartao = None
             for indice in range(cartoes.count()):
@@ -1714,7 +1521,7 @@ class SistemaReservas:
         novos = {"email": email, "celular": celular, "telefone": telefone}
         try:
             self._abrir_reserva_conferida(voucher, hotel_hits)
-            cfg = settings.SELETORES["contato_edicao"]
+            cfg = config.SELETORES["contato_edicao"]
             self._pagina.click(cfg["botao_editar"])
             self._pagina.locator(f"{cfg['email']}:not([disabled])").wait_for(state="visible", timeout=10000)
             atuais = {campo: self._pagina.input_value(cfg[campo]) for campo in novos}
@@ -1729,7 +1536,7 @@ class SistemaReservas:
             # gravou = os campos voltam a ficar travados
             self._pagina.locator(f"{cfg['email']}[disabled]").wait_for(state="attached", timeout=15000)
             gravados = {campo: self._pagina.input_value(cfg[campo]).strip() for campo in novos}
-            diferentes = [c for c in novos if _so_digitos_ou_texto(gravados[c]) != _so_digitos_ou_texto(finais[c])]
+            diferentes = [c for c in novos if so_digitos_ou_texto(gravados[c]) != so_digitos_ou_texto(finais[c])]
             if diferentes:
                 raise ErroSistema(f"O HITS não gravou {', '.join(diferentes)} como pedido — confira na reserva.")
             try:
@@ -1771,11 +1578,11 @@ class SistemaReservas:
     def _esperar_sem_a_linha(self, cfg: dict, linha: str, texto_restante: str) -> None:
         """Espera nenhum cartão mostrar mais `linha` e, se sobrou texto, algum
         cartão mostrar exatamente esse texto."""
-        esperado = _normalizar_espacos(texto_restante)
+        esperado = normalizar_espacos(texto_restante)
         for _ in range(30):
             textos = self._pagina.locator(f"{cfg['cartao']} {cfg['cartao_texto']}").all_inner_texts()
             sem_linha = all(remover_linha(t, linha) is None for t in textos)
-            resto_ok = not esperado or any(_normalizar_espacos(t) == esperado for t in textos)
+            resto_ok = not esperado or any(normalizar_espacos(t) == esperado for t in textos)
             if sem_linha and resto_ok:
                 return
             self._pagina.wait_for_timeout(500)
@@ -1784,11 +1591,11 @@ class SistemaReservas:
     def _cartao_observacao(self, tipo: str):
         """Primeiro cartão de observação da reserva aberta com o tipo `tipo`
         (ex.: "Observação Recepção"), ou None."""
-        cfg = settings.SELETORES["observacoes"]
+        cfg = config.SELETORES["observacoes"]
         cartoes = self._pagina.locator(cfg["cartao"])
         for indice in range(cartoes.count()):
             cartao = cartoes.nth(indice)
-            if _normalizar_espacos(cartao.locator(cfg["cartao_tipo"]).first.inner_text()) == _normalizar_espacos(tipo):
+            if normalizar_espacos(cartao.locator(cfg["cartao_tipo"]).first.inner_text()) == normalizar_espacos(tipo):
                 return cartao
         return None
 
@@ -1796,11 +1603,11 @@ class SistemaReservas:
         """Espera algum cartão de observação mostrar o texto antigo inteiro
         seguido de `linha` (compara sem diferença de espaços/quebras: o
         cartão mostra as quebras de linha um pouco diferente do campo)."""
-        esperado_inicio = _normalizar_espacos(texto_antigo)
-        esperado_linha = _normalizar_espacos(linha)
+        esperado_inicio = normalizar_espacos(texto_antigo)
+        esperado_linha = normalizar_espacos(linha)
         for _ in range(30):
             for texto in self._pagina.locator(f"{cfg['cartao']} {cfg['cartao_texto']}").all_inner_texts():
-                atual = _normalizar_espacos(texto)
+                atual = normalizar_espacos(texto)
                 if atual.startswith(esperado_inicio) and atual.endswith(esperado_linha):
                     return
             self._pagina.wait_for_timeout(500)
@@ -1814,21 +1621,37 @@ class SistemaReservas:
         usou_fallback_twin: bool = False,
         com_valor: bool = True,
     ) -> None:
-        cfg = settings.SELETORES["observacoes"]
-        self._pagina.click(cfg["botao_adicionar"])
-        self._selecionar(cfg["tipo_select"], cfg["tipo_label_observacao_recepcao"])
-        texto = _montar_texto_observacao(
-            numero_reserva=reserva.localizador_canal(),
+        cfg = config.SELETORES["observacoes"]
+        texto = texto_observacao(
+            reserva,
             categoria_usada=self.categoria_usada or "",
             valor_diaria=(self.valor_diaria or "") if com_valor else "",
-            motivo_fallback=motivo if usou_fallback_luxo else None,
+            avisos=motivo if usou_fallback_luxo else None,
             montar_casal=usou_fallback_twin,
         )
+        log.info("Observação a gravar:\n%s", texto)
+        # Idempotente: corrigir_reserva roda com retry, e uma falha DEPOIS
+        # daqui (Gestor de Canal, anexo) repetia a observação inteira. A linha
+        # com o localizador identifica a observação já gravada por nós.
+        linhas = texto.split("\n")
+        marca = next((linha for linha in linhas if reserva.localizador_canal() in linha), "")
+        if marca and self._observacao_contem(cfg, marca):
+            log.info("Observação com '%s' já existe na reserva; não gravo de novo.", marca)
+            return
+        self._pagina.click(cfg["botao_adicionar"])
+        self._selecionar(cfg["tipo_select"], cfg["tipo_label_observacao_recepcao"])
         self._pagina.fill(cfg["texto"], texto)
         self._pagina.click(cfg["botao_confirmar"])
+        ultima = next(linha for linha in reversed(linhas) if linha.strip())
+        self._esperar_observacao(cfg, "", ultima)
+
+    def _observacao_contem(self, cfg: dict, trecho: str) -> bool:
+        alvo = normalizar_espacos(trecho)
+        textos = self._pagina.locator(f"{cfg['cartao']} {cfg['cartao_texto']}").all_inner_texts()
+        return any(alvo in normalizar_espacos(t) for t in textos)
 
     def _editar_gestor_canal(self, reserva: Reserva) -> None:
-        cfg = settings.SELETORES["gestor_canal"]
+        cfg = config.SELETORES["gestor_canal"]
         localizador = reserva.localizador_canal()
         self._pagina.click(cfg["botao_editar"])
         self._pagina.fill(cfg["localizador_canal"], localizador)
@@ -1870,7 +1693,7 @@ class SistemaReservas:
         obtido = (obtido or "").strip()
         if campo == "valor":
             try:
-                ok = abs(_valor_texto_para_float(esperado) - _valor_texto_para_float(obtido)) < 0.01
+                ok = abs(valor_texto_para_float(esperado) - valor_texto_para_float(obtido)) < 0.01
             except ValueError:
                 ok = False
         else:
@@ -1929,12 +1752,12 @@ class SistemaReservas:
             base = "erro"
             if reserva:
                 base = (
-                    reserva.dados.get("numero_reserva")
-                    or reserva.dados.get("nome_hospede")
+                    reserva.localizador_canal()
                     or "reserva"
                 )
             base = "".join(c if c.isalnum() else "_" for c in base)[:40]
-            caminho = settings.SCREENSHOTS_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_{base}.png"
+            config.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
+            caminho = config.SCREENSHOTS_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_{base}.png"
             self._pagina.screenshot(path=str(caminho), full_page=True)
             self.ultimo_screenshot = str(caminho)
             log.info("Screenshot salvo em %s", caminho)

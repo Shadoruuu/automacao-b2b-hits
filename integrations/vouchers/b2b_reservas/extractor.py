@@ -36,6 +36,7 @@ _ROTULOS: dict[str, tuple[str, ...]] = {
     "localizador": ("localizador", "localizador da reserva", "booking reference", "reservation locator"),
     "numero_confirmacao": ("numero de confirmacao", "confirmacao da reserva", "confirmation number", "codigo de confirmacao"),
     "identificador_portal": ("id da reserva", "identificador da reserva", "reservation id", "booking id"),
+    "hotel_nome": ("hotel", "nome do hotel", "hotel name", "propriedade"),
 }
 _ROTULO_MAP = {_norm(label): campo for campo, aliases in _ROTULOS.items() for label in aliases}
 
@@ -178,7 +179,11 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
                     nomes_empresa.append((nome, indice))
         elif normalizada.startswith(("hotel", "emissor:")):
             contexto = "outro"
-        elif any(chave in normalizada for chave in ("agencia", "agency", "agente")):
+        # Só o RÓTULO (palavra inteira) decide o contexto de agência: um valor
+        # como "Nome: AGENCIA X VIAGENS" ou um e-mail "x@agenciay.com.br" não
+        # pode transformar o CNPJ seguinte (da empresa) em 2º CNPJ da agência.
+        elif re.search(r"\b(?:agencia|agency|agente)\b",
+                       _norm(linha.split(":", 1)[0]) if ":" in linha else normalizada):
             contexto = "agencia"
         elif any(chave in normalizada for chave in ("hotel", "hospedagem", "check in", "reserva")):
             contexto = normalizada
@@ -289,6 +294,8 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
     atribuir("quantidade_unidades", ("acomodacao", "quantidade_unidades"), lambda v: int(re.search(r"\d+", v).group()) if re.search(r"\d+", v) else None)
     atribuir("checkin", ("periodo", "checkin"), _data, ("periodo", "checkin_original"))
     atribuir("checkout", ("periodo", "checkout"), _data, ("periodo", "checkout_original"))
+    _periodo_pelas_diarias(linhas, dados)
+    _hotel_do_voucher(linhas, campos, dados)
     atribuir("localizador", ("reserva", "localizador"))
     atribuir("numero_confirmacao", ("reserva", "numero_confirmacao"))
     atribuir("identificador_portal", ("reserva", "identificador_portal"))
@@ -472,6 +479,92 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
 
     dados["hits"]["email_contato_hospede"] = dados["agencia"]["email_contato"]
     return validar(dados)
+
+
+_FAIXA_DIARIAS = re.compile(
+    r"(\d{1,2}/\d{1,2}/\d{4})\s*(?:à|a|ate|até|-|–)\s*(\d{1,2}/\d{1,2}/\d{4})", re.IGNORECASE
+)
+
+
+def _periodo_pelas_diarias(linhas: list[str], dados: dict) -> None:
+    """Check-in/out pelo bloco "Diárias" (ex.: "07/12/2026 à 10/12/2026 195.00").
+
+    Só preenche o que os rótulos não trouxeram. Várias faixas (tarifas por
+    período) precisam ser contíguas: início da primeira, fim da última.
+    """
+    if dados["periodo"]["checkin"] and dados["periodo"]["checkout"]:
+        return
+    faixas: list[tuple[str, str, str, int]] = []
+    em_diarias = False
+    for indice, linha in enumerate(linhas, start=1):
+        if _norm(linha).startswith("diarias"):
+            em_diarias = True
+        encontrada = _FAIXA_DIARIAS.search(linha)
+        if encontrada and (em_diarias or _norm(linha).startswith("diarias")):
+            inicio, fim = _data(encontrada.group(1)), _data(encontrada.group(2))
+            if inicio and fim and (inicio, fim) not in [(f[0], f[1]) for f in faixas]:
+                faixas.append((inicio, fim, linha, indice))
+        elif em_diarias and faixas and not encontrada:
+            break
+    if not faixas:
+        return
+    contiguas = all(faixas[i][1] == faixas[i + 1][0] for i in range(len(faixas) - 1))
+    if not contiguas:
+        dados["auditoria"]["opcoes_candidatas"]["periodo.diarias"] = [f"{f[0]} a {f[1]}" for f in faixas]
+        return
+    fontes = dados["auditoria"]["fontes"]
+    if not dados["periodo"]["checkin"]:
+        dados["periodo"]["checkin"] = faixas[0][0]
+        dados["periodo"]["checkin_original"] = _FAIXA_DIARIAS.search(faixas[0][2]).group(1)
+        fontes["periodo.checkin"] = {"linha": faixas[0][3], "rotulo": "Diárias (início da faixa)"}
+    if not dados["periodo"]["checkout"]:
+        dados["periodo"]["checkout"] = faixas[-1][1]
+        dados["periodo"]["checkout_original"] = _FAIXA_DIARIAS.search(faixas[-1][2]).group(2)
+        fontes["periodo.checkout"] = {"linha": faixas[-1][3], "rotulo": "Diárias (fim da faixa)"}
+
+
+_CIDADE_UF = re.compile(r"^\s*([^,:|]{2,}),\s*([A-Z]{2})\s*$")
+
+
+def _hotel_do_voucher(linhas: list[str], campos: dict, dados: dict) -> None:
+    """Nome do hotel: rótulo explícito ("Hotel: ...") ou, no PDF do portal,
+    o bloco sem rótulo "TRI HOTEL SMART / CHAPECO / CHAPECO, SC" — o nome pode
+    vir quebrado em várias linhas, que terminam na linha "CIDADE, UF"."""
+    fontes = dados["auditoria"]["fontes"]
+    rotulados = list(dict.fromkeys(v.strip() for v, _, _ in campos.get("hotel_nome", []) if v.strip()))
+    if len(rotulados) == 1:
+        dados["hotel"]["nome"] = " ".join(rotulados[0].split())
+        item = next(i for i in campos["hotel_nome"] if i[0].strip() == rotulados[0])
+        fontes["hotel.nome"] = {"linha": item[2], "rotulo": item[1].split(":", 1)[0].strip()}
+        return
+    if len(rotulados) > 1:
+        dados["auditoria"]["opcoes_candidatas"]["hotel.nome"] = rotulados
+        return
+
+    blocos: list[tuple[str, str | None, int]] = []
+    for indice, linha in enumerate(linhas):
+        if not _norm(linha).startswith("tri hotel") or ":" in linha:
+            continue
+        partes = [linha.strip()]
+        cidade_uf = None
+        for seguinte in linhas[indice + 1:indice + 4]:
+            cidade = _CIDADE_UF.match(seguinte)
+            if cidade:
+                cidade_uf = f"{cidade.group(1).strip()}, {cidade.group(2)}"
+                break
+            if ":" in seguinte or not seguinte.strip() or len(seguinte) > 40:
+                break
+            partes.append(seguinte.strip())
+        if cidade_uf:  # sem a linha "CIDADE, UF" logo abaixo, não é o bloco do hotel
+            blocos.append((" ".join(" ".join(partes).split()), cidade_uf, indice + 1))
+    nomes = list(dict.fromkeys(b[0] for b in blocos))
+    if len(nomes) == 1:
+        nome, cidade_uf, numero_linha = blocos[0]
+        dados["hotel"]["nome"] = nome
+        dados["hotel"]["cidade_uf"] = cidade_uf
+        fontes["hotel.nome"] = {"linha": numero_linha, "regra": "bloco do hotel sem rótulo, antes de 'CIDADE, UF'"}
+    elif len(nomes) > 1:
+        dados["auditoria"]["opcoes_candidatas"]["hotel.nome"] = nomes
 
 
 def _formatar_valor_observacao(valor: str | None, moeda: str | None) -> str | None:

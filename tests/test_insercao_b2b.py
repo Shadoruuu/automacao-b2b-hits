@@ -1,0 +1,109 @@
+"""Orquestração da inserção com um robô falso: as garantias de "nunca recriar"."""
+from __future__ import annotations
+
+import pytest
+
+from integrations.hits.adaptador_b2b import adaptar
+from integrations.hits.erros import ErroDuplicado, ErroSistema, ErroTemporario
+from integrations.hits.insercao_b2b import inserir, resumo_simulacao
+from integrations.hits.registro import Registro
+
+HOTEIS = [{"nome": "Tri Hotel Smart Chapecó"}]
+
+
+class RoboFalso:
+    """Imita SistemaReservas: registra chamadas e falha quando mandado."""
+
+    def __init__(self, falhas_criar=(), falhas_corrigir=(), disparou_confirmacao=False):
+        self.falhas_criar = list(falhas_criar)
+        self.falhas_corrigir = list(falhas_corrigir)
+        self._confirmacao_criacao_disparada = disparou_confirmacao
+        self.criadas = 0
+        self.correcoes = []
+        self.usou_fallback_luxo = False
+        self.motivo_fallback = None
+        self.usou_fallback_twin = False
+
+    def criar_reserva(self, reserva):
+        if self.falhas_criar:
+            raise self.falhas_criar.pop(0)
+        self.criadas += 1
+        return "761900"
+
+    def corrigir_reserva(self, voucher, reserva, *_args):
+        self.correcoes.append(voucher)
+        if self.falhas_corrigir:
+            raise self.falhas_corrigir.pop(0)
+
+    def obter_verificacao(self):
+        return {"valor": ("585,00", "585,00", "correto")}
+
+
+@pytest.fixture
+def reserva(voucher_extraido):
+    return adaptar(voucher_extraido, HOTEIS).reserva
+
+
+@pytest.fixture
+def registro(tmp_path):
+    reg = Registro(tmp_path / "registro.sqlite")
+    yield reg
+    reg.fechar()
+
+
+def test_caminho_feliz(reserva, registro):
+    robo = RoboFalso()
+    assert inserir(reserva, robo, registro, espera_s=0) == "concluida"
+    assert robo.criadas == 1 and robo.correcoes == ["761900"]
+    assert registro.obter("99887766")["voucher"] == "761900"
+
+
+def test_correcao_falha_fica_pendente_com_voucher(reserva, registro):
+    robo = RoboFalso(falhas_corrigir=[ErroSistema("gestor de canal")])
+    with pytest.raises(ErroSistema):
+        inserir(reserva, robo, registro, espera_s=0)
+    situacao = registro.obter("99887766")
+    assert (situacao["status"], situacao["voucher"]) == ("correcao_pendente", "761900")
+
+
+def test_nova_execucao_retoma_correcao_sem_recriar(reserva, registro):
+    registro.registrar("99887766", "correcao_pendente", "x", voucher="761900")
+    robo = RoboFalso()
+    assert inserir(reserva, robo, registro, espera_s=0) == "concluida"
+    assert robo.criadas == 0 and robo.correcoes == ["761900"]
+
+
+def test_temporario_na_criacao_tenta_de_novo(reserva, registro):
+    robo = RoboFalso(falhas_criar=[ErroTemporario("menu lento")])
+    assert inserir(reserva, robo, registro, tentativas=2, espera_s=0) == "concluida"
+    assert robo.criadas == 1
+
+
+def test_erro_depois_da_confirmacao_fica_incerta_e_nao_e_retomado(reserva, registro):
+    robo = RoboFalso(falhas_criar=[ErroSistema("resultado incerto")], disparou_confirmacao=True)
+    with pytest.raises(ErroSistema):
+        inserir(reserva, robo, registro, espera_s=0)
+    assert registro.obter("99887766")["status"] == "incerta"
+    outro = RoboFalso()
+    assert inserir(reserva, outro, registro, espera_s=0) == "incerta"
+    assert outro.criadas == 0 and outro.correcoes == []
+
+
+def test_duplicada_no_hits(reserva, registro):
+    with pytest.raises(ErroDuplicado):
+        inserir(reserva, RoboFalso(falhas_criar=[ErroDuplicado("já existe")]), registro, espera_s=0)
+    assert registro.obter("99887766")["status"] == "duplicada"
+
+
+def test_concluida_nao_e_tocada(reserva, registro):
+    registro.registrar("99887766", "concluida", "ok", voucher="761900")
+    robo = RoboFalso()
+    assert inserir(reserva, robo, registro, espera_s=0) == "concluida"
+    assert robo.criadas == 0 and robo.correcoes == []
+
+
+def test_simulacao_mascara_dados_pessoais(voucher_extraido):
+    resumo = resumo_simulacao(adaptar(voucher_extraido, HOTEIS))
+    assert resumo["pode_gravar"] is True
+    assert "MARIA" not in str(resumo) and "reservas@" not in str(resumo)
+    assert resumo["hits"]["observacao"].startswith("SGL LUXO R$ 195,00\nB2B (99887766)")

@@ -1,0 +1,141 @@
+"""Regras puras do robô do HITS (categoria, valores, observação, cards)."""
+from __future__ import annotations
+
+import pytest
+
+from integrations.hits import regras
+from integrations.hits.erros import ErroTemporario, ErroValidacao
+
+# Blocos como o HITS devolve na busca (código \n nome \n ... preço).
+STD_CA = "CASTD\nSTANDARD CA\n2 Max.\n5 Disponível\nA partir de\nBRL 200,00"
+STD_TW = "TWSTD\nSTANDARD TWIN\n2 Max.\n3 Disponível\nA partir de\nBRL 200,00"
+LUXO_CA = "CALX\nLUXO CA\n2 Max.\n12 Disponível\nA partir de\nBRL 20,00"
+LUXO_TW = "TWLX\nLUXO TWIN\n2 Max."
+LUXO_CA1 = "CA1LX\nLUXO CA+1\n3 Max."
+LUXO_TPL = "TPLLX\nLUXO TPL\n3 Max."
+SUPERIOR_CA = "CASUP\nSUPERIOR CA\n2 Max."
+PNE = "PNE\nLUXO PNE CA\n2 Max."
+
+
+class TestEscolherCategoria:
+    def test_casal_prefere_standard(self):
+        assert regras.escolher_categoria([LUXO_CA, STD_CA], 2) == (1, "CASAL STD", False, None)
+
+    def test_hotel_sem_standard_usa_luxo(self):
+        assert regras.escolher_categoria([SUPERIOR_CA, LUXO_CA], 1) == (1, "CASAL LUXO", False, None)
+
+    def test_twin_pedido_pelo_tipo_de_quarto(self):
+        indice, rotulo, _, motivo = regras.escolher_categoria([STD_CA, STD_TW], 2, "TWIN")
+        assert (indice, rotulo, motivo) == (1, "TWIN STD", None)
+
+    def test_casal_nunca_vai_em_twin(self):
+        indice, rotulo, _, motivo = regras.escolher_categoria([LUXO_TW, SUPERIOR_CA], 2)
+        assert indice == 1 and rotulo == "CASAL LUXO"
+        assert motivo.startswith("CONFERIR CATEGORIA")
+
+    def test_tres_hospedes_casal_mais_um(self):
+        assert regras.escolher_categoria([LUXO_TPL, LUXO_CA1], 3)[:2] == (1, "CASAL +1 LUXO")
+
+    def test_nunca_superior_quando_ha_basica(self):
+        assert regras.escolher_categoria([SUPERIOR_CA, LUXO_CA], 2)[0] == 1
+
+    def test_so_pne_nao_tem_o_que_escolher(self):
+        with pytest.raises(ErroTemporario):
+            regras.escolher_categoria([PNE], 2)
+
+    def test_solteiro_no_tipo_pede_twin(self):
+        assert regras.escolher_categoria([LUXO_CA, LUXO_TW], 2, "Double Twin (Quarto duplo de solteiro)")[1] == "TWIN LUXO"
+
+
+class TestOcupacao:
+    def test_bebe_nao_conta_como_cama(self):
+        assert regras.ocupantes_de_cama({"idades_criancas": "2"}, 3) == 2
+
+    def test_crianca_sem_idade_conta(self):
+        assert regras.ocupantes_de_cama({"criancas": 1}, 3) == 3
+
+    def test_sempre_sobra_um_adulto(self):
+        assert regras.criancas_da_reserva({"idades_criancas": [3, 4]}, 2) == (1, [3])
+
+    def test_noites(self):
+        assert regras.calcular_noites("07/12/2026", "10/12/2026") == 3
+        with pytest.raises(ErroValidacao):
+            regras.calcular_noites("10/12/2026", "10/12/2026")
+
+
+class TestValores:
+    def test_ida_e_volta_brl(self):
+        assert regras.formatar_valor_brl(1850.5) == "1.850,50"
+        assert regras.valor_texto_para_float("1.850,50") == 1850.5
+
+    @pytest.mark.parametrize("total,noites,esperado", [
+        (585.00, 3, [19500, 19500, 19500]),
+        (100.00, 3, [3334, 3333, 3333]),
+        (0.05, 2, [3, 2]),
+    ])
+    def test_centavos_somam_o_total(self, total, noites, esperado):
+        partes = regras.distribuir_centavos_por_noite(total, noites)
+        assert partes == esperado and sum(partes) == round(total * 100)
+
+
+class TestObservacao:
+    def test_acrescentar_e_nao_repetir(self):
+        assert regras.acrescentar_linha("A", "B") == "A\n\nB"
+        assert regras.acrescentar_linha("A\n\nB", "B") is None
+        assert regras.acrescentar_linha("", "B") == "B"
+
+    def test_remover_so_linha_identica(self):
+        assert regras.remover_linha("A\nCARTAO INVALIDO\n", "CARTAO INVALIDO") == "A"
+        assert regras.remover_linha("A\nCARTAO INVALIDO X", "CARTAO INVALIDO") is None
+
+    def test_modelo_coobrastur_sem_valor(self):
+        texto = regras.montar_texto_observacao_coobrastur("4502", "CASAL STD", "")
+        assert texto.split("\n")[:3] == ["CASAL STD", "VALOR A DEFINIR - CONFERIR VOUCHER", "COOBRASTUR 4502"]
+        assert texto.endswith("\n\nPILOTO")
+
+    def test_b2b_usa_texto_do_voucher_e_acrescenta_avisos(self):
+        class R:
+            dados = {"observacao_hits": "SGL LUXO R$ 195,00\nB2B (123)\nNF CONFORME VOUCHER"}
+
+            def localizador_canal(self):
+                return "123"
+
+        texto = regras.texto_observacao(R(), categoria_usada="CASAL LUXO", valor_diaria="195,00",
+                                        avisos="CONFERIR CATEGORIA - X")
+        assert texto == "SGL LUXO R$ 195,00\nB2B (123)\nNF CONFORME VOUCHER\nCONFERIR CATEGORIA - X"
+        assert "COOBRASTUR" not in texto
+
+    def test_sem_texto_b2b_cai_no_modelo_coobrastur(self):
+        class R:
+            dados = {}
+
+            def localizador_canal(self):
+                return "777"
+
+        texto = regras.texto_observacao(R(), categoria_usada="CASAL STD", valor_diaria="210,00")
+        assert texto.startswith("CASAL STD R$210,00\nCOOBRASTUR 777")
+
+
+class TestCardEHotel:
+    def test_card_apartamento(self):
+        texto = ("hotel CALX ,Apartamento 0201 BRL 585,00 date_range In 20/01/27 14:00 qua | "
+                 "Out 23/01/27 12:00 sáb person 2 Ad. / 0 Cr. Confirmada")
+        assert regras.parsear_card_apartamento(texto) == {
+            "categoria": "CALX", "numero_apartamento": "0201", "check_in": "20/01/27",
+            "check_in_hora": "14:00", "check_out": "23/01/27", "check_out_hora": "12:00",
+            "adultos": "2", "criancas": "0", "valor": "585,00", "status": "Confirmada",
+        }
+
+    def test_status_check_in_realizado(self):
+        assert regras.parsear_card_apartamento("BRL 10,00 Check-in realizado")["status"] == "Check-in realizado"
+
+    def test_hotel_ignora_acento_e_caixa(self):
+        hoteis = [{"nome": "Tri Hotel Smart Chapecó"}, {"nome": "Tri Hotel Chapecó"}]
+        assert regras.resolver_hotel("TRI HOTEL SMART  CHAPECO", hoteis) == "Tri Hotel Smart Chapecó"
+        with pytest.raises(ErroValidacao):
+            regras.resolver_hotel("TRI HOTEL GUAIBA", hoteis)
+
+    def test_pontuacao_empresa(self):
+        assert regras.pontuacao_empresa("Empresa Ficticia S/A", "EMPRESA FICTICIA S A") == 1.0
+        assert regras.pontuacao_empresa("Empresa Ficticia", "EMPRESA FICTICIA S/A - 44.555.666/0001-77") == 0.96
+        assert regras.pontuacao_empresa("Empresa Ficticia", "Outra Coisa Ltda") < 0.45

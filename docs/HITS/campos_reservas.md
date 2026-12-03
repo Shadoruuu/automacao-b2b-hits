@@ -1,7 +1,7 @@
 ﻿# Campos e regras de reservas
 
 ## Convenção
-Os nomes/rótulos de entrada abaixo vêm de `mapeamento-hits-insercao/config/campos.yaml` (dados extraídos do e-mail). Controles HITS vêm de `config/selectors.yaml`. Os registros são **OBSERVADOS segundo o mapeamento de origem**; obrigatoriedade e regra de negócio no sistema devem ser confirmadas para este projeto. “Obrigatório no parser” não significa necessariamente “campo obrigatório no HITS”.
+Os nomes/rótulos de entrada abaixo vêm de `integrations/hits/config/campos.yaml` (antes `mapeamento-hits-insercao/config/`) (dados extraídos do e-mail). Controles HITS vêm de `config/selectors.yaml`. Os registros são **OBSERVADOS segundo o mapeamento de origem**; obrigatoriedade e regra de negócio no sistema devem ser confirmadas para este projeto. “Obrigatório no parser” não significa necessariamente “campo obrigatório no HITS”.
 
 ## Dados de origem (parser de e-mail)
 

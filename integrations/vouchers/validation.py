@@ -7,6 +7,7 @@ from typing import Any
 
 _OBRIGATORIOS = {
     "hospede.nome_principal": ("hospede", "nome_principal"),
+    "hotel.nome": ("hotel", "nome"),
     "agencia.email_contato": ("agencia", "email_contato"),
     "agencia.cnpj": ("agencia", "cnpj"),
     "acomodacao.categoria": ("acomodacao", "categoria"),
@@ -23,7 +24,7 @@ def validar(dados: dict[str, Any]) -> dict[str, Any]:
     ausentes: list[str] = []
     ambiguos: list[str] = []
     for nome, (grupo, campo) in _OBRIGATORIOS.items():
-        valor = dados[grupo].get(campo)
+        valor = dados.get(grupo, {}).get(campo)
         if nome.endswith("tipo_apartamento_ou_composicao"):
             valor = valor or dados[grupo].get("composicao") or dados.get("hits", {}).get("composicao_quarto")
         if nome.endswith("localizador_ou_numero_confirmacao"):

@@ -1,7 +1,7 @@
 ﻿# Interface e seletores
 
 ## Procedência
-Os seletores abaixo estão em `mapeamento-hits-insercao/config/selectors.yaml`, cujo cabeçalho afirma mapeamento ao vivo em julho de 2026 em TRI HOTEL CANELA e TRI HOTEL SMART CAXIAS. Seletor real na origem ainda não equivale a seletor validado neste projeto. Reconfirmar após alterações no HITS, tenant, permissões ou layout.
+Os seletores abaixo estão em `integrations/hits/config/selectors.yaml` (antes `mapeamento-hits-insercao/config/`), cujo cabeçalho afirma mapeamento ao vivo em julho de 2026 em TRI HOTEL CANELA e TRI HOTEL SMART CAXIAS. Seletor real na origem ainda não equivale a seletor validado neste projeto. Reconfirmar após alterações no HITS, tenant, permissões ou layout.
 
 ## Seletores de navegação e inserção
 

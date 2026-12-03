@@ -1,0 +1,338 @@
+"""Regras puras da inserção no HITS (sem navegador, sem I/O).
+
+Extraídas de sistema_reservas.py para poderem ser testadas isoladamente.
+Os comentários com data registram de onde veio cada regra (pedidos da
+equipe e achados ao vivo do projeto de origem).
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from datetime import datetime
+from difflib import SequenceMatcher
+
+from .erros import ErroTemporario, ErroValidacao
+
+# ------------------------------------------------------------- texto/nomes
+
+
+def sem_acento(texto: str | None) -> str:
+    texto = unicodedata.normalize("NFKD", texto or "")
+    return "".join(c for c in texto if not unicodedata.combining(c))
+
+
+def normalizar_nome_hotel(nome: str | None) -> str:
+    """A grafia do hotel no voucher/e-mail pode divergir da do HITS em
+    acento/espaçamento/maiúscula (o HITS muda acento sem aviso — 2026-09-12)."""
+    return sem_acento(re.sub(r"\s+", " ", nome or "").strip().casefold())
+
+
+def normalizar_nome_empresa(nome: str | None) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", normalizar_nome_hotel(nome)).strip()
+
+
+def normalizar_espacos(texto: str | None) -> str:
+    return re.sub(r"\s+", " ", texto or "").strip()
+
+
+def so_digitos(texto) -> str:
+    return re.sub(r"\D", "", str(texto or ""))
+
+
+def so_digitos_ou_texto(valor: str | None) -> str:
+    """Compara contato sem a máscara que o HITS põe no telefone ("(54) 9..."):
+    telefone vira só dígitos; e-mail fica minúsculo."""
+    valor = str(valor or "").strip()
+    return valor.lower() if "@" in valor else so_digitos(valor)
+
+
+def pontuacao_empresa(consulta: str, sugestao: str) -> float:
+    """Compara nomes mesmo quando a sugestão inclui CNPJ, e-mail ou endereço."""
+    a = normalizar_nome_empresa(consulta)
+    b = normalizar_nome_empresa(sugestao)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if b.startswith(a) or a.startswith(b):
+        return 0.96
+    tokens_a, tokens_b = set(a.split()), set(b.split())
+    cobertura = len(tokens_a & tokens_b) / max(len(tokens_a), 1)
+    sequencia = SequenceMatcher(None, a, b).ratio()
+    return max(cobertura, sequencia)
+
+
+def resolver_hotel(hotel_bruto: str, hoteis: list[dict]) -> str:
+    """Grafia exata do catálogo (hoteis_rede.yaml) para o nome lido do voucher.
+    Sem correspondência, ErroValidacao: reserva no hotel errado é dado real
+    incorreto no sistema — não adivinhar."""
+    alvo = normalizar_nome_hotel(hotel_bruto)
+    for hotel in hoteis:
+        if normalizar_nome_hotel(hotel.get("nome", "")) == alvo:
+            return hotel["nome"]
+    raise ErroValidacao(
+        f"Hotel {hotel_bruto!r} não corresponde a nenhuma unidade de hoteis_rede.yaml — reserva não criada."
+    )
+
+
+# ------------------------------------------------------------ categoria
+
+# Regra de categoria (pedido de 2026-11-23: "as coobrastur devem sempre estar
+# em categoria standard"). No HITS, 12 dos 23 hotéis não têm Standard — a
+# básica deles é a Luxo. Então: Standard quando o hotel tem; senão a Luxo
+# básica. Nunca Superior, Suíte, Master, Flat, Slim nem PNE.
+NIVEIS_ACIMA = ("SUPERIOR", "SUITE", "MASTER", "FLAT", "SLIM", "EXECUTIVA", "TEMATICA", "PNE")
+TIPOS = {
+    "CASAL": re.compile(r"\bCA(SAL)?\b(?!\s*\+\s*\d)"),
+    "CASAL +1": re.compile(r"\bCA(SAL)?\s*\+\s*1\b|\bC\+1"),
+    "TWIN": re.compile(r"\bTW(IN)?\b"),
+    "TRIPLO": re.compile(r"\bTPL\b|\bTRIPL"),
+}
+
+
+def cabecalho_categoria(descricao: str) -> str:
+    """Código + nome da categoria (1ª e 2ª linha do bloco da busca)."""
+    linhas = [linha.strip() for linha in descricao.split("\n") if linha.strip()]
+    return sem_acento(" ".join(linhas[:2])).upper()
+
+
+def e_standard(cabecalho: str) -> bool:
+    return bool(re.search(r"\bSTANDARD\b|\bSTD\b", cabecalho))
+
+
+def nivel_coobrastur(nomes_categorias: list[str]) -> str:
+    """"STANDARD" se o hotel tem alguma categoria Standard; senão "LUXO"."""
+    return "STANDARD" if any(e_standard(cabecalho_categoria(n)) for n in nomes_categorias) else "LUXO"
+
+
+def escolher_categoria(
+    descricoes: list[str], qtd_hospedes: int, tipo_quarto: str = "", nivel: str | None = None,
+) -> tuple[int, str, bool, str | None]:
+    """Escolhe a categoria entre os blocos devolvidos pela busca do HITS.
+
+    `tipo_quarto` com TWIN/SOLTEIRO pede twin. `nivel` é só palpite externo e
+    não manda na escolha (pedido de 2026-11-23). Preferência: Standard → Luxo
+    básica, pela composição (casal / casal+1 / twin / triplo).
+
+    Devolve (índice, rótulo da observação, montar_casal, motivo_conferir).
+    montar_casal é sempre False desde 2026-11-26 (casal nunca vai em twin).
+    motivo_conferir vem preenchido quando nada do padrão servia e foi usada
+    qualquer categoria disponível (pedido de 2026-11-23). Levanta
+    ErroTemporario só quando não há categoria utilizável.
+    """
+    cabecalhos = [cabecalho_categoria(d) for d in descricoes]
+    pede_twin = bool(re.search(r"\bTWIN\b|SOLTEIRO", sem_acento(tipo_quarto).upper()))
+
+    def do_nivel(cab: str, nivel_alvo: str) -> bool:
+        if any(m in cab for m in NIVEIS_ACIMA):
+            return False
+        if nivel_alvo == "STANDARD":
+            return e_standard(cab)
+        return not e_standard(cab)
+
+    if qtd_hospedes <= 2:
+        ordem = [("TWIN", False)] if pede_twin else [("CASAL", False), ("CASAL +1", False)]
+    elif qtd_hospedes == 3:
+        ordem = [("CASAL +1", False), ("TRIPLO", False)]
+    else:
+        ordem = []
+
+    for nivel_alvo in ("STANDARD", "LUXO"):
+        elegiveis = [i for i, cab in enumerate(cabecalhos) if do_nivel(cab, nivel_alvo)]
+        for tipo, montar_casal in ordem:
+            for i in elegiveis:
+                if TIPOS[tipo].search(cabecalhos[i]):
+                    pedido = "TWIN" if pede_twin else ("CASAL" if qtd_hospedes <= 2 else tipo)
+                    return i, f"{pedido} {'STD' if nivel_alvo == 'STANDARD' else 'LUXO'}", montar_casal, None
+
+    nao_pne = [i for i, cab in enumerate(cabecalhos) if "PNE" not in cab
+               and (pede_twin or not TIPOS["TWIN"].search(cab))]
+    if nao_pne:
+        i = nao_pne[0]
+        pedido = "TWIN" if pede_twin else "CASAL"
+        motivo = (
+            f"CONFERIR CATEGORIA - SEM STD/LUXO P/ {qtd_hospedes} HÓSPEDE(S)"
+            f"{' TWIN' if pede_twin else ''}, USEI {cabecalhos[i]}"
+        )
+        return i, f"{pedido} {'STD' if e_standard(cabecalhos[i]) else 'LUXO'}", False, motivo
+    raise ErroTemporario(
+        f"A busca não devolveu categoria utilizável para {qtd_hospedes} hóspede(s) nessas datas "
+        f"(só PNE{'' if pede_twin else '/TWIN — casal nunca vai em twin'}/indisponível) — "
+        "reserva não criada, confira manualmente."
+    )
+
+
+# ------------------------------------------------------------- ocupação
+
+IDADE_SEM_CAMA = 5   # criança abaixo disso não conta como cama (2026-11-26)
+
+
+def criancas_da_reserva(dados: dict, total: int) -> tuple[int, list[int]]:
+    """(nº de crianças, idades lidas). `idades_criancas` vem como lista ou
+    texto "5, 8"; sempre sobra ao menos 1 adulto no total."""
+    bruto = dados.get("idades_criancas") or []
+    if isinstance(bruto, str):
+        bruto = re.findall(r"\d+", bruto)
+    idades = [int(i) for i in bruto]
+    criancas = min(max(len(idades), int(dados.get("criancas") or 0)), max(total - 1, 0))
+    return criancas, idades[:criancas]
+
+
+def ocupantes_de_cama(dados: dict, total: int) -> int:
+    """Criança < 5 anos entra no HITS com a idade mas não conta como cama
+    (2 adultos + bebê = CASAL). Criança sem idade conta (na dúvida, cama)."""
+    _, idades = criancas_da_reserva(dados, total)
+    return total - sum(1 for i in idades if i < IDADE_SEM_CAMA)
+
+
+def calcular_noites(data_entrada: str, data_saida: str, formato: str = "%d/%m/%Y") -> int:
+    noites = (datetime.strptime(data_saida, formato) - datetime.strptime(data_entrada, formato)).days
+    if noites <= 0:
+        raise ErroValidacao(
+            f"Datas inválidas: check-out ({data_saida}) não é depois do check-in ({data_entrada})."
+        )
+    return noites
+
+
+# ---------------------------------------------------------------- valores
+
+
+def valor_texto_para_float(valor: str) -> float:
+    """'1.850,00' -> 1850.0"""
+    return float(valor.replace(".", "").replace(",", "."))
+
+
+def formatar_valor_brl(valor: float) -> str:
+    """1850.5 -> '1.850,50'"""
+    return f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def distribuir_centavos_por_noite(valor_total: float, noites: int) -> list[int]:
+    """Centavos por diária; o resto do arredondamento fica nas primeiras,
+    para a soma bater exatamente com o total."""
+    total_centavos = round(valor_total * 100)
+    base, resto = divmod(total_centavos, noites)
+    return [base + 1 if i < resto else base for i in range(noites)]
+
+
+# ------------------------------------------------------------- observação
+
+
+def acrescentar_linha(texto_atual: str | None, linha: str) -> str | None:
+    """Observação com `linha` no fim (após linha em branco), ou None se já está lá."""
+    atual = (texto_atual or "").rstrip()
+    if normalizar_espacos(linha) in normalizar_espacos(atual):
+        return None
+    return f"{atual}\n\n{linha}" if atual else linha
+
+
+def remover_linha(texto_atual: str | None, linha: str) -> str | None:
+    """Observação sem as linhas iguais a `linha`, ou None se não está lá.
+    Compara a linha inteira: anotação manual parecida nunca é apagada."""
+    alvo = normalizar_espacos(linha)
+    linhas = (texto_atual or "").split("\n")
+    restantes = [item for item in linhas if normalizar_espacos(item) != alvo]
+    if len(restantes) == len(linhas):
+        return None
+    return "\n".join(restantes).rstrip()
+
+
+def montar_texto_observacao_coobrastur(
+    numero_reserva: str,
+    categoria_usada: str,
+    valor_diaria: str,
+    motivo_fallback: str | None = None,
+    montar_casal: bool = False,
+) -> str:
+    """Observação no padrão da equipe para Coobrastur (vista em 19 hotéis em
+    2026-11-23). Sem valor, entra "VALOR A DEFINIR - CONFERIR VOUCHER"."""
+    primeira = f"{categoria_usada} R${valor_diaria}" if valor_diaria else categoria_usada
+    linhas = [
+        primeira,
+        f"COOBRASTUR {numero_reserva}",
+        "PGTO DE DIÁRIAS VIA DEPÓSITO BANCÁRIO",
+        "TRF CONFIDENCIAL",
+        "ESTACIONAMENTO COM CUSTO",
+    ]
+    if not valor_diaria:
+        linhas.insert(1, "VALOR A DEFINIR - CONFERIR VOUCHER")
+    if motivo_fallback:
+        linhas.append(motivo_fallback)
+    if montar_casal:
+        linhas.append("MONTAR CASAL")
+    linhas += ["", "PILOTO"]
+    return "\n".join(linhas)
+
+
+def observacao_com_avisos(texto_base: str, avisos: str | None) -> str:
+    """Acrescenta avisos de conferência (CONFERIR CATEGORIA/IDADE...) ao fim
+    de uma observação já montada, sem repetir linha que já esteja lá."""
+    texto = texto_base.rstrip()
+    for aviso in (avisos or "").split("\n"):
+        if aviso.strip() and normalizar_espacos(aviso) not in normalizar_espacos(texto):
+            texto = f"{texto}\n{aviso.strip()}"
+    return texto
+
+
+def texto_observacao(
+    reserva,
+    *,
+    categoria_usada: str,
+    valor_diaria: str,
+    avisos: str | None = None,
+    montar_casal: bool = False,
+) -> str:
+    """Observação Recepção a gravar na reserva.
+
+    B2B: usa `observacao_hits` montada pelo extrator do voucher (modelo B2B:
+    ocupação + categoria + diária, "B2B (confirmação)", pagamento, NF) e só
+    acrescenta os avisos de conferência. Sem ela, modelo Coobrastur.
+    """
+    base_b2b = str(reserva.dados.get("observacao_hits") or "").strip()
+    if base_b2b:
+        extras = "\n".join(a for a in (avisos, "MONTAR CASAL" if montar_casal else None) if a)
+        return observacao_com_avisos(base_b2b, extras or None)
+    return montar_texto_observacao_coobrastur(
+        numero_reserva=reserva.localizador_canal(),
+        categoria_usada=categoria_usada,
+        valor_diaria=valor_diaria,
+        motivo_fallback=avisos,
+        montar_casal=montar_casal,
+    )
+
+
+# ------------------------------------------------------- leitura de cards
+
+
+def parsear_card_apartamento(texto: str) -> dict[str, str]:
+    """Campos do card de apartamento de uma reserva existente, por regex
+    (o card mistura ícones de fonte com texto, sem sub-seletor por campo).
+
+    Exemplo real (2026-08-01, voucher 680346): "hotel CALX ,Apartamento 0201
+    BRL 585,00 date_range In 20/01/27 14:00 qua | Out 23/01/27 12:00 sáb ...
+    2 Ad. / 0 Cr. ... Confirmada ..." — datas com ano de 2 dígitos.
+    """
+    limpo = re.sub("[​﻿ ]", " ", texto)
+    limpo = re.sub(r"\s+", " ", limpo).strip()
+    campos: dict[str, str] = {}
+
+    if m := re.search(r"\b([A-Z]{2,8})\s*,\s*Apartamento", limpo):
+        campos["categoria"] = m.group(1)
+    if m := re.search(r"Apartamento\s*(\d+)", limpo):
+        campos["numero_apartamento"] = m.group(1)
+    if m := re.search(r"\bIn\s+(\d{2}/\d{2}/\d{2})\s+(\d{2}:\d{2})", limpo):
+        campos["check_in"], campos["check_in_hora"] = m.group(1), m.group(2)
+    if m := re.search(r"\bOut\s+(\d{2}/\d{2}/\d{2})\s+(\d{2}:\d{2})", limpo):
+        campos["check_out"], campos["check_out_hora"] = m.group(1), m.group(2)
+    if m := re.search(r"(\d+)\s*Ad\.\s*/\s*(\d+)\s*Cr\.", limpo):
+        campos["adultos"], campos["criancas"] = m.group(1), m.group(2)
+    if m := re.search(r"BRL\s*([\d.,]+)", limpo):
+        campos["valor"] = m.group(1)
+    # "Check-in realizado" aparece no lugar de "Confirmada" no dia do
+    # check-in (2026-08-24). Outros estados podem precisar ser incluídos.
+    if m := re.search(
+        r"\b(Confirmada|Cancelada|Pendente|No[- ]?[Ss]how|Check-?in realizado|Check-?out realizado)\b",
+        limpo, re.IGNORECASE,
+    ):
+        campos["status"] = m.group(1)
+    return campos

@@ -14,9 +14,11 @@ hotel consultado. Mapeado ao vivo em 2026-11-17:
   (CheckIn, CheckOut, StatusDesc, Amount, MainGuest);
 - GET api/Property/<id> traz o cadastro do hotel (FullName,
   PropertyDocuments[] com o CNPJ, PropertyContacts[], PropertyAddresses[]).
-Tudo aqui é leitura, menos `realocar_reserva` (Organizador de mapa), a única
-escrita — e só é chamada por automacao_mapa/aplicar.py, depois da confirmação
-na tela e com a escrita ligada (settings.MAPA_ESCRITA_HITS).
+Tudo aqui é leitura, menos `realocar_reserva` (Organizador de mapa do projeto
+de origem), a única escrita — não é chamada por nada neste projeto.
+
+ATENÇÃO (docs/HITS/pendencias.md, item 9): é a API interna do app, não uma
+API pública. Confirmar autorização antes de usar em produção.
 """
 from __future__ import annotations
 
@@ -24,20 +26,20 @@ import re
 import threading
 import time
 
-from nucleo.config import settings
-from nucleo.utils.erros import ErroSistema, ErroTemporario
-from nucleo.utils.logger import obter_logger
+import logging
 
-log = obter_logger(__name__)
+from . import config
+from .erros import ErroSistema, ErroTemporario
+from .regras import formatar_valor_brl, normalizar_nome_hotel
+
+log = logging.getLogger(__name__)
 
 _URL_PROPRIEDADES = "GetUserProperties"
 _STATUS = "Status%5B%5D=1&Status%5B%5D=2&Status%5B%5D=3&Status%5B%5D=4"
 
 
 def _normalizar(nome: str) -> str:
-    from automacao_conferencia.hits_exportacao import _normalizar_nome_hotel
-
-    return _normalizar_nome_hotel(nome)
+    return normalizar_nome_hotel(nome)
 
 
 def _digitos(texto) -> str:
@@ -97,11 +99,11 @@ class ApiHits:
         return self
 
     def _abrir_navegador(self) -> None:
-        from automacao_insercao.web.sistema_reservas import SistemaReservas
+        from .sistema_reservas import SistemaReservas
 
         self._sistema = SistemaReservas(
-            usuario=settings.REDE_SISTEMA_USUARIO, senha=settings.REDE_SISTEMA_SENHA,
-            storage_state_path=settings.STORAGE_STATE_REDE_PATH, multi_propriedade=True,
+            usuario=config.REDE_SISTEMA_USUARIO, senha=config.REDE_SISTEMA_SENHA,
+            storage_state_path=config.STORAGE_STATE_REDE_PATH, multi_propriedade=True,
         ).__enter__()
         pagina = self._sistema._pagina
 
@@ -420,8 +422,6 @@ class ApiHits:
         serve (cancelada: lista 1.418,20, exportação 0,00)."""
         from urllib.parse import quote
 
-        from automacao_conferencia.hits_exportacao import _valor_br
-
         id_hotel = self.id_hotel(hotel)
         lista = self._get(f"Reservation?&{_STATUS}&IdReservationChannelManager={quote(str(localizador).strip())}",
                           id_hotel) or {}
@@ -442,7 +442,7 @@ class ApiHits:
             "nome_contato": str(detalhe.get("ContactName") or "").strip(),
             "check_in": br(resumo.get("CheckIn")),
             "check_out": br(resumo.get("CheckOut")),
-            "valor": _valor_br(diarias),
+            "valor": formatar_valor_brl(diarias),
             "status": str(resumo.get("StatusDesc") or "").strip(),
             "hotel_hits": hotel,
         }

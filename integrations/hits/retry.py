@@ -1,13 +1,13 @@
 """Repetição automática com espera exponencial para falhas temporárias."""
 from __future__ import annotations
 
+import logging
 import time
 from functools import wraps
 
-from nucleo.utils.erros import ErroTemporario
-from nucleo.utils.logger import obter_logger
+from .erros import ErroTemporario
 
-log = obter_logger(__name__)
+log = logging.getLogger(__name__)
 
 
 def com_retry(tentativas: int = 3, espera_inicial: float = 10, fator: float = 2):

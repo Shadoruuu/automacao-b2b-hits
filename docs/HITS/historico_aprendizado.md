@@ -60,3 +60,23 @@
 
 ## Screenshot de cancelamento - complemento do usuario
 A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista de motivos. Registrar o texto e as opcoes observadas, mas nao presumir obrigatoriedade ou resultado final sem acompanhar a confirmacao no HITS.
+
+## 2026-12-03 — Reestruturação do código e testes (sem acesso ao HITS)
+- O código de `mapeamento-hits-insercao/` foi movido para o pacote `integrations/hits/` e passou a importar só módulos deste projeto (configuração por `.env` com `HITS_*`). Regras puras separadas em `regras.py`.
+- Criados: adaptador voucher B2B → `Reserva`, comando `insercao_b2b` (simular / verificar duplicidade / criar com `--confirmo-escrita`), registro local por localizador e modo acompanhado com gravação das intervenções manuais.
+- Corrigido: observação B2B usava o modelo Coobrastur; observação duplicada a cada nova tentativa da correção; `campos_faltantes` quebrava com número; validação do PDF duplicada; extrator confundia o contexto de agência por palavras em valores/e-mails.
+- Extrator B2B passou a ler hotel (bloco "TRI HOTEL ... / CIDADE, UF") e datas (faixa do bloco "Diárias") do próprio PDF.
+- Espera após confirmar o apartamento ampliada de 15 s para 45 s (observação de 2026-11-30).
+- Estado: TESTADO localmente (79 testes, sem HITS).
+
+## 2026-12-03 — Primeiro teste ao vivo do robô (somente leitura, voucher 25435360)
+- Comando: `--verificar-duplicidade` com janela visível e modo acompanhado. Nada foi gravado no HITS.
+- 1ª execução: 3 pausas na etapa `trocar_unidade`, resolvidas pelo usuário (login à mão + clique no cartão do hotel). Causas lidas nas intervenções gravadas:
+  - sessão salva vencida: o menu aparecia por um instante e o SPA redirecionava para `login.hitspms.net`; o robô achava que estava logado (falso positivo);
+  - depois do login, a conta de rede para em `trihoteis.hitspms.net/#/login` com cartões `div.card-property id="TRI HOTEL SMART CHAPECÓ"`; ali não existe `.my-hotels`.
+- Confirmado ao vivo: login em `login.hitspms.net` usa `input#Email`, `input#Password` e `button[type=submit]` "Login".
+- Resultado: localizador 25435360 JÁ EXISTE (voucher 762475) no Tri Hotel Smart Chapecó.
+- Corrigido no código: checagem de sessão exige menu estável e URL fora do login; `trocar_unidade` refaz o login se a sessão cair e clica direto no cartão na escolha de hotel; no login de rede já entra no hotel da reserva.
+- Falha de segurança encontrada e corrigida: o observador gravava o conteúdo do campo de senha no `texto` do alvo (só `valor` era mascarado). Corrigido no JS e com segunda barreira no Python; os 3 arquivos já gravados foram limpos.
+- 2ª execução, sem sessão salva: login, escolha de hotel e pesquisa automáticos, zero intervenções; mesmo resultado (voucher 762475). Estado: CONFIRMADO ao vivo para login, troca de unidade e duplicidade.
+

@@ -10,12 +10,18 @@
 # =============================================================================
 
 login:
-  seletor_usuario: "#Email"
-  seletor_senha: "#Password"
+  # Listas de seletores CSS (vírgula = "qualquer um"); o código usa o 1º
+  # visível. CONFIRMADO ao vivo em 2026-12-03 (intervenção gravada) no
+  # login.hitspms.net: input#Email (name=Email, type=text), input#Password
+  # e button[type=submit] "Login". Os demais ficam só de reserva.
+  # Depois do login a conta de rede cai em trihoteis.hitspms.net/#/login com
+  # cartões div.card-property id="<NOME DO HOTEL EM MAIÚSCULAS>".
+  seletor_usuario: "#Email, #Username, #UserName, input[name='Username'], input[name='Email'], input[type='email']"
+  seletor_senha: "#Password, input[name='Password'], input[type='password']"
   # A página de login (via link OAuth susceptor.apphotel.one) é uma landing
   # page de marketing com vários outros botões type=submit ("Seja
   # embaixador", "Send", "Ok"...) — precisa do texto pra não ser ambíguo.
-  seletor_botao: "button[type='submit']:has-text('Login')"
+  seletor_botao: "button[type='submit']:has-text('Login'), button[type='submit']:has-text('Entrar'), button[type='submit']:has-text('Acessar')"
   # Ícone de menu (▤), só existe depois do login — usado também como 1º passo
   # de navegação.
   seletor_pos_login: "role=link[name='menu']"

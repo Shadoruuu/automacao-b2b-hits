@@ -1,4 +1,9 @@
-"""Modelo da reserva: validação de obrigatórios e chave de deduplicação."""
+"""Modelo da reserva a gravar no HITS: validação, localizador e deduplicação.
+
+`dados` é um dicionário plano (nome_hospede, hotel, data_entrada dd/mm/aaaa,
+qtd_hospedes, valor "585,00"...). Para vouchers B2B, quem monta esse
+dicionário é adaptador_b2b.py.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -8,7 +13,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from nucleo.config import settings
+from . import config
+
+
+def _texto(valor: Any) -> str:
+    return "" if valor is None else str(valor).strip()
 
 
 @dataclass
@@ -19,28 +28,24 @@ class Reserva:
     remetente: str = ""
 
     def arquivo_pdf_b2b(self) -> tuple[Path, str] | None:
-        """Retorna o PDF arquivado do anexo Outlook B2B, se a origem for PDF.
+        """PDF arquivado do anexo Outlook B2B (None se a origem não for PDF anexado).
 
-        O caminho vem da auditoria do processador de vouchers; PDFs obtidos por
-        link HTTP não são anexados automaticamente à reserva.
+        Só aceita arquivo dentro de data/vouchers/, com extensão .pdf e até
+        15 MB; PDFs obtidos por link HTTP não são anexados automaticamente.
         """
-        auditoria = self.dados.get("auditoria") or {}
-        documento = auditoria.get("documento") or {}
-        if documento.get("origem") != "ANEXO_PDF_OUTLOOK":
+        documento = (self.dados.get("auditoria") or {}).get("documento") or {}
+        if documento.get("origem") not in ("ANEXO_PDF_OUTLOOK", "ARQUIVO_PDF_LOCAL"):
             return None
-
         caminho_raw = documento.get("conteudo_registrado_em")
         if not caminho_raw:
             raise ValueError("O PDF do e-mail B2B não possui arquivo arquivado para anexar.")
         caminho = Path(str(caminho_raw)).resolve(strict=True)
-        raiz_dados = (Path(__file__).resolve().parents[2] / "data" / "vouchers").resolve()
-        if not caminho.is_relative_to(raiz_dados) or caminho.suffix.casefold() != ".pdf":
+        raiz = config.PASTA_VOUCHERS.resolve()
+        if not caminho.is_relative_to(raiz) or caminho.suffix.casefold() != ".pdf":
             raise ValueError("O PDF do voucher está fora da pasta de arquivos B2B autorizada.")
         if not caminho.is_file() or caminho.stat().st_size > 15_000_000:
             raise ValueError("O PDF do voucher não existe ou excede o limite de 15 MB.")
-
-        nome = str(documento.get("nome_original") or caminho.name)
-        nome = re.split(r"[/\\]", nome)[-1]
+        nome = re.split(r"[/\\]", str(documento.get("nome_original") or caminho.name))[-1]
         nome = re.sub(r"[^A-Za-z0-9._-]+", "_", nome).strip("._") or "voucher.pdf"
         if not nome.lower().endswith(".pdf"):
             nome = "voucher.pdf"
@@ -48,65 +53,61 @@ class Reserva:
 
     def campos_faltantes(self) -> list[str]:
         return [
-            nome
-            for nome, cfg in settings.CAMPOS.items()
-            if cfg.get("obrigatorio") and not (self.dados.get(nome) or "").strip()
+            nome for nome, cfg in config.CAMPOS.items()
+            if cfg.get("obrigatorio") and not _texto(self.dados.get(nome))
         ]
 
     def localizador_canal(self) -> str:
-        """Resolve o valor a pesquisar e gravar no Localizador do Canal.
+        """Valor pesquisado e gravado no Localizador do Canal do HITS.
 
-        Para B2B Reservas, usa o número de confirmação do portal. O campo de
-        origem `numero_confirmacao` permanece preservado e separado.
+        Para B2B Reservas, é o número de confirmação do portal.
         """
         portal_reserva = self.dados.get("reserva")
         numero_confirmacao = self.dados.get("numero_confirmacao")
         if isinstance(portal_reserva, dict):
             numero_confirmacao = numero_confirmacao or portal_reserva.get("numero_confirmacao")
-        if str(self.dados.get("portal") or "").strip().upper() == "B2B_RESERVAS" and numero_confirmacao:
-            return str(numero_confirmacao).strip()
-        return str(
+        if self.e_b2b() and numero_confirmacao:
+            return _texto(numero_confirmacao)
+        return _texto(
             self.dados.get("localizador_canal")
             or self.dados.get("numero_reserva")
             or numero_confirmacao
-            or ""
-        ).strip()
+        )
+
+    def e_b2b(self) -> bool:
+        return _texto(self.dados.get("portal")).upper() == "B2B_RESERVAS"
 
     def canal_vendas(self) -> str:
-        """Resolve o canal comercial HITS conforme a origem da reserva."""
-        portal = str(self.dados.get("portal") or "").strip().upper()
-        if portal == "B2B_RESERVAS":
+        """Canal de Vendas do HITS conforme a origem da reserva."""
+        if self.e_b2b():
             return "B2B"
-        return str(self.dados.get("canal_vendas") or "COOBRASTUR").strip()
+        return _texto(self.dados.get("canal_vendas")) or "COOBRASTUR"
 
     def chave_dedup(self) -> str:
         """Identidade única da reserva para impedir cadastros duplicados."""
         numero = self.localizador_canal()
-        if settings.ESTRATEGIA_DEDUP == "numero_reserva" and numero:
+        if config.ESTRATEGIA_DEDUP == "numero_reserva" and numero:
             return f"num:{numero.lower()}"
         base = "|".join(
-            (self.dados.get(campo) or "").strip().lower()
+            _texto(self.dados.get(campo)).lower()
             for campo in ("nome_hospede", "hotel", "data_entrada", "data_saida")
         )
         return "cmp:" + hashlib.sha1(base.encode("utf-8")).hexdigest()
 
-    def campos_alterados(self, anteriores: dict[str, str]) -> dict[str, tuple[str, str]]:
-        """Compara self.dados com os dados extraídos da vez anterior (mesma
-        chave_dedup) e devolve só os campos que mudaram de fato, como
-        {campo: (novo, antigo)}. Ignora numero_reserva — é o que define a
-        própria chave de deduplicação, não pode ter "mudado" dentro dela."""
+    def campos_alterados(self, anteriores: dict[str, Any]) -> dict[str, tuple[str, str]]:
+        """Campos que mudaram em relação a uma versão anterior da mesma
+        reserva, como {campo: (novo, antigo)}. Ignora os identificadores."""
         mudancas: dict[str, tuple[str, str]] = {}
-        for campo in settings.CAMPOS:
+        for campo in config.CAMPOS:
             if campo in {"numero_reserva", "numero_confirmacao", "localizador_canal"}:
                 continue
-            novo = (self.dados.get(campo) or "").strip()
-            antigo = (anteriores.get(campo) or "").strip()
+            novo, antigo = _texto(self.dados.get(campo)), _texto(anteriores.get(campo))
             if novo.casefold() != antigo.casefold():
                 mudancas[campo] = (novo, antigo)
         return mudancas
 
     def como_json(self) -> str:
-        return json.dumps(self.dados, ensure_ascii=False, indent=2)
+        return json.dumps(self.dados, ensure_ascii=False, indent=2, default=str)
 
     def resumo(self) -> str:
         return (

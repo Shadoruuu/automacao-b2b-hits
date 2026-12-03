@@ -87,6 +87,9 @@ def imprimir_relatorio(mensagem: MensagemEmail, links_count: int, dados: dict[st
     print(f"  principal: {saida['hospede']['nome_principal']}")
     print(f"  demais: {saida['hospede']['demais_hospedes']}")
     print(f"  quantidade: {saida['hospede']['quantidade_hospedes']}")
+    print("Hotel:")
+    for campo, valor in saida.get("hotel", {}).items():
+        print(f"  {campo}: {valor}")
     print("Agência:")
     for campo, valor in saida["agencia"].items():
         print(f"  {campo}: {valor}")

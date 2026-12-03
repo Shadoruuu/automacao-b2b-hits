@@ -1,7 +1,7 @@
 # Pendências para mapear e validar o HITS
 
 ## Material já disponível
-`mapeamento-hits-insercao/` documenta observações de navegação, seletores e fluxo de criação/edições entre julho e novembro de 2026. O código é referência técnica, depende de módulos externos e não foi executado neste projeto. Tratar observações como fonte de conhecimento, não autorização para rodar automação.
+`mapeamento-hits-insercao/` documenta observações de navegação, seletores e fluxo de criação/edições entre julho e novembro de 2026. Desde 2026-12-03 o código roda em `integrations/hits/` (ver `robo_hits.md`); os testes automatizados não acessam o HITS. Tratar observações como fonte de conhecimento, não autorização para rodar automação.
 
 ## Ainda precisa de confirmação
 1. Confirmar tenant, ambiente atual, perfil autorizado, domínios de login e versão. Resolver a divergência entre `login.hitspms.net`/callback do piloto de Governança e o `SISTEMA_URL` sob `susceptor.apphotel.one` do mapeamento de inserção.

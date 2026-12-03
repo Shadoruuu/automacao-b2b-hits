@@ -1,0 +1,46 @@
+Confirmação de Reserva
+   Reserva: 99887766 Confirmada  Emissão: 19/11/2026 17:46
+    Emissor: AGENCIA EXEMPLO  Email: reservas@agenciaexemplo.com.br  Telefone: 4130000000
+   Agência: FILIAL EXEMPLO - CENTRO  Ponto de venda: PVTESTE  CNPJ: 11222333000181
+  Empresa: EMPRESA FICTICIA S/A  CNPJ: 44555666000177
+TRI HOTEL SMART
+CHAPECO
+CHAPECO, SC
+LUXO
+  Pensão: CAFE DA MANHA
+  Tarifa: TARIFA  Valor médio da Diária para o período: R$ 195.00
+Diárias
+07/12/2026 à 10/12/2026 195.00
+ Política: Net Garantia NO SHOW: Sim
+
+
+dez
+7
+seg
+dez
+10
+qui
+Hóspede 1
+ Nome: MARIA DE TESTE
+   Forma de pagamento: Cartão de Crédito  Token: ZZ99TOK
+ Despesas autorizadas: DEBITAR SOMENTE DIARIAS E CAFE DA MANHA
+                Itens de Faturamento: DEBITAR NO CARTAO SOMENTE DIARIAS E CAFE DA MANHA E TAXAS EXCETO
+TAXA TURISMO
+
+Emitir uma nota fiscal para cada UH (Unidade Habitacional).
+Reservado por
+Reservado para
+Hotel
+Hóspedes
+Forma de Pagamento
+Observação:
+Instruções para débito no Cartão
+Powered by B2B Reserv@S
+Instruções para envio da documentação
+ Nome: AGENCIA EXEMPLO VIAGENS LTDA
+RUA DE TESTE, 100, CEP: 01000000, SAO PAULO-SP
+financeiro@agenciaexemplo.com.br
+Dados para emissão de nota fiscal
+ Nome: Empresa Ficticia S/A
+ CNPJ: 44555666000177
+Dados para encaminhamento da documentação / Emissão de Nota Fiscal / Hospedagem

@@ -21,10 +21,11 @@ from __future__ import annotations
 
 import re
 
-from nucleo.utils.erros import ErroTemporario
-from nucleo.utils.logger import obter_logger
+import logging
 
-log = obter_logger(__name__)
+from .erros import ErroTemporario
+
+log = logging.getLogger(__name__)
 
 # Mapeado ao vivo em 2026-11-11 (requisições de uma navegação real no HITS):
 # userguiding.com = static/sdk/user/media.userguiding.com (o widget dos

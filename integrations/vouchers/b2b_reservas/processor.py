@@ -44,7 +44,7 @@ def processar(mensagem: MensagemEmail, link: LinkEncontrado) -> dict:
     return dados
 
 
-def processar_anexo_pdf(mensagem: MensagemEmail, anexo: AnexoPDF) -> dict:
+def processar_anexo_pdf(mensagem: MensagemEmail, anexo: AnexoPDF, *, origem: str = "ANEXO_PDF_OUTLOOK") -> dict:
     """Lê um PDF já anexado ao e-mail sem abrir links nem alterar a mensagem."""
     try:
         documento = Documento(
@@ -61,7 +61,7 @@ def processar_anexo_pdf(mensagem: MensagemEmail, anexo: AnexoPDF) -> dict:
         ) from None
     if lido.formato != "PDF":
         raise ErroProcessamentoVoucher("O anexo selecionado não contém um PDF válido.")
-    dados = _extrair_documento(mensagem, documento, lido, origem="ANEXO_PDF_OUTLOOK")
+    dados = _extrair_documento(mensagem, documento, lido, origem=origem)
     # O arquivo arquivado por hash preserva os bytes lidos do Outlook. Guardamos
     # também o nome de origem, sanitizado, para que a inserção no HITS possa
     # anexar o próprio voucher sem reler nem alterar a mensagem do Outlook.
@@ -71,6 +71,26 @@ def processar_anexo_pdf(mensagem: MensagemEmail, anexo: AnexoPDF) -> dict:
         nome_original = "voucher.pdf"
     dados["auditoria"]["documento"]["nome_original"] = nome_original[:120]
     return dados
+
+
+def processar_pdf_local(caminho: str, assunto: str = "") -> tuple[MensagemEmail, dict]:
+    """Lê um voucher PDF de um arquivo local (testes e reprocessamento), sem Outlook.
+
+    O `assunto` só é usado para completar o check-in, como no e-mail real.
+    """
+    from pathlib import Path
+
+    arquivo = Path(caminho)
+    if arquivo.suffix.casefold() != ".pdf" or not arquivo.is_file():
+        raise ErroProcessamentoVoucher("Informe um arquivo .pdf existente.")
+    if arquivo.stat().st_size > 15_000_000:
+        raise ErroProcessamentoVoucher("O PDF excede o limite de 15 MB.")
+    mensagem = MensagemEmail(
+        id=f"arquivo-local:{arquivo.name}", remetente_nome="", remetente_email="",
+        assunto=assunto, recebido_em=None, tem_anexos=True,
+    )
+    anexo = AnexoPDF(nome=arquivo.name, conteudo=arquivo.read_bytes())
+    return mensagem, processar_anexo_pdf(mensagem, anexo, origem="ARQUIVO_PDF_LOCAL")
 
 
 def _extrair_documento(mensagem: MensagemEmail, documento, lido, *, origem: str) -> dict:

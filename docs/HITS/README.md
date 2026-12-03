@@ -47,6 +47,7 @@ Separar leitura de e-mail, adaptadores de voucher, normalização, validação, 
 Reaproveitar conceitos e estruturas após revisão, não importar cegamente o código: Playwright, configuração por ambiente, localizadores visíveis, esperas por estado, erros tipados, separação de responsabilidades, chave de deduplicação, registro de voucher antes de correções, e tratamento de sucesso parcial. Preservar credenciais fora do código; screenshots e logs podem conter PII; cabeçalhos de API são segredos.
 
 ## Documentos deste mapa
+- [Robô do HITS: como rodar, modo acompanhado, garantias](robo_hits.md)
 - [Navegação](navegacao.md)
 - [Inserção](insercao_reservas.md)
 - [Alteração](alteracao_reservas.md)
