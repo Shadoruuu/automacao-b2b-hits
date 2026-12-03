@@ -91,6 +91,8 @@ class SistemaReservas:
         self._sessao_confirmada: bool = False
         # Hotel da reserva em andamento: no login de rede, já entra nele.
         self._hotel_alvo: str = ""
+        # Hotel já escolhido nesta página (normalizado); "" = nenhum ainda.
+        self._hotel_atual: str = ""
         # True depois que buscar_reserva_por_localizador abre a aba
         # "reservas" pela primeira vez nesta sessão — chamadas seguintes não
         # reabrem a aba (evita fechar+reabrir a cada busca, que revelava o
@@ -491,6 +493,7 @@ class SistemaReservas:
             # sessão continua o mesmo entre uma reserva e outra).
             return
         cfg = config.SELETORES["login"]
+        self._hotel_atual = ""  # a página recarrega sem hotel escolhido
         self._pagina.goto(config.SISTEMA_URL)
         if self._sessao_salva_valida(cfg):
             self._sessao_confirmada = True
@@ -641,8 +644,19 @@ class SistemaReservas:
                 log.info("Sessão caiu para a tela de login: entrando de novo.")
                 self._sessao_confirmada = False
                 self._garantir_login()
+            if self._hotel_atual == alvo and self._visivel(
+                    config.SELETORES["login"]["seletor_pos_login"], timeout=1000):
+                log.info("Já estou no hotel %s: sem troca.", nome_hotel_hits)
+                return
             if self._na_escolha_de_hotel():
                 if not self._clicar_cartao_hotel(alvo):
+                    raise ErroTemporario(f"Não achei o cartão do hotel {nome_hotel_hits!r} na escolha de hotel.")
+            elif not self._hotel_atual:
+                # Medido ao vivo em 2026-12-03: com a sessão salva o HITS abre
+                # #/home em branco, sem hotel; ali o modal "Meus hotéis" não
+                # abre e as tentativas gastavam ~28 s antes do plano B
+                # (escolha de hotel em #/login), que leva ~1 s. Vai direto.
+                if not self._escolher_hotel_pela_tela_inicial(alvo):
                     raise ErroTemporario(f"Não achei o cartão do hotel {nome_hotel_hits!r} na escolha de hotel.")
             else:
                 try:
@@ -693,7 +707,7 @@ class SistemaReservas:
             return self._clicar_cartao_hotel(alvo_normalizado)
         return False
 
-    def _abrir_modal_hoteis(self, tentativas: int = 4) -> bool:
+    def _abrir_modal_hoteis(self, tentativas: int = 2) -> bool:
         """Abre o modal "Meus hotéis". Achado ao vivo em 2026-12-03 (voucher
         de teste): com sessão salva válida, o clique em .my-hotels logo após
         abrir #/home não abria nada (cabeçalho ainda carregando) e o fill
@@ -726,6 +740,7 @@ class SistemaReservas:
             for cartao in self._pagina.locator(".card-property").all():
                 if cartao.is_visible() and normalizar_nome_hotel(cartao.get_attribute("id") or "") == alvo_normalizado:
                     cartao.click()
+                    self._hotel_atual = alvo_normalizado
                     return True
             self._pagina.wait_for_timeout(250)
         return False
@@ -737,14 +752,16 @@ class SistemaReservas:
         # garantir estado limpo (confirmado pelo usuário em 2026-07-25).
         self._fechar_aba_se_existir()
         cfg = config.SELETORES["navegacao"]
+        # _clicar_texto_visivel já repete até o item aparecer (até ~5 s); as
+        # esperas fixas de 2 s antes dele eram tempo morto (medido em 2026-12-03).
         self._pagina.click(cfg["seletor_menu"])
-        self._pagina.wait_for_timeout(2000)
+        self._pagina.wait_for_timeout(500)
         if not self._clicar_texto_visivel(cfg["texto_submenu_reserva"]):
             raise ErroTemporario(f"Não encontrei '{cfg['texto_submenu_reserva']}' visível no menu.")
-        self._pagina.wait_for_timeout(2000)
+        self._pagina.wait_for_timeout(500)
         if not self._clicar_texto_visivel(cfg["texto_item_reservas"]):
             raise ErroTemporario(f"Não encontrei '{cfg['texto_item_reservas']}' visível no submenu.")
-        self._pagina.wait_for_timeout(1500)
+        self._pagina.wait_for_timeout(800)
 
     def _localizador_canal_em_uso(self, localizador: str) -> bool:
         return bool(self._pesquisar_localizador_canal(localizador))

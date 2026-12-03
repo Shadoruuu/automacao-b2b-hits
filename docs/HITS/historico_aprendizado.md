@@ -123,3 +123,10 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - Não serve: "Atualizar/realizar upgrade" → Alterar categoria — o HITS recusa trocar a categoria por ela mesma.
 - A coluna "Arrumação" da tabela da seção aparece vazia mesmo com a arrumação gravada; conferir pelo modal.
 - As duas reservas inseridas em 2026-12-03 (1 hóspede, criadas com CASAL) foram corrigidas para SINGLE com autorização do usuário; recorrência e observação do apto preservadas, conferido reabrindo.
+
+## 2026-12-03 — Tela em branco ao abrir o HITS (velocidade)
+- Medido ao vivo (só leitura): a página do HITS em si carrega em ~5 s (3,5 MB, quase tudo `oneapp.js` + `vendors~oneapp.js`).
+- A "tela em branco" era o `#/home` sem hotel escolhido: com a sessão salva o HITS abre assim, e o robô tentava 4× o modal "Meus hotéis" (que não abre nesse estado), ~28 s, antes de cair na escolha de hotel em `#/login` (~1 s).
+- Mudança: sem hotel escolhido na página, vai direto à escolha de hotel; se o hotel pedido já está aberto, não troca; modal limitado a 2 tentativas; esperas fixas do menu → lista de reservas de 5,5 s para 1,8 s (o clique por texto já repete até o item aparecer).
+- Resultado até o fim da pesquisa de duplicidade: 53 s → 24 s. Troca entre hotéis na mesma sessão ~3 s; mesmo hotel 0 s.
+- Ainda dá para ganhar: a pesquisa de duplicidade tem ~5,8 s de esperas fixas (parte delas é a dupla leitura do contador, que evita falso positivo) e o navegador baixa os 3,5 MB a cada execução (contexto novo, sem cache).
