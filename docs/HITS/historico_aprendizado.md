@@ -98,3 +98,18 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - Taxa de estacionamento: a caixa "Taxas de hospedagem" (`#chkSelectAll`) leu desmarcada com a taxa aplicada; o estado dela não serve para decidir. A retirada passou a ser guiada pelo total: só alterna a caixa quando o total excede o voucher exatamente pela taxa do hotel (`hoteis_rede.yaml` × noites), confere e desfaz se não bater. Validado ao vivo: 259,00 → 249,00 sem intervenção.
 - A gravação de intervenção passou a guardar se checkbox/radio ficou marcado ou desmarcado (o value era sempre "on").
 - Resultado conferido por leitura: CALX, R$ 249,00, Confirmada. Tudo automático, exceto uma pausa de teste na diária (antes da retirada guiada pelo total).
+
+## 2026-12-03 — Cancelamento da reserva de teste (pedido do usuário)
+- Caminho confirmado ao vivo (lista de reservas filtrada pelo voucher): `#btn_more_<voucher>` (⋮ "Mais opções" da linha) → `#btn_cancel_<voucher>` ("Cancelar") → modal `.modal-cancel-reservation` → `#btn_optEntireReservation_cancelReservation` ("Toda a reserva") → `<select>` "Motivo do cancelamento" → `#btn_confirm_cancelReservation`. Aviso verde "Reserva de apartamento cancelada"; status da linha passa a "Cancelada". Sem confirmação extra.
+- Cuidado: `#cancelReservation` (botão "Cancelar" DENTRO da reserva aberta) só fecha a edição — não cancela nada.
+- Motivos disponíveis no Xanxerê: ALTERAÇÃO, CANCELOU A RESERVA, CARTÃO INVALIDO, DUPLICIDADE, HÓSPEDE INDESEJADO, NÃO EFETUOU PAGAMENTO DE GARANTIA, NO SHOW (...), OVER, SEM CONFIRMAÇÃO E HORARIO PREVISTO DE CHEGADA (...), TESTE/TREINAMENTO. Usado: TESTE/TREINAMENTO.
+- Pesquisa pelo filtro Voucher com status "todos" MOSTRA a reserva cancelada (diferente da pesquisa por localizador do canal — pendência 13).
+- O registro local (SQLite) não sabe do cancelamento: o voucher B2B continua `concluida` lá.
+
+## 2026-12-03 — Inserção dos e-mails não lidos da pasta B2B (pedido do usuário)
+- Dois não lidos, simulados antes (sem bloqueios) e criados com `--id-email`:
+  - Smart Chapecó, 3 noites: a reserva anterior do mesmo localizador estava Cancelada e não apareceu na pesquisa de duplicidade; criada nova, total 615,00 → taxa de estacionamento 30,00 (10,00 × 3) retirada → 585,00. Primeira reserva de várias noites validada ao vivo.
+  - Xanxerê, 1 noite: recriada com `--refazer-sobre-cancelada` sobre a reserva de teste cancelada; 259,00 → 249,00.
+- Conferido por leitura: as duas Confirmadas, CALX, valores do voucher.
+- Tudo automático, zero intervenções. Uma leitura de conferência depois falhou uma vez com tempo esgotado ao preencher a busca de hotel e passou na repetição.
+- Marcar como lido automatizado: só com status `concluida`; validado ao vivo nos dois e-mails (a pasta ficou sem não lidos).

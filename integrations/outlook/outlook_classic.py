@@ -248,6 +248,23 @@ class OutlookClassicReader:
         except Exception as exc:
             raise OutlookClassicError("Falha ao carregar os anexos PDF da mensagem selecionada.") from exc
 
+    def marcar_como_lido(self, entry_id: str) -> bool:
+        """Marca a mensagem `entry_id` como lida (sem ler corpo nem anexos).
+        Devolve True se mudou, False se já estava lida."""
+        try:
+            item = self._session.GetItemFromID(entry_id, self._store().StoreID)
+            if int(getattr(item, "Class", 0)) != 43:
+                raise OutlookClassicError("O EntryID informado não é de um e-mail.")
+            if not bool(item.UnRead):
+                return False
+            item.UnRead = False
+            item.Save()
+            return True
+        except OutlookClassicError:
+            raise
+        except Exception as exc:
+            raise OutlookClassicError("Não consegui marcar o e-mail como lido no Outlook Classic.") from exc
+
     def fechar(self) -> None:
         try:
             self._pythoncom.CoUninitialize()

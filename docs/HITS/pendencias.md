@@ -16,7 +16,8 @@
 10. Mapear cancelamento apenas se entrar formalmente no escopo e receber aprovação específica.
 11. ~~Revalidar o fluxo `Anexos`~~ — anexou o PDF ao vivo em 2026-12-03 (reserva de teste no Xanxerê).
 12. ~~Taxa de estacionamento~~ — retirada automática validada ao vivo em 2026-12-03, guiada pelo total (só age quando sobra exatamente a taxa do hotel). Falta ver reserva de várias noites.
-13. Confirmar se a pesquisa por Localizador do Canal com "todos os status" inclui reservas Canceladas (em 2026-12-03 não trouxe a cancelada).
+13. ~~Confirmar se a pesquisa por Localizador do Canal com "todos os status" inclui reservas Canceladas.~~ RESOLVIDA em 2026-12-03: NÃO inclui (duas reservas canceladas não apareceram na pesquisa por localizador; pela pesquisa por Voucher aparecem). A trava de duplicidade continua valendo para reservas ativas.
+14. ~~Marcar o e-mail como lido depois da inserção concluída.~~ FEITO em 2026-12-03: com status `concluida`, a inserção marca o e-mail de origem como lido (`--manter-nao-lido` desliga). Duplicada, bloqueada ou com erro continua não lida.
 
 O conhecimento de tela mais direto já está documentado em `insercao_reservas.md`, `campos_reservas.md`, `navegacao.md` e `interface.md`; pendências aqui tratam de reconfirmação e regras ainda não fechadas.
 

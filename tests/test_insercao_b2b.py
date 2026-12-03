@@ -5,7 +5,7 @@ import pytest
 
 from integrations.hits.adaptador_b2b import adaptar
 from integrations.hits.erros import ErroDuplicado, ErroSistema, ErroTemporario
-from integrations.hits.insercao_b2b import inserir, resumo_simulacao
+from integrations.hits.insercao_b2b import inserir, marcar_email_se_concluida, resumo_simulacao
 from integrations.hits.registro import Registro
 
 HOTEIS = [{"nome": "Tri Hotel Smart Chapecó"}]
@@ -125,3 +125,26 @@ def test_refazer_sobre_outro_voucher_nao_recria(reserva, registro):
     with pytest.raises(ErroDuplicado):
         inserir(reserva, robo, registro, espera_s=0, refazer_sobre=("111111",))
     assert robo.criadas == 0
+
+
+class TestMarcarEmailLido:
+    def test_concluida_marca(self):
+        marcados = []
+        assert marcar_email_se_concluida("concluida", "ID1", marcados.append) is True
+        assert marcados == ["ID1"]
+
+    @pytest.mark.parametrize("status", ["duplicada", "bloqueada", "erro", "incerta", "correcao_pendente"])
+    def test_outros_status_ficam_nao_lidos(self, status):
+        marcados = []
+        assert marcar_email_se_concluida(status, "ID1", marcados.append) is False
+        assert marcados == []
+
+    def test_sem_email_de_origem_nao_marca(self):
+        marcados = []
+        assert marcar_email_se_concluida("concluida", None, marcados.append) is False
+        assert marcados == []
+
+    def test_falha_no_outlook_so_avisa(self):
+        def quebra(_id):
+            raise RuntimeError("Outlook fechado")
+        assert marcar_email_se_concluida("concluida", "ID1", quebra) is False

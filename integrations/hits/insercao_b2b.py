@@ -7,6 +7,8 @@ Modos (exatamente um):
 
 Origem do voucher: --arquivo voucher.pdf [--assunto "..."] ou o Outlook
 (--pasta, --id-email, --nao-lido), com as mesmas regras do relatório.
+Reserva concluída vinda do Outlook: o e-mail é marcado como lido (a menos de
+--manter-nao-lido). Duplicada, bloqueada ou com erro continua não lida.
 
 Exemplos:
   python -m integrations.hits.insercao_b2b --simular --arquivo data/vouchers/x.pdf
@@ -146,12 +148,39 @@ def _pdf_disponivel(reserva: Reserva):
 
 
 # ------------------------------------------------------------------- CLI
-def _ler_voucher(args) -> dict:
+def marcar_email_se_concluida(status: str, entry_id: str | None, marcar=None) -> bool:
+    """Marca o e-mail de origem como lido só quando a reserva ficou
+    "concluida". Falha no Outlook vira aviso: a reserva já está no HITS."""
+    if status != "concluida" or not entry_id:
+        return False
+    marcar = marcar or _marcar_no_outlook
+    try:
+        marcar(entry_id)
+    except Exception as erro:  # noqa: BLE001 — não desfaz a reserva gravada
+        log.warning("Reserva concluída, mas não consegui marcar o e-mail como lido: %s", erro)
+        return False
+    log.info("E-mail de origem marcado como lido.")
+    return True
+
+
+def _marcar_no_outlook(entry_id: str) -> None:
+    from integrations.outlook.config import OutlookConfig
+    from integrations.outlook.outlook_classic import OutlookClassicReader
+
+    reader = OutlookClassicReader(OutlookConfig.from_env().mailbox_name)
+    try:
+        reader.marcar_como_lido(entry_id)
+    finally:
+        reader.fechar()
+
+
+def _ler_voucher(args) -> tuple[dict, str | None]:
+    """Devolve (dados do voucher, EntryID do e-mail de origem ou None)."""
     if args.arquivo:
         from integrations.vouchers.b2b_reservas.processor import processar_pdf_local
 
         _mensagem, dados = processar_pdf_local(args.arquivo, assunto=args.assunto or "")
-        return dados
+        return dados, None
     from integrations.outlook.config import OutlookConfig
     from integrations.outlook.outlook_classic import OutlookClassicReader
     from integrations.outlook.selecao import selecionar_voucher
@@ -159,9 +188,9 @@ def _ler_voucher(args) -> dict:
     cfg = OutlookConfig.from_env()
     reader = OutlookClassicReader(cfg.mailbox_name)
     try:
-        _mensagem, dados, _links = selecionar_voucher(
+        mensagem, dados, _links = selecionar_voucher(
             reader, cfg, pasta=args.pasta, id_email=args.id_email, somente_nao_lidos=args.nao_lido)
-        return dados
+        return dados, mensagem.id or None
     finally:
         reader.fechar()
 
@@ -179,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--id-email", help="EntryID da mensagem do Outlook.")
     parser.add_argument("--nao-lido", action="store_true", help="Usa o único e-mail não lido da pasta.")
     parser.add_argument("--mostrar-dados-pessoais", action="store_true")
+    parser.add_argument("--manter-nao-lido", action="store_true",
+                        help="Com --criar: não marca o e-mail como lido depois de concluir.")
     parser.add_argument("--refazer-sobre-cancelada", metavar="VOUCHER", action="append", default=[],
                         help="Com --criar: recria mesmo que o localizador já tenha este voucher, "
                              "desde que ele esteja Cancelado no HITS (o robô confere).")
@@ -191,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         datefmt="%H:%M:%S", stream=sys.stdout)
     try:
-        voucher = _ler_voucher(args)
+        voucher, id_email_origem = _ler_voucher(args)
     except Exception as erro:  # noqa: BLE001 — mensagem curta, sem stack com dados
         print(f"Não consegui ler o voucher: {erro}", file=sys.stderr)
         return SAIDA_ERRO
@@ -246,6 +277,8 @@ def main(argv: list[str] | None = None) -> int:
         final = situacao.obter(reserva.localizador_canal())
         situacao.fechar()
         print(f"Resultado: {status} — voucher {final.get('voucher')} — {final.get('detalhe')}")
+        if not args.manter_nao_lido:
+            marcar_email_se_concluida(status, id_email_origem)
         return SAIDA_OK
 
 
