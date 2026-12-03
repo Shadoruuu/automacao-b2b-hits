@@ -943,6 +943,24 @@ class SistemaReservas:
                 self._pagina.keyboard.press("Escape")
             self._pagina.wait_for_timeout(500)
 
+    def _abrir_filtro_status(self, cfg: dict) -> None:
+        """Abre o chip "Status (...)" da lista de reservas. Achado ao vivo em
+        2026-12-03: o HITS guarda os filtros da última busca, e depois de
+        uma conferência a lista abria só com o filtro de voucher, sem o chip
+        de Status — "Restaurar" volta aos filtros padrão."""
+        padrao = re.compile(r"^" + re.escape(cfg["texto_filtro_status"].split(" (")[0]) + r" \(")
+        for restaurado in (False, True):
+            if (self._clicar_texto_visivel(cfg["texto_filtro_status"], tentativas=12)
+                    or self._clicar_texto_visivel(padrao, tentativas=4)):
+                return
+            if restaurado:
+                break
+            log.info("Lista de reservas sem o filtro de Status (filtros de outra busca): restaurando os padrões.")
+            if not self._clicar_texto_visivel(cfg["texto_restaurar_filtros"], tentativas=4):
+                break
+            self._pagina.wait_for_timeout(1500)
+        raise ErroTemporario(f"Não encontrei o filtro '{cfg['texto_filtro_status']}' visível.")
+
     def _localizador_canal_em_uso(self, localizador: str) -> bool:
         return bool(self._pesquisar_localizador_canal(localizador))
 
@@ -969,10 +987,7 @@ class SistemaReservas:
         # caso do texto exato inalterado (razão não confirmada — possível
         # particularidade do get_by_text com regex nesse elemento real) —
         # por isso NÃO troca o exato pelo regex, só usa como fallback.
-        if not self._clicar_texto_visivel(cfg["texto_filtro_status"]):
-            padrao_filtro_status = re.compile(r"^" + re.escape(cfg["texto_filtro_status"].split(" (")[0]) + r" \(")
-            if not self._clicar_texto_visivel(padrao_filtro_status):
-                raise ErroTemporario(f"Não encontrei '{cfg['texto_filtro_status']}' visível.")
+        self._abrir_filtro_status(cfg)
         self._pagina.wait_for_timeout(500)
         self._pagina.click(cfg["filtro_selecionar_todos"])
         self._pagina.wait_for_timeout(300)
@@ -1455,8 +1470,7 @@ class SistemaReservas:
         self._ir_para_lista_reservas()
         cfg = config.SELETORES["busca_voucher"]
 
-        if not self._clicar_texto_visivel(cfg["texto_filtro_status"]):
-            raise ErroTemporario(f"Não encontrei o filtro '{cfg['texto_filtro_status']}' visível.")
+        self._abrir_filtro_status(cfg)
         self._pagina.wait_for_timeout(500)
         self._pagina.click(cfg["filtro_selecionar_todos"])
         self._pagina.wait_for_timeout(300)

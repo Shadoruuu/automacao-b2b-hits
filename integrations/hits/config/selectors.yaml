@@ -134,6 +134,8 @@ busca_voucher:
   # "Status (Confirmada)" também é clicado via _clicar_texto_visivel (mesmo
   # motivo dos itens de menu — testado e confirmado ao vivo em 2026-07-24).
   texto_filtro_status: "Status (Confirmada)"
+  # Link no topo da lista que volta aos filtros padrão (2026-12-03).
+  texto_restaurar_filtros: "Restaurar"
   filtro_selecionar_todos: "#btn_selectAllNoSearch_selectionFilter"
   filtro_aplicar: "#btn_apply_searchFiltersModal"
   # Chip do filtro de Check-in: sem id confirmado, mas logo após aplicar o
