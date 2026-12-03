@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 
 from . import config
 from .erros import ErroValidacao
-from .regras import formatar_valor_brl, nivel_da_categoria_vendida, resolver_hotel
+from .regras import arrumacoes_da_composicao, formatar_valor_brl, nivel_da_categoria_vendida, resolver_hotel
 from .reserva import Reserva
 
 
@@ -143,6 +143,8 @@ def adaptar(voucher: dict, hoteis: list[dict] | None = None) -> ResultadoAdaptac
         "data_saida": _data_br(periodo.get("checkout")),
         "qtd_hospedes": str(quantidade or ""),
         "tipo_quarto": composicao or "",
+        # Arrumação segue a composição do voucher (pedido de 2026-12-03).
+        "arrumacao": arrumacoes_da_composicao(quantidade or 0, composicao or ""),
         "categoria_voucher": acomodacao.get("categoria") or "",
         "categoria_obrigatoria": nivel_da_categoria_vendida(acomodacao.get("categoria")) or "",
         "valor": formatar_valor_brl(float(total)) if total is not None else "",

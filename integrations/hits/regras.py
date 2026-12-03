@@ -187,6 +187,45 @@ def escolher_categoria(
     )
 
 
+# ------------------------------------------------------------- arrumação
+def arrumacoes_da_composicao(qtd_hospedes: int, composicao: str = "") -> list[str]:
+    """Arrumação do HITS (o <select> da categoria expandida) que corresponde
+    à composição da reserva B2B, em ordem de preferência. Pedido do usuário
+    em 2026-12-03: a arrumação segue a composição do voucher (1 hóspede =
+    SINGLE, como o "SGL" da observação), não a 1ª opção da lista.
+
+    Opções vistas ao vivo no Xanxerê: SINGLE, CASAL, CASAL+1, CASAL+2, TWIN,
+    TRIPLO SOLTEIRO (a grafia varia: "casal", "CASAL")."""
+    twin = bool(re.search(r"\bTWIN\b|SOLTEIRO", sem_acento(composicao).upper()))
+    if qtd_hospedes <= 1:
+        return ["SINGLE"]
+    if qtd_hospedes == 2:
+        return ["TWIN"] if twin else ["CASAL"]
+    if qtd_hospedes == 3:
+        return ["TRIPLO SOLTEIRO"] if twin else ["CASAL+1", "TRIPLO SOLTEIRO"]
+    if qtd_hospedes == 4:
+        return ["CASAL+2"]
+    return []
+
+
+def escolher_opcao_arrumacao(opcoes: list[str], desejadas: list[str]) -> int:
+    """Índice da 1ª opção de `opcoes` que bate com `desejadas` (na ordem de
+    preferência; ignora maiúsculas, acentos e espaços). Sem nenhuma, levanta
+    ErroTemporario — antes de confirmar a tarifa, nada foi gravado."""
+    def chave(texto: str) -> str:
+        return re.sub(r"\s+", "", sem_acento(texto).upper())
+
+    chaves = [chave(o) for o in opcoes]
+    for desejada in desejadas:
+        if chave(desejada) in chaves:
+            return chaves.index(chave(desejada))
+    disponiveis = ", ".join(o.strip() for o in opcoes if o.strip()) or "nenhuma"
+    raise ErroTemporario(
+        f"Arrumação {' ou '.join(desejadas) or '(sem regra)'} não existe nesta categoria "
+        f"(opções: {disponiveis}) — reserva não criada, escolha a arrumação manualmente."
+    )
+
+
 # ------------------------------------------------------------- ocupação
 
 IDADE_SEM_CAMA = 5   # criança abaixo disso não conta como cama (2026-11-26)

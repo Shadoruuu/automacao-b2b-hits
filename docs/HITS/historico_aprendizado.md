@@ -113,3 +113,9 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - Conferido por leitura: as duas Confirmadas, CALX, valores do voucher.
 - Tudo automático, zero intervenções. Uma leitura de conferência depois falhou uma vez com tempo esgotado ao preencher a busca de hotel e passou na repetição.
 - Marcar como lido automatizado: só com status `concluida`; validado ao vivo nos dois e-mails (a pasta ficou sem não lidos).
+
+## 2026-12-03 — Arrumação segue a composição do B2B (pedido do usuário)
+- Antes o robô escolhia sempre a 1ª opção do `<select>` de Arrumação (CASAL na Luxo Casal), mesmo com 1 hóspede ("SGL" na observação).
+- Opções lidas ao vivo no Xanxerê (variam por categoria): SINGLE, CASAL/casal, CASAL+1, CASAL+2, TWIN, TRIPLO SOLTEIRO.
+- Regra nova (só B2B, via `dados["arrumacao"]` do adaptador): 1 hóspede → SINGLE; 2 → CASAL ou TWIN (composição do voucher); 3 → CASAL+1 ou TRIPLO SOLTEIRO (twin: só TRIPLO SOLTEIRO); 4 → CASAL+2. Sem a opção na categoria, para antes de confirmar a tarifa (nada gravado). Outros fluxos mantêm o comportamento antigo.
+- Conferido ao vivo sem gravar (tarifa não confirmada): 1 hóspede → CALX/SINGLE; 2 casal → CALX/CASAL; 3 → CA+1/CASAL+1.

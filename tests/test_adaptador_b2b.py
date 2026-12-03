@@ -20,6 +20,7 @@ def test_voucher_completo_vira_reserva_gravavel(voucher_extraido):
     assert (dados["data_entrada"], dados["data_saida"]) == ("07/12/2026", "10/12/2026")
     assert dados["qtd_hospedes"] == "1"
     assert dados["tipo_quarto"] == "CASAL"
+    assert dados["arrumacao"] == ["SINGLE"]  # 1 hóspede: arrumação SINGLE
     assert dados["valor"] == "585,00"
     assert dados["email_hospede"] == "reservas@agenciaexemplo.com.br"
     assert dados["empresa_cnpj"] == "11222333000181"       # CV: CNPJ da agência

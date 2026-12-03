@@ -162,3 +162,35 @@ class TestCategoriaVendida:
     ])
     def test_nivel_da_categoria_vendida(self, texto, nivel):
         assert regras.nivel_da_categoria_vendida(texto) == nivel
+
+
+class TestArrumacao:
+    # Opções vistas ao vivo no Xanxerê em 2026-12-03.
+    CALX = ["", "CASAL", "CASAL+1", "SINGLE"]
+    CA2 = ["", "casal", "CASAL+1", "CASAL+2", "SINGLE", "TRIPLO SOLTEIRO", "TWIN"]
+    TWLX = ["", "SINGLE", "TWIN"]
+
+    @pytest.mark.parametrize("qtd, composicao, esperado", [
+        (1, "CASAL", ["SINGLE"]),
+        (2, "CASAL", ["CASAL"]),
+        (2, "TWIN", ["TWIN"]),
+        (3, "CASAL", ["CASAL+1", "TRIPLO SOLTEIRO"]),
+        (3, "TWIN", ["TRIPLO SOLTEIRO"]),
+        (4, "", ["CASAL+2"]),
+    ])
+    def test_composicao_vira_arrumacao(self, qtd, composicao, esperado):
+        assert regras.arrumacoes_da_composicao(qtd, composicao) == esperado
+
+    def test_um_hospede_em_casal_luxo_fica_single(self):
+        assert self.CALX[regras.escolher_opcao_arrumacao(self.CALX, ["SINGLE"])] == "SINGLE"
+
+    def test_grafia_e_espacos_nao_importam(self):
+        assert regras.escolher_opcao_arrumacao(self.CA2, ["CASAL"]) == 1
+        assert regras.escolher_opcao_arrumacao(self.CA2, ["CASAL +1"]) == 2
+
+    def test_preferencia_na_ordem(self):
+        assert self.CA2[regras.escolher_opcao_arrumacao(self.CA2, ["CASAL+1", "TRIPLO SOLTEIRO"])] == "CASAL+1"
+
+    def test_sem_opcao_para_antes_de_gravar(self):
+        with pytest.raises(ErroTemporario, match="CASAL"):
+            regras.escolher_opcao_arrumacao(self.TWLX, ["CASAL"])

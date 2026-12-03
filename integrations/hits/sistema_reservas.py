@@ -27,6 +27,7 @@ from .regras import (
     calcular_noites,
     distribuir_centavos_por_noite,
     escolher_categoria,
+    escolher_opcao_arrumacao,
     criancas_da_reserva,
     formatar_valor_brl,
     normalizar_espacos,
@@ -1212,7 +1213,16 @@ class SistemaReservas:
         # segurança (o real é um select nativo visível).
         select = self._pagina.locator("select:visible").last
         select.wait_for(state="visible", timeout=10000)
-        select.select_option(index=1, force=True)
+        desejadas = reserva.dados.get("arrumacao")
+        if desejadas:
+            # B2B: a arrumação segue a composição do voucher (2026-12-03).
+            opcoes = select.locator("option").all_inner_texts()
+            indice_opcao = escolher_opcao_arrumacao(opcoes, list(desejadas))
+            select.select_option(index=indice_opcao, force=True)
+            self._registrar_verificacao("arrumacao", desejadas[0], opcoes[indice_opcao].strip())
+            log.info("Arrumação: %s.", opcoes[indice_opcao].strip())
+        else:
+            select.select_option(index=1, force=True)
         botao_confirmar = self._pagina.locator(cfg["botao_confirmar_tarifa"]).first
         botao_confirmar.wait_for(state="visible", timeout=10000)
         botao_confirmar.click()
