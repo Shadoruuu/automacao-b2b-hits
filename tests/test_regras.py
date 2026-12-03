@@ -194,3 +194,42 @@ class TestArrumacao:
     def test_sem_opcao_para_antes_de_gravar(self):
         with pytest.raises(ErroTemporario, match="CASAL"):
             regras.escolher_opcao_arrumacao(self.TWLX, ["CASAL"])
+
+
+class TestConferenciaLinhaLista:
+    # Linha real lida ao vivo em 2026-12-03 (nomes trocados).
+    LINHA = {"Ações": "mode_edit", "Check-in": "08/12/26 14:00", "Check-out": "11/12/26 12:00",
+             "Voucher": "700001", "Status": "Confirmada", "Hóspede": "FULANO", "Adt./Cr.": r"1\0",
+             "Apartamento": "0312", "Categoria de apartamento": "CALX", "Valor": "$675,00"}
+    DADOS = {"data_entrada": "08/12/2026", "data_saida": "11/12/2026", "qtd_hospedes": "1", "valor": "675,00"}
+
+    def test_tudo_certo(self):
+        r = regras.conferir_linha_lista(self.LINHA, self.DADOS, "CALX")
+        assert {c: st for c, (_, _, st) in r.items()} == {
+            "check_in": "correto", "check_out": "correto", "status": "correto",
+            "hospedes": "correto", "valor": "correto", "categoria": "correto"}
+
+    def test_divergencias(self):
+        linha = {**self.LINHA, "Check-out": "12/12/26 12:00", "Valor": "$705,00", "Adt./Cr.": r"2\0",
+                 "Status": "Cancelada"}
+        r = regras.conferir_linha_lista(linha, self.DADOS)
+        assert [c for c, (_, _, st) in r.items() if st == "divergente"] == [
+            "check_out", "status", "hospedes", "valor"]
+        assert "categoria" not in r   # sem código da categoria, não compara
+
+    def test_criancas_contam_no_total(self):
+        r = regras.conferir_linha_lista({**self.LINHA, "Adt./Cr.": r"2\1"}, {**self.DADOS, "qtd_hospedes": "3"})
+        assert r["hospedes"][2] == "correto"
+
+    def test_coluna_ausente_e_divergente(self):
+        linha = {k: v for k, v in self.LINHA.items() if k != "Valor"}
+        assert regras.conferir_linha_lista(linha, self.DADOS)["valor"][2] == "divergente"
+
+
+class TestArrumacaoConfere:
+    def test_ignora_maiuscula_e_espaco(self):
+        assert regras.arrumacao_confere("casal + 1", ["CASAL+1", "TRIPLO SOLTEIRO"])
+
+    def test_diferente_ou_vazia(self):
+        assert not regras.arrumacao_confere("CASAL", ["SINGLE"])
+        assert not regras.arrumacao_confere("", ["SINGLE"])

@@ -3,7 +3,9 @@
 Modos (exatamente um):
   --simular                 não abre o HITS: mostra o que seria gravado e o que bloqueia
   --verificar-duplicidade   abre o HITS (janela visível) e só pesquisa o localizador
-  --criar --confirmo-escrita  cria e corrige a reserva no HITS
+  --criar --confirmo-escrita  numa só sessão do navegador: duplicidade →
+                            inserção → correção → conferência final (relê a
+                            reserva, compara com o voucher e edita o que sabe)
 
 Origem do voucher: --arquivo voucher.pdf [--assunto "..."] ou o Outlook
 (--pasta, --id-email, --nao-lido), com as mesmas regras do relatório.
@@ -20,6 +22,7 @@ import argparse
 import json
 import logging
 import sys
+import time
 
 from integrations.outlook.privacy import mascarar_email, mascarar_nome
 
@@ -44,6 +47,7 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
     Nunca recria: se o registro já tem voucher, só retoma a correção; depois
     do clique de confirmação, erro vira "incerta" e exige conferência.
     """
+    tempos: dict[str, float] = {}
     tentativas = config.TENTATIVAS if tentativas is None else tentativas
     espera_s = config.ESPERA_INICIAL_SEGUNDOS if espera_s is None else espera_s
     localizador = reserva.localizador_canal()
@@ -71,6 +75,7 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
         voucher = anterior["voucher"]
         log.info("Retomando a correção do voucher %s (sem recriar).", voucher)
     else:
+        inicio = time.perf_counter()
         try:
             voucher = com_retry(tentativas, espera_s)(sistema.criar_reserva)(reserva)
         except ErroDuplicado as erro:
@@ -89,17 +94,40 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
         registro.registrar(localizador, "criada", "Reserva criada; correção em seguida.",
                            hotel=hotel, voucher=voucher, dados=_dados_sem_auditoria(reserva))
         log.info("Reserva criada: voucher %s.", voucher)
+        tempos["duplicidade+inserção"] = time.perf_counter() - inicio
 
+    inicio = time.perf_counter()
     try:
+        # A aba fica aberta: a conferência segue na mesma reserva, sem pesquisar de novo.
         com_retry(tentativas, espera_s)(sistema.corrigir_reserva)(
             voucher, reserva, sistema.usou_fallback_luxo, sistema.motivo_fallback, sistema.usou_fallback_twin,
+            fechar_aba=False,
         )
     except (ErroTemporario, ErroSistema, ErroValidacao) as erro:
         registro.registrar(localizador, "correcao_pendente", f"Correção falhou: {erro}", voucher=voucher)
         raise
-    divergentes = [c for c, (_, _, st) in sistema.obter_verificacao().items() if st == "divergente"]
-    detalhe = "Concluída." + (f" Conferir campos divergentes: {divergentes}" if divergentes else "")
-    registro.registrar(localizador, "concluida", detalhe, voucher=voucher)
+    tempos["correção"] = time.perf_counter() - inicio
+
+    inicio = time.perf_counter()
+    try:
+        conferencia = com_retry(tentativas, espera_s)(sistema.conferir_reserva)(voucher, reserva)
+    except (ErroTemporario, ErroSistema, ErroValidacao) as erro:
+        registro.registrar(localizador, "conferir", f"Criada e corrigida, mas a conferência falhou: {erro}",
+                           voucher=voucher)
+        raise
+    tempos["conferência"] = time.perf_counter() - inicio
+    log.info("Tempos: %s.", ", ".join(f"{etapa} {s:.0f} s" for etapa, s in tempos.items()))
+
+    # A conferência relê o que ficou gravado: vale mais que a verificação feita durante o preenchimento.
+    verificacao = {**sistema.obter_verificacao(), **conferencia}
+    divergentes = sorted(c for c, (_, _, st) in verificacao.items() if st == "divergente")
+    corrigidos = sorted(c for c, (_, _, st) in conferencia.items() if st == "corrigido")
+    extra = f" Corrigido na conferência: {corrigidos}." if corrigidos else ""
+    if divergentes:
+        registro.registrar(localizador, "conferir",
+                           f"Conferência: divergente em {divergentes} — editar no HITS.{extra}", voucher=voucher)
+        return "conferir"
+    registro.registrar(localizador, "concluida", f"Concluída e conferida.{extra}", voucher=voucher)
     return "concluida"
 
 
@@ -247,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
     from .sistema_reservas import SistemaReservas
 
     reserva = resultado.reserva
+    inicio_sessao = time.perf_counter()
     with SistemaReservas() as sistema:
         if args.verificar_duplicidade:
             try:
@@ -277,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
         final = situacao.obter(reserva.localizador_canal())
         situacao.fechar()
         print(f"Resultado: {status} — voucher {final.get('voucher')} — {final.get('detalhe')}")
+        print(f"Tempo total da sessão: {time.perf_counter() - inicio_sessao:.0f} s")
         if not args.manter_nao_lido:
             marcar_email_se_concluida(status, id_email_origem)
         return SAIDA_OK

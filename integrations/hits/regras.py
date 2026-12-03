@@ -226,6 +226,62 @@ def escolher_opcao_arrumacao(opcoes: list[str], desejadas: list[str]) -> int:
     )
 
 
+def arrumacao_confere(atual: str, desejadas: list[str]) -> bool:
+    """A arrumação gravada é uma das aceitas pela composição do voucher?"""
+    def chave(texto: str) -> str:
+        return re.sub(r"\s+", "", sem_acento(texto or "").upper())
+
+    return bool(atual and atual.strip()) and chave(atual) in {chave(d) for d in desejadas}
+
+
+# --------------------------------------------------- conferência final
+
+def _data_curta(data: str) -> str:
+    """'08/12/2026' ou '08/12/26 14:00' -> '08/12/26'."""
+    achado = re.search(r"(\d{2})/(\d{2})/(\d{2,4})", data or "")
+    if not achado:
+        return (data or "").strip()
+    dia, mes, ano = achado.groups()
+    return f"{dia}/{mes}/{ano[-2:]}"
+
+
+def conferir_linha_lista(linha: dict[str, str], dados: dict,
+                         categoria_codigo: str = "") -> dict[str, tuple[str, str, str]]:
+    """Compara a linha da reserva na lista do HITS (cabeçalho -> texto da
+    célula) com os dados do voucher. Devolve campo -> (esperado, gravado,
+    "correto"|"divergente"). Coluna ausente conta como divergente: a
+    conferência não pode dar por certo o que não leu."""
+    def item(esperado: str, coluna: str, normalizar, igual=None):
+        bruto = linha.get(coluna)
+        if bruto is None:
+            return (esperado, "(coluna não lida)", "divergente")
+        obtido = normalizar(bruto)
+        ok = igual(esperado, obtido) if igual else normalizar(esperado) == obtido
+        return (esperado, obtido, "correto" if ok else "divergente")
+
+    def valor_igual(esperado: str, obtido: str) -> bool:
+        try:
+            return abs(valor_texto_para_float(esperado) - valor_texto_para_float(obtido)) < 0.01
+        except ValueError:
+            return False
+
+    def hospedes(texto: str) -> str:
+        return str(sum(int(n) for n in re.findall(r"\d+", texto or ""))) if re.search(r"\d", texto or "") else ""
+
+    resultado = {
+        "check_in": item(dados.get("data_entrada", ""), "Check-in", _data_curta),
+        "check_out": item(dados.get("data_saida", ""), "Check-out", _data_curta),
+        "status": item("Confirmada", "Status", lambda t: (t or "").strip()),
+        "hospedes": item(str(dados.get("qtd_hospedes", "")), "Adt./Cr.", hospedes,
+                         lambda e, o: (e or "").strip() == o),
+        "valor": item(dados.get("valor", ""), "Valor", lambda t: re.sub(r"[^\d.,]", "", t or ""), valor_igual),
+    }
+    if categoria_codigo:
+        resultado["categoria"] = item(categoria_codigo, "Categoria de apartamento",
+                                      lambda t: (t or "").strip().upper())
+    return resultado
+
+
 # ------------------------------------------------------------- ocupação
 
 IDADE_SEM_CAMA = 5   # criança abaixo disso não conta como cama (2026-11-26)

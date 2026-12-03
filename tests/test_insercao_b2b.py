@@ -14,7 +14,13 @@ HOTEIS = [{"nome": "Tri Hotel Smart Chapecó"}]
 class RoboFalso:
     """Imita SistemaReservas: registra chamadas e falha quando mandado."""
 
-    def __init__(self, falhas_criar=(), falhas_corrigir=(), disparou_confirmacao=False):
+    def __init__(self, falhas_criar=(), falhas_corrigir=(), disparou_confirmacao=False,
+                 conferencia=None, falhas_conferir=()):
+        self.conferencia = conferencia if conferencia is not None else {
+            "valor": ("585,00", "585,00", "correto"), "arrumacao": ("SINGLE", "SINGLE", "correto")}
+        self.falhas_conferir = list(falhas_conferir)
+        self.conferidas = []
+        self.fechar_aba = []
         self.falhas_criar = list(falhas_criar)
         self.falhas_corrigir = list(falhas_corrigir)
         self._confirmacao_criacao_disparada = disparou_confirmacao
@@ -30,10 +36,17 @@ class RoboFalso:
         self.criadas += 1
         return "761900"
 
-    def corrigir_reserva(self, voucher, reserva, *_args):
+    def corrigir_reserva(self, voucher, reserva, *_args, fechar_aba=True):
         self.correcoes.append(voucher)
+        self.fechar_aba.append(fechar_aba)
         if self.falhas_corrigir:
             raise self.falhas_corrigir.pop(0)
+
+    def conferir_reserva(self, voucher, reserva):
+        self.conferidas.append(voucher)
+        if self.falhas_conferir:
+            raise self.falhas_conferir.pop(0)
+        return self.conferencia
 
     def obter_verificacao(self):
         return {"valor": ("585,00", "585,00", "correto")}
@@ -148,3 +161,36 @@ class TestMarcarEmailLido:
         def quebra(_id):
             raise RuntimeError("Outlook fechado")
         assert marcar_email_se_concluida("concluida", "ID1", quebra) is False
+
+
+class TestConferenciaFinal:
+    def test_confere_na_mesma_reserva_aberta(self, reserva, registro):
+        robo = RoboFalso()
+        assert inserir(reserva, robo, registro, espera_s=0) == "concluida"
+        assert robo.conferidas == ["761900"] and robo.fechar_aba == [False]
+        assert "conferida" in registro.obter("99887766")["detalhe"]
+
+    def test_corrigido_na_conferencia_conclui_e_registra(self, reserva, registro):
+        robo = RoboFalso(conferencia={"arrumacao": ("SINGLE", "SINGLE", "corrigido")})
+        assert inserir(reserva, robo, registro, espera_s=0) == "concluida"
+        assert "arrumacao" in registro.obter("99887766")["detalhe"]
+
+    def test_divergencia_sem_edicao_fica_para_conferir(self, reserva, registro):
+        robo = RoboFalso(conferencia={"check_in": ("08/12/2026", "09/12/26", "divergente")})
+        assert inserir(reserva, robo, registro, espera_s=0) == "conferir"
+        situacao = registro.obter("99887766")
+        assert situacao["status"] == "conferir" and "check_in" in situacao["detalhe"]
+
+    def test_conferencia_vale_mais_que_a_verificacao_do_preenchimento(self, reserva, registro):
+        robo = RoboFalso(conferencia={"valor": ("585,00", "585,00", "correto")})
+        robo.obter_verificacao = lambda: {"valor": ("585,00", "0,00", "divergente")}
+        assert inserir(reserva, robo, registro, espera_s=0) == "concluida"
+
+    def test_falha_na_conferencia_nao_recria_nem_retoma(self, reserva, registro):
+        robo = RoboFalso(falhas_conferir=[ErroSistema("lista mudou")])
+        with pytest.raises(ErroSistema):
+            inserir(reserva, robo, registro, tentativas=1, espera_s=0)
+        assert registro.obter("99887766")["status"] == "conferir"
+        outro = RoboFalso()
+        assert inserir(reserva, outro, registro, espera_s=0) == "conferir"
+        assert outro.criadas == 0 and outro.correcoes == []

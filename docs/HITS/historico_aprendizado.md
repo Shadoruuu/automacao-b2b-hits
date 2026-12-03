@@ -130,3 +130,12 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - Mudança: sem hotel escolhido na página, vai direto à escolha de hotel; se o hotel pedido já está aberto, não troca; modal limitado a 2 tentativas; esperas fixas do menu → lista de reservas de 5,5 s para 1,8 s (o clique por texto já repete até o item aparecer).
 - Resultado até o fim da pesquisa de duplicidade: 53 s → 24 s. Troca entre hotéis na mesma sessão ~3 s; mesmo hotel 0 s.
 - Ainda dá para ganhar: a pesquisa de duplicidade tem ~5,8 s de esperas fixas (parte delas é a dupla leitura do contador, que evita falso positivo) e o navegador baixa os 3,5 MB a cada execução (contexto novo, sem cache).
+
+## 2026-12-03 — Sessão única: duplicidade → inserção → conferência (pedido do usuário)
+- Medição antes (voucher 763782, Smart Caxias, 3 noites): verificar 27,6 s + inserir 66,4 s + conferir 28,8 s ≈ 2 min 03 s, cada etapa abrindo o próprio navegador (login, hotel e busca repetidos) e a duplicidade pesquisada duas vezes.
+- Agora `--criar` faz tudo no mesmo navegador: duplicidade → criação → correção (diária, taxa, observação, gestor, anexo) → conferência final na reserva que continua aberta (`corrigir_reserva(fechar_aba=False)` → `conferir_reserva`). Não precisa rodar `--verificar-duplicidade` antes.
+- A conferência relê o gravado e compara com o voucher: observação (cartão), anexo do PDF (janela Anexos, fecha com `#btn_cancel_attachment`), arrumação (lápis da governança) e, na linha da lista (cabeçalho → célula, 16 colunas lidas ao vivo), check-in, check-out, status Confirmada, adultos+crianças, valor e código da categoria.
+- Corrige sozinha o que tem caminho de edição conhecido: arrumação (troca e relê) e anexo ausente (anexa de novo). O resto que divergir vira status `conferir` no registro (não é retomado, e-mail fica não lido).
+- A conferência vale mais que a verificação feita durante o preenchimento (relê o que ficou gravado).
+- Validado ao vivo só a leitura, na 763782 (tudo correto, 32,7 s com navegador próprio). O caminho na mesma sessão e a correção automática de arrumação dentro do robô ainda não rodaram ao vivo: falta a próxima inserção real.
+- O log termina com os tempos por etapa e o tempo total da sessão.

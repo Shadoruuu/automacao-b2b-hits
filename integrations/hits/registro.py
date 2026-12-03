@@ -4,7 +4,9 @@ Serve para nunca recriar uma reserva: o voucher é gravado aqui assim que a
 reserva existe, e uma nova execução do mesmo localizador só retoma a
 correção. Estados:
   criada             voucher existe; correção ainda não rodou/terminou
-  concluida          criada e corrigida (diária, observação, gestor, anexo)
+  concluida          criada, corrigida e conferida campo a campo no HITS
+  conferir           criada, mas a conferência final achou divergência que o
+                     robô não sabe editar (ou falhou) — conferir à mão
   correcao_pendente  criada, mas a correção falhou — retomar pelo voucher
   incerta            a criação foi disparada e o resultado não se confirmou
   duplicada          o HITS já tinha o localizador
@@ -21,7 +23,7 @@ from pathlib import Path
 from . import config
 
 RETOMAR_CORRECAO = ("criada", "correcao_pendente")
-NAO_TOCAR = ("concluida", "incerta", "duplicada")
+NAO_TOCAR = ("concluida", "conferir", "incerta", "duplicada")
 
 
 class Registro:

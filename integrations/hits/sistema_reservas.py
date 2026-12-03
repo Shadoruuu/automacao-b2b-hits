@@ -27,6 +27,8 @@ from .regras import (
     calcular_noites,
     distribuir_centavos_por_noite,
     escolher_categoria,
+    arrumacao_confere,
+    conferir_linha_lista,
     escolher_opcao_arrumacao,
     criancas_da_reserva,
     formatar_valor_brl,
@@ -106,6 +108,8 @@ class SistemaReservas:
         self.aviso_criancas: str | None = None
         self.categoria_usada: str | None = None
         self.categoria_hits: str | None = None
+        self.categoria_codigo: str | None = None   # ex.: CALX (coluna da lista)
+        self._observacao_gravada: str | None = None
         self.valor_diaria: str | None = None
         # campo -> (valor_email, valor_sistema, "correto"|"divergente"|"nao_aplicavel")
         self._verificacao: dict[str, tuple[str, str, str]] = {}
@@ -179,6 +183,8 @@ class SistemaReservas:
         self.motivo_fallback = None
         self.usou_fallback_twin = False
         self.categoria_usada = None
+        self.categoria_codigo = None
+        self._observacao_gravada = None
         self.valor_diaria = None
         self.aviso_criancas = None
         # Depois que o HITS recebe a confirmação do apartamento, a reserva
@@ -270,6 +276,7 @@ class SistemaReservas:
         motivo: str | None = None,
         usou_fallback_twin: bool = False,
         com_valor: bool = True,
+        fechar_aba: bool = True,
     ) -> None:
         """Localiza o voucher já criado e aplica o valor de diária + a
         Observação padrão + Gestor de Canal. Não recria a reserva — se
@@ -318,11 +325,12 @@ class SistemaReservas:
                                     f"'{reserva.canal_vendas()}' no Gestor de Canal e clique em Seguir."))
             self._etapa("anexo_pdf", self._anexar_pdf_b2b_se_disponivel, reserva,
                         orientacao="Anexe o PDF do voucher (pasta data/vouchers) e clique em Seguir.")
-            try:
-                self._fechar_aba()
-            except Exception:
-                # Fechar a aba é só arrumação — a correção já foi salva.
-                log.warning("Não consegui fechar a aba ao final da correção.")
+            if fechar_aba:  # False: a conferência segue na mesma reserva aberta
+                try:
+                    self._fechar_aba()
+                except Exception:
+                    # Fechar a aba é só arrumação — a correção já foi salva.
+                    log.warning("Não consegui fechar a aba ao final da correção.")
         except (ErroTemporario, ErroSistema, ErroValidacao):
             self.capturar_tela(reserva)
             raise
@@ -436,6 +444,155 @@ class SistemaReservas:
         """Resultado da conferência acumulada durante criar_reserva/
         corrigir_reserva: campo -> (valor_email, valor_sistema, status)."""
         return dict(self._verificacao)
+
+    # ------------------------- conferência final ------------------------
+    def conferir_reserva(self, voucher: str, reserva: Reserva) -> dict[str, tuple[str, str, str]]:
+        """Última etapa da sessão única (duplicidade → inserção → conferência):
+        lê de volta o que ficou gravado e compara com o voucher. Corrige
+        sozinho o que tem caminho de edição conhecido — arrumação (lápis da
+        governança) e anexo do PDF. Devolve campo -> (esperado, gravado,
+        "correto"|"corrigido"|"divergente"|"nao_aplicavel").
+
+        Com a reserva ainda aberta (logo depois de corrigir_reserva com
+        fechar_aba=False) não faz login, troca de hotel nem pesquisa."""
+        from playwright.sync_api import Error as ErroPlaywright
+
+        resultado: dict[str, tuple[str, str, str]] = {}
+        try:
+            if not re.search(rf"reservations/{re.escape(voucher)}/edit", self._pagina.url or ""):
+                hotel = self._hotel_hits(reserva.dados.get("hotel", "")) if self._multi_propriedade else ""
+                self._abrir_reserva_conferida(voucher, hotel)
+            resultado["observacao"] = self._conferir_observacao()
+            if self._pdf_b2b_disponivel(reserva):
+                resultado["anexo_pdf"] = self._conferir_anexo(reserva)
+            if reserva.dados.get("arrumacao"):
+                resultado["arrumacao"] = self._conferir_arrumacao(list(reserva.dados["arrumacao"]))
+            resultado.update(conferir_linha_lista(
+                self._ler_linha_lista(voucher), reserva.dados, self.categoria_codigo or ""))
+            self._fechar_aba_se_existir()
+        except (ErroTemporario, ErroSistema, ErroValidacao):
+            self.capturar_tela(reserva, invalidar_sessao=False)
+            raise
+        except ErroPlaywright as erro:  # inclui TimeoutError
+            self.capturar_tela(reserva, invalidar_sessao=False)
+            raise ErroTemporario(f"Falha do navegador na conferência: {erro}") from erro
+        for campo, (esperado, gravado, status) in resultado.items():
+            nivel = logging.WARNING if status == "divergente" else logging.INFO
+            log.log(nivel, "Conferência %-11s %-10s voucher=%r HITS=%r", campo, status,
+                    esperado.replace("\n", " / "), gravado.replace("\n", " / "))
+        return resultado
+
+    @staticmethod
+    def _pdf_b2b_disponivel(reserva: Reserva) -> bool:
+        try:
+            return reserva.arquivo_pdf_b2b() is not None
+        except (OSError, ValueError):
+            return False
+
+    def _conferir_observacao(self) -> tuple[str, str, str]:
+        esperado = self._observacao_gravada
+        if not esperado:
+            # Retomada em outra execução: o texto não foi montado nesta sessão.
+            return ("", "", "nao_aplicavel")
+        cfg = config.SELETORES["observacoes"]
+        alvo = normalizar_espacos(esperado)
+        textos: list[str] = []
+        for _ in range(10):  # os cartões carregam depois do cabeçalho
+            textos = self._pagina.locator(f"{cfg['cartao']} {cfg['cartao_texto']}").all_inner_texts()
+            if any(alvo in normalizar_espacos(t) for t in textos):
+                return (esperado, esperado, "correto")
+            self._pagina.wait_for_timeout(500)
+        return (esperado, " | ".join(textos)[:300] or "(sem observação)", "divergente")
+
+    def _conferir_anexo(self, reserva: Reserva) -> tuple[str, str, str]:
+        nome = self._nome_upload_pdf(reserva.localizador_canal())
+        if self._anexo_presente(nome):
+            return (nome, nome, "correto")
+        log.warning("O PDF do voucher não está nos anexos da reserva: anexando de novo.")
+        self._anexar_pdf_b2b_se_disponivel(reserva)
+        self._fechar_janela_anexos()
+        ok = self._anexo_presente(nome)
+        return (nome, nome if ok else "(ausente)", "corrigido" if ok else "divergente")
+
+    def _anexo_presente(self, nome: str) -> bool:
+        self._pagina.click(config.SELETORES["anexos_reserva"]["botao_abrir"])
+        presente = False
+        for _ in range(10):
+            if nome in self._pagina.locator("body").inner_text():
+                presente = True
+                break
+            self._pagina.wait_for_timeout(300)
+        self._fechar_janela_anexos()
+        return presente
+
+    def _fechar_janela_anexos(self) -> None:
+        botao = config.SELETORES["anexos_reserva"]["botao_fechar"]
+        if self._visivel(botao, timeout=1000):
+            self._pagina.click(botao)
+            self._pagina.wait_for_timeout(500)
+
+    def _conferir_arrumacao(self, desejadas: list[str]) -> tuple[str, str, str]:
+        """Caminho indicado pelo usuário em 2026-12-03: "Observação de
+        governança e do apartamento" → Ações → lápis."""
+        cfg = config.SELETORES["conferencia"]
+        select = self._abrir_modal_arrumacao()
+        atual = self._opcao_selecionada(select)
+        if arrumacao_confere(atual, desejadas):
+            self._pagina.click(cfg["cancelar_arrumacao"])
+            self._pagina.wait_for_timeout(500)
+            return (desejadas[0], atual, "correto")
+        opcoes = select.locator("option").all_inner_texts()
+        try:
+            indice = escolher_opcao_arrumacao(opcoes, desejadas)
+        except ErroTemporario:
+            self._pagina.click(cfg["cancelar_arrumacao"])
+            return (desejadas[0], f"{atual} (sem {'/'.join(desejadas)} nesta categoria)", "divergente")
+        log.warning("Arrumação gravada %r, o voucher pede %s: corrigindo para %s.",
+                    atual, "/".join(desejadas), opcoes[indice].strip())
+        select.select_option(index=indice)
+        self._pagina.wait_for_timeout(300)
+        self._pagina.click(cfg["salvar_arrumacao"])
+        self._pagina.locator(cfg["salvar_arrumacao"]).wait_for(state="hidden", timeout=15000)
+        self._pagina.wait_for_timeout(1500)
+        depois = self._opcao_selecionada(self._abrir_modal_arrumacao())  # relê o que ficou gravado
+        self._pagina.click(cfg["cancelar_arrumacao"])
+        self._pagina.wait_for_timeout(500)
+        return (desejadas[0], depois, "corrigido" if arrumacao_confere(depois, desejadas) else "divergente")
+
+    def _abrir_modal_arrumacao(self):
+        cfg = config.SELETORES["conferencia"]
+        lapis = self._pagina.locator(cfg["lapis_arrumacao"]).first
+        if not lapis.is_visible():  # o botão de quartos alterna: só clica se recolhido
+            self._pagina.click(cfg["botao_quartos"])
+            lapis.wait_for(state="visible", timeout=10000)
+        lapis.click()
+        select = self._pagina.locator(cfg["select_arrumacao"]).first
+        select.wait_for(state="visible", timeout=10000)
+        self._pagina.wait_for_timeout(500)  # o modal preenche o select logo depois de abrir
+        return select
+
+    @staticmethod
+    def _opcao_selecionada(select) -> str:
+        return (select.evaluate("e => (e.options[e.selectedIndex] || {}).text || ''") or "").strip()
+
+    def _ler_linha_lista(self, voucher: str) -> dict[str, str]:
+        """Fecha a edição (sem gravar nada) e lê a linha da reserva na lista:
+        cabeçalho da coluna -> texto da célula."""
+        cfg = config.SELETORES["conferencia"]
+        self._pagina.click(cfg["fechar_edicao"])
+        linha = self._pagina.locator(cfg["linha_lista"].format(voucher=voucher)).locator(
+            "xpath=ancestor::div[contains(@class,'ui-grid-row')]").first
+        try:
+            linha.wait_for(state="visible", timeout=5000)
+        except Exception:  # noqa: BLE001 — a lista por trás pode estar com outro filtro
+            self._abrir_voucher_na_sessao(voucher)
+            self._pagina.click(cfg["fechar_edicao"])
+            linha.wait_for(state="visible", timeout=15000)
+        cabecalhos = [c.strip() for c in self._pagina.locator(".ui-grid-header-cell").all_inner_texts()]
+        celulas = [c.strip() for c in linha.locator(".ui-grid-cell").all_inner_texts()]
+        if len(cabecalhos) != len(celulas):
+            raise ErroSistema(f"A lista do HITS mudou: {len(cabecalhos)} colunas e {len(celulas)} células.")
+        return dict(zip(cabecalhos, celulas))
 
     # ------------------------ fluxo de alteração -------------------------
     def alterar_reserva(
@@ -1217,6 +1374,7 @@ class SistemaReservas:
         # Na Observação vai o rótulo no padrão da equipe ("CASAL STD"); o nome
         # da categoria no HITS fica em categoria_hits (registro/planilha).
         self.categoria_hits = linhas[1] if len(linhas) > 1 else linhas[0]
+        self.categoria_codigo = linhas[0]
         self.categoria_usada = rotulo
 
         bloco = blocos.nth(indice)
@@ -1395,6 +1553,12 @@ class SistemaReservas:
         self._alternar_taxas_hospedagem()
         raise ErroSistema("A taxa de estacionamento não saiu como esperado; confira as Taxas da reserva.")
 
+    @staticmethod
+    def _nome_upload_pdf(localizador: str) -> str:
+        """Nome determinístico do PDF anexado (idempotência e conferência)."""
+        prefixo = re.sub(r"[^A-Za-z0-9_-]+", "_", localizador).strip("_") or "reserva"
+        return f"B2B_{prefixo}_voucher.pdf"[:120]
+
     def _anexar_pdf_b2b_se_disponivel(self, reserva: Reserva) -> None:
         """Anexa, pela função Anexos do HITS, o PDF original lido do Outlook B2B."""
         try:
@@ -1405,9 +1569,7 @@ class SistemaReservas:
             return
         caminho, _nome_original = arquivo
         localizador = reserva.localizador_canal()
-        prefixo = re.sub(r"[^A-Za-z0-9_-]+", "_", localizador).strip("_") or "reserva"
-        # Nome determinístico para a verificação de idempotência em retries.
-        nome_upload = f"B2B_{prefixo}_voucher.pdf"[:120]
+        nome_upload = self._nome_upload_pdf(localizador)
         cfg = config.SELETORES["anexos_reserva"]
         botao = self._pagina.locator(cfg["botao_abrir"])
         if not botao.count() or not botao.is_visible():
@@ -1684,11 +1846,18 @@ class SistemaReservas:
         ensaio ao vivo de 2026-11-10: logo após o clique ainda estava em
         #/reservations) — espera até 15 s e confere também o número do
         voucher em destaque no cabeçalho da reserva."""
-        from playwright.sync_api import TimeoutError as TimeoutPlaywright
-
         self._garantir_login()
         if self._multi_propriedade:
             self.trocar_unidade(hotel_hits)
+        self._abrir_voucher_na_sessao(voucher)
+
+    def _abrir_voucher_na_sessao(self, voucher: str) -> None:
+        """Na sessão já logada e no hotel certo: abre a reserva (se ainda não
+        estiver aberta) e confere que é ela."""
+        from playwright.sync_api import TimeoutError as TimeoutPlaywright
+
+        if re.search(rf"reservations/{re.escape(voucher)}/edit", self._pagina.url or ""):
+            return
         self._buscar_voucher(voucher)
         try:
             self._pagina.wait_for_url(re.compile(rf"reservations/{re.escape(voucher)}/edit"), timeout=15000)
@@ -1754,6 +1923,7 @@ class SistemaReservas:
             montar_casal=usou_fallback_twin,
         )
         log.info("Observação a gravar:\n%s", texto)
+        self._observacao_gravada = texto
         # Idempotente: corrigir_reserva roda com retry, e uma falha DEPOIS
         # daqui (Gestor de Canal, anexo) repetia a observação inteira. A linha
         # com o localizador identifica a observação já gravada por nós.

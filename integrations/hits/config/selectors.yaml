@@ -179,6 +179,20 @@ anexos_reserva:
   botao_abrir: "#btn_attachments_reservation"
   input_arquivo: "#input_file_attachment"
   botao_enviar: "#btn_send_attachment"
+  botao_fechar: "#btn_cancel_attachment"
+
+conferencia:
+  # Conferência final na reserva aberta (achados ao vivo em 2026-12-03).
+  # Arrumação: "Observação de governança e do apartamento" → Ações → lápis.
+  botao_quartos: "#btn_showRooms_0"
+  lapis_arrumacao: "[id^='btn_editTidyingNote_']"
+  # Há dois .modal-edit-tidying-note no DOM: só o visível serve.
+  select_arrumacao: ".modal-edit-tidying-note:visible #tidyingUpTasksInputGroup"
+  salvar_arrumacao: "#btn_save_tidyingNote"
+  cancelar_arrumacao: "#btn_cancel_tidyingNote"
+  # Fecha a edição sem gravar e volta à lista (NÃO cancela a reserva).
+  fechar_edicao: "#cancelReservation"
+  linha_lista: "#btn_more_{voucher}"
 
 taxa_estacionamento:
   # Só considerar itens cujo rótulo seja exatamente uma taxa/tarifa de
