@@ -294,7 +294,8 @@ class SistemaReservas:
         from playwright.sync_api import TimeoutError as TimeoutPlaywright
 
         try:
-            if not re.search(rf"reservations/{re.escape(voucher)}/edit", self._pagina.url):
+            ja_aberta = bool(re.search(rf"reservations/{re.escape(voucher)}/edit", self._pagina.url))
+            if not ja_aberta:
                 self._etapa("login", self._garantir_login, orientacao="Faça o login e clique em Seguir.")
                 self._confirmar_login_manual()
                 if self._multi_propriedade:
@@ -303,7 +304,9 @@ class SistemaReservas:
                                 orientacao=f"Selecione o hotel '{hotel}' e clique em Seguir.")
                 self._etapa("abrir_voucher", self._buscar_voucher, voucher,
                             orientacao=f"Abra a reserva {voucher} e clique em Seguir.")
-            self._fechar_modal_pagamento_se_aparecer()
+            # Logo depois da criação o modal "Pagamento" já foi fechado em
+            # criar_reserva: esperar 3 s por ele de novo era tempo morto.
+            self._fechar_modal_pagamento_se_aparecer(timeout=500 if ja_aberta else 3000)
             # com_valor=False (Coobrastur pelo e-mail, 2026-11-23): a reserva
             # fica com o valor zerado que nasce da criação; a equipe preenche
             # depois pelo voucher. A observação marca "VALOR A DEFINIR".
@@ -1262,6 +1265,12 @@ class SistemaReservas:
             cnpj = ""
         if not empresa_lida and not cnpj:
             return
+        # Medido ao vivo em 2026-12-03: ~1 s depois de abrir o formulário o
+        # HITS associa "Particular - Sem documento" e bloqueia o campo; o que
+        # for digitado antes disso é sobrescrito. Espera esse padrão chegar.
+        campo = self._pagina.locator(cfg["empresa_input"])
+        if campo.is_enabled() and not campo.input_value():
+            self._visivel(cfg["empresa_botao_limpar"], timeout=3000)
 
         if cnpj:
             escolhido = self._buscar_sugestao_empresa(
@@ -1290,40 +1299,45 @@ class SistemaReservas:
         Só considera li.auto-complete-item logo ABAIXO do campo, para não
         confundir com o seletor de hotel do cabeçalho (texto homônimo)."""
         cfg = config.SELETORES["contato"]
-        # Achado ao vivo em 2026-12-03: com a lista de sugestões aberta (busca
-        # anterior pelo CNPJ), o botão de limpar fica coberto e o clique
-        # esperava 15 s. Fecha a lista antes; se ainda assim não der, o fill
-        # substitui o texto do campo.
-        try:
-            self._pagina.keyboard.press("Escape")
-            self._pagina.click(cfg["empresa_botao_limpar"], timeout=3000)
-        except Exception:  # noqa: BLE001
-            log.info("Botão de limpar Empresa indisponível; substituindo o texto do campo.")
-        self._pagina.fill(cfg["empresa_input"], consulta)
-        candidatos = self._pagina.locator(cfg["empresa_sugestao_item"])
-        try:
-            candidatos.locator("visible=true").first.wait_for(state="visible", timeout=4000)
-        except Exception:  # noqa: BLE001 — sem sugestão nenhuma
+        campo = self._pagina.locator(cfg["empresa_input"])
+        self._pagina.keyboard.press("Escape")  # fecha sugestões de uma busca anterior
+        itens: list = []
+        # Medido ao vivo em 2026-12-03: logo depois de digitar aparecem itens
+        # li.auto-complete-item visíveis que NÃO estão sob o campo (lista velha
+        # em outro ponto da página). Esperar "qualquer item" desistia antes da
+        # resposta do HITS — o CNPJ falhava e caía na busca pelo nome. Só conta
+        # o que está sob o campo. Se o HITS sobrescrever o texto (associação
+        # padrão "Particular" chegando atrasada), libera e digita de novo.
+        for _ in range(3):
+            # O campo fica bloqueado enquanto há empresa associada; só então
+            # existe o botão de limpar (clicar nele sem precisar custava 3 s).
+            if not campo.is_enabled():
+                try:
+                    self._pagina.click(cfg["empresa_botao_limpar"], timeout=3000)
+                except Exception:  # noqa: BLE001
+                    log.info("Botão de limpar Empresa indisponível; substituindo o texto do campo.")
+            campo.fill(consulta, timeout=5000)
+            sobrescrito = False
+            for _ in range(20):  # até ~4 s, o prazo de antes
+                itens = self._sugestoes_sob_o_campo(cfg)
+                if itens:
+                    break
+                if campo.input_value() != consulta:
+                    sobrescrito = True
+                    break
+                self._pagina.wait_for_timeout(200)
+            if not sobrescrito:
+                break
+            log.info("O campo Empresa trocou o texto digitado (formulário carregando): digitando de novo.")
+        if not itens:
             return None
-        caixa = self._pagina.locator(cfg["empresa_input"]).bounding_box()
         melhor, melhor_pontuacao, melhor_rotulo = None, -1.0, ""
-        validos = 0
-        for i in range(candidatos.count()):
-            item = candidatos.nth(i)
+        validos = len(itens)
+        for item in itens:
             try:
-                if not item.is_visible():
-                    continue
-                box = item.bounding_box()
-                if not box or not caixa:
-                    continue
-                if (box["y"] < caixa["y"] + caixa["height"] - 1
-                        or box["x"] + box["width"] < caixa["x"] - 10
-                        or box["x"] > caixa["x"] + caixa["width"] + 200):
-                    continue
                 rotulo = item.locator(cfg["empresa_sugestao_rotulo"])
                 texto_rotulo = (rotulo.first.inner_text() if rotulo.count() else item.inner_text()).strip()
                 pontuacao = pontuar(texto_rotulo if usar_rotulo else item.inner_text())
-                validos += 1
                 if pontuacao > melhor_pontuacao:
                     melhor, melhor_pontuacao, melhor_rotulo = item, pontuacao, texto_rotulo
             except Exception:  # noqa: BLE001
@@ -1337,6 +1351,27 @@ class SistemaReservas:
             return None
         melhor.click()
         return melhor_rotulo
+
+    def _sugestoes_sob_o_campo(self, cfg: dict) -> list:
+        """Itens de sugestão visíveis logo ABAIXO do campo Empresa (não os do
+        seletor de hotel do cabeçalho nem listas velhas em outro ponto)."""
+        caixa = self._pagina.locator(cfg["empresa_input"]).bounding_box()
+        if not caixa:
+            return []
+        itens = []
+        for item in self._pagina.locator(cfg["empresa_sugestao_item"]).all():
+            try:
+                if not item.is_visible():
+                    continue
+                box = item.bounding_box()
+                if not box or (box["y"] < caixa["y"] + caixa["height"] - 1
+                               or box["x"] + box["width"] < caixa["x"] - 10
+                               or box["x"] > caixa["x"] + caixa["width"] + 200):
+                    continue
+                itens.append(item)
+            except Exception:  # noqa: BLE001 — item sumiu enquanto lia
+                continue
+        return itens
 
     def _preencher_busca_apartamento(self, reserva: Reserva) -> None:
         cfg = config.SELETORES["busca_apartamento"]
@@ -1504,12 +1539,12 @@ class SistemaReservas:
             self._pagina.click(seletor)
             self._pagina.wait_for_timeout(500)
 
-    def _fechar_modal_pagamento_se_aparecer(self) -> None:
+    def _fechar_modal_pagamento_se_aparecer(self, timeout: int = 3000) -> None:
         # Tela "Pagamento" (abrir conta/check-in) que pode surgir depois de
         # criar a reserva ou de reabrir um voucher — nunca preencher, só
         # fechar (não autorizado a abrir conta/check-in nesta automação).
         botao = config.SELETORES["pagamento"]["botao_cancelar"]
-        if self._visivel(botao, timeout=3000):
+        if self._visivel(botao, timeout=timeout):
             self._pagina.click(botao)
 
     def _remover_taxa_estacionamento_se_vinculada(self) -> None:
@@ -1534,13 +1569,17 @@ class SistemaReservas:
                 valores.append(valor_texto_para_float(campos["valor"]))
         return sum(valores) if valores else None
 
-    def _esperar_total(self, esperado: float, tentativas: int = 20) -> float | None:
+    def _esperar_total(self, esperado: float | tuple[float, ...], tentativas: int = 20,
+                       intervalo_ms: int = 500) -> float | None:
+        """Lê o total dos cards até bater com `esperado` (um valor ou vários
+        aceitos) ou esgotar as tentativas; devolve a última leitura."""
+        alvos = esperado if isinstance(esperado, tuple) else (esperado,)
         total = None
         for _ in range(tentativas):
             total = self._total_dos_cards()
-            if total is not None and abs(total - esperado) < 0.01:
+            if total is not None and any(abs(total - alvo) < 0.01 for alvo in alvos):
                 break
-            self._pagina.wait_for_timeout(500)
+            self._pagina.wait_for_timeout(intervalo_ms)
         return total
 
     def _alternar_taxas_hospedagem(self) -> None:
@@ -1556,14 +1595,19 @@ class SistemaReservas:
             marcar.wait_for(state="attached", timeout=8000)
         except Exception as erro:
             raise ErroTemporario("O modal de Taxas não abriu (sem 'Taxas de hospedagem').") from erro
-        self._pagina.wait_for_timeout(500)
+        self._pagina.wait_for_timeout(300)
         try:
             marcar.click(timeout=3000)
         except Exception:
             self._pagina.locator(cfg["rotulo_marcar_todas"]).first.click()
-        self._pagina.wait_for_timeout(300)
-        self._pagina.locator(cfg["botao_salvar"]).first.click()
-        self._pagina.wait_for_timeout(1000)
+        self._pagina.wait_for_timeout(200)
+        salvar = self._pagina.locator(cfg["botao_salvar"]).first
+        salvar.click()
+        # Espera o modal fechar em vez de 1 s fixo; o total é conferido depois.
+        try:
+            salvar.wait_for(state="hidden", timeout=5000)
+        except Exception:  # noqa: BLE001
+            pass
         self._clicar_texto_visivel("Não", tentativas=3, intervalo_ms=200)
 
     def _retirar_taxa_estacionamento(self, reserva: Reserva, esperado: float, noites: int) -> None:
@@ -1572,16 +1616,20 @@ class SistemaReservas:
         total lido excede o esperado EXATAMENTE pela taxa do hotel
         (hoteis_rede.yaml × noites); depois confere de novo e, se não bater,
         desfaz a alternância e para."""
-        total = self._esperar_total(esperado, tentativas=6)
+        taxa = self._taxa_estacionamento_do_hotel(reserva) * noites
+        # Medido ao vivo em 2026-12-03: esperar só pelo valor do voucher
+        # gastava 3 s toda vez que a taxa estava lançada (o total nunca batia).
+        # Agora para assim que o total assenta em um dos dois valores possíveis.
+        alvos = (esperado, esperado + taxa) if taxa > 0 else (esperado,)
+        total = self._esperar_total(alvos, tentativas=12, intervalo_ms=250)
         if total is None or abs(total - esperado) < 0.01:
             return
-        taxa = self._taxa_estacionamento_do_hotel(reserva) * noites
         if taxa <= 0 or abs(total - esperado - taxa) >= 0.01:
             return   # diferença que não é a taxa: a conferência final acusa
         log.info("Total %s inclui a taxa de estacionamento (%s): retirando.",
                  formatar_valor_brl(total), formatar_valor_brl(taxa))
         self._alternar_taxas_hospedagem()
-        depois = self._esperar_total(esperado)
+        depois = self._esperar_total(esperado, tentativas=40, intervalo_ms=250)
         if depois is not None and abs(depois - esperado) < 0.01:
             log.info("Taxa de estacionamento retirada; total %s.", formatar_valor_brl(depois))
             return
