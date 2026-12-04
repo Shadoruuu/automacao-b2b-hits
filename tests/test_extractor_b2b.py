@@ -48,6 +48,7 @@ def test_um_hospede_prepara_casal_com_observacao_sgl(voucher_extraido):
     assert voucher_extraido["hits"]["composicao_quarto"] == "CASAL"
     assert voucher_extraido["hits"]["observacao_hits"] == (
         "SGL LUXO R$ 195,00\nB2B (99887766)\nPAGTO DAS DIÁRIAS VIA CV (B2B)\nNF CONFORME VOUCHER"
+        "\nESTACIONAMENTO COM CUSTO"
     )
 
 
@@ -101,6 +102,13 @@ def test_estacionamento_com_custo_entra_na_observacao(texto_voucher_pdf):
     d = extrair(texto_voucher_pdf + "\nEstacionamento: cobrado à parte\n")
     assert d["pagamento"]["estacionamento_com_custo"] is True
     assert d["hits"]["observacao_hits"].endswith("ESTACIONAMENTO COM CUSTO")
+
+
+def test_estacionamento_com_custo_entra_mesmo_sem_mencao_no_voucher(voucher_extraido):
+    assert voucher_extraido["pagamento"]["estacionamento_com_custo"] is False
+    assert voucher_extraido["hits"]["observacao_hits"].endswith(
+        "NF CONFORME VOUCHER\nESTACIONAMENTO COM CUSTO"
+    )
 
 
 def test_faixas_de_diarias_nao_contiguas_ficam_para_conferencia(texto_voucher_pdf):

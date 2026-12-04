@@ -621,7 +621,7 @@ def _montar_observacao_hits(dados: dict) -> str:
     elif modalidade == "PAGAMENTO_DIRETO":
         linhas.append("PAGTO DIRETO PELO HÓSPEDE NA ACOMODAÇÃO (B2B)")
     linhas.append("NF CONFORME VOUCHER")
-    if dados["pagamento"].get("estacionamento_com_custo"):
-        linhas.append("ESTACIONAMENTO COM CUSTO")
+    # Padrão da equipe: entra em toda observação, cobre o voucher ou não.
+    linhas.append("ESTACIONAMENTO COM CUSTO")
     return "\n".join(linhas)
 
