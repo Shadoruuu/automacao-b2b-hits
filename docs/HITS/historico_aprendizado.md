@@ -160,3 +160,7 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - Seção "Promotores" no fim da reserva: busca `#TravelsAgency` ("Procurar por Promotores de Vendas"), sugestões em `#input_travelsAgency_commission li` ("PILOTO TESTE / 0%"). Escolher a sugestão grava na hora (`PUT Reservation/<voucher>/create-commission`), sem modal nem botão salvar; o cartão fica "PILOTO TESTE · Promotor de Vendas · 0%" e continua depois de recarregar.
 - Validado ao vivo na 765423 (Smart Caxias, inserida pelo robô): gravado e relido.
 - Robô: etapa `promotor` no fim da correção (depois do anexo), idempotente. A conferência confere o promotor e, se faltar, põe (resultado "corrigido"). Nome em `HITS_PROMOTOR` (vazio desliga).
+
+## 2026-12-07 — Falsa divergência de status depois de troca de apartamento
+- 25587071 (voucher 765423, Smart Caxias) aparecia como "Cancelada" na conferência com a reserva ativa. Na lista do HITS o voucher tinha duas linhas: apto 0308 "Cancelada" (o antigo, depois de uma troca de apartamento) e 0322 "Confirmada". O robô lia só a primeira.
+- Agora lê todas as linhas do voucher e confere a primeira não cancelada (`regras.escolher_linha_ativa`); só dá "Cancelada" se todas estiverem. Conferido ao vivo, só leitura: lê 0322 Confirmada.

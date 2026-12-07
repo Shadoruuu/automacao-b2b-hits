@@ -289,6 +289,19 @@ def _data_curta(data: str) -> str:
     return f"{dia}/{mes}/{ano[-2:]}"
 
 
+def escolher_linha_ativa(linhas: list[dict[str, str]]) -> dict[str, str]:
+    """Linha da reserva a conferir quando a lista do HITS traz o mesmo
+    voucher em mais de uma linha. Achado em 2026-12-07 (765423): depois de
+    uma troca de apartamento (0308 → 0322) a lista mostra o apto antigo como
+    "Cancelada" e o novo como "Confirmada"; ler a primeira dava falsa
+    divergência de status. Vale a primeira linha não cancelada; se todas
+    estiverem canceladas, a reserva está cancelada mesmo."""
+    if not linhas:
+        raise ValueError("Nenhuma linha da reserva na lista.")
+    ativas = [l for l in linhas if (l.get("Status") or "").strip().casefold() != "cancelada"]
+    return (ativas or linhas)[0]
+
+
 def conferir_linha_lista(linha: dict[str, str], dados: dict,
                          categoria_codigo: str = "") -> dict[str, tuple[str, str, str]]:
     """Compara a linha da reserva na lista do HITS (cabeçalho -> texto da

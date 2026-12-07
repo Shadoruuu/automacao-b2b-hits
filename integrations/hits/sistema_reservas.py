@@ -27,6 +27,7 @@ from .regras import (
     calcular_noites,
     distribuir_centavos_por_noite,
     escolher_categoria,
+    escolher_linha_ativa,
     arrumacao_confere,
     conferir_linha_lista,
     escolher_opcao_arrumacao,
@@ -675,19 +676,22 @@ class SistemaReservas:
         cabeçalho da coluna -> texto da célula."""
         cfg = config.SELETORES["conferencia"]
         self._pagina.click(cfg["fechar_edicao"])
-        linha = self._pagina.locator(cfg["linha_lista"].format(voucher=voucher)).locator(
-            "xpath=ancestor::div[contains(@class,'ui-grid-row')]").first
+        linhas = self._pagina.locator(cfg["linha_lista"].format(voucher=voucher)).locator(
+            "xpath=ancestor::div[contains(@class,'ui-grid-row')]")
         try:
-            linha.wait_for(state="visible", timeout=5000)
+            linhas.first.wait_for(state="visible", timeout=5000)
         except Exception:  # noqa: BLE001 — a lista por trás pode estar com outro filtro
             self._abrir_voucher_na_sessao(voucher)
             self._pagina.click(cfg["fechar_edicao"])
-            linha.wait_for(state="visible", timeout=15000)
+            linhas.first.wait_for(state="visible", timeout=15000)
         cabecalhos = [c.strip() for c in self._pagina.locator(".ui-grid-header-cell").all_inner_texts()]
-        celulas = [c.strip() for c in linha.locator(".ui-grid-cell").all_inner_texts()]
-        if len(cabecalhos) != len(celulas):
-            raise ErroSistema(f"A lista do HITS mudou: {len(cabecalhos)} colunas e {len(celulas)} células.")
-        return dict(zip(cabecalhos, celulas))
+        lidas = []
+        for i in range(linhas.count()):
+            celulas = [c.strip() for c in linhas.nth(i).locator(".ui-grid-cell").all_inner_texts()]
+            if len(cabecalhos) != len(celulas):
+                raise ErroSistema(f"A lista do HITS mudou: {len(cabecalhos)} colunas e {len(celulas)} células.")
+            lidas.append(dict(zip(cabecalhos, celulas)))
+        return escolher_linha_ativa(lidas)
 
     # ------------------------ fluxo de alteração -------------------------
     def alterar_reserva(

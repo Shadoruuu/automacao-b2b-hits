@@ -271,3 +271,23 @@ def test_nivel_da_categoria_hits(nome, nivel):
 ])
 def test_categoria_diferente(vendida, alocada, diferente):
     assert regras.categoria_diferente(vendida, alocada) is diferente
+
+
+class TestLinhaAtiva:
+    # 765423 em 2026-12-07: troca de apto deixou o 0308 cancelado e o 0322 confirmado.
+    CANCELADA = {"Status": "Cancelada", "Apartamento": "0308"}
+    CONFIRMADA = {"Status": "Confirmada", "Apartamento": "0322"}
+
+    def test_prefere_a_linha_nao_cancelada(self):
+        assert regras.escolher_linha_ativa([self.CANCELADA, self.CONFIRMADA]) is self.CONFIRMADA
+
+    def test_linha_unica_vale_como_esta(self):
+        assert regras.escolher_linha_ativa([self.CONFIRMADA]) is self.CONFIRMADA
+
+    def test_todas_canceladas_mostra_cancelada(self):
+        outra = {"Status": "Cancelada", "Apartamento": "0322"}
+        assert regras.escolher_linha_ativa([self.CANCELADA, outra]) is self.CANCELADA
+
+    def test_sem_linhas_e_erro(self):
+        with pytest.raises(ValueError):
+            regras.escolher_linha_ativa([])
