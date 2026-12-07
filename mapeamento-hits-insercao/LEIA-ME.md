@@ -93,7 +93,7 @@ Em qualquer falha, o robô tira uma foto da tela (`capturar_tela`) e lança `Err
 - **Taxa de estacionamento**: a correção procura somente uma linha de taxa/tarifa com rótulo exato de estacionamento.
   Não remove texto da Observação. Se houver mais de uma linha, faltar um controle de exclusão reconhecível ou o diálogo
   não identificar estacionamento, interrompe para conferência em vez de apagar outro item.
-- **Anexo B2B**: se `reserva.dados['auditoria']['documento']` indicar `origem='ANEXO_PDF_OUTLOOK'`, usa o PDF arquivado
+- **Anexo B2B**: se `reserva.dados['auditoria']['documento']` indicar `origem='ANEXO_PDF_OUTLOOK'` (ou, desde 2026-12-07, `LINK_HTTP` com formato PDF), usa o PDF arquivado
   em `data/vouchers/` pelo processador B2B e o controle `#btn_attachments_reservation`. Confirma a presença do nome do
   arquivo na lista de anexos; se o controle de upload da versão do HITS não for reconhecido, sinaliza correção parcial.
 

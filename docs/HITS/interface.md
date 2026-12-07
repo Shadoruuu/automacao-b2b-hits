@@ -28,7 +28,7 @@ Os seletores abaixo estão em `integrations/hits/config/selectors.yaml` (antes `
 ## Novas ações pós-inserção (referência)
 
 - A correção procura uma linha de taxa/tarifa com rótulo exato de estacionamento e só a remove se o controle de exclusão e o diálogo confirmarem o item. Texto em observações, como “ESTACIONAMENTO COM CUSTO”, não é removido.
-- Quando a origem de auditoria é `ANEXO_PDF_OUTLOOK`, o processador B2B guarda o caminho do PDF arquivado e o nome original sanitizado. A inserção tenta anexar esses bytes à reserva e confere o nome na lista do HITS. Erros deixam a reserva criada como sucesso parcial; não devem provocar nova criação.
+- Quando a origem de auditoria é `ANEXO_PDF_OUTLOOK`, `ARQUIVO_PDF_LOCAL` ou, desde 2026-12-07, `LINK_HTTP` com formato PDF (o voucher baixado do portal), o processador B2B guarda o caminho do PDF arquivado. A inserção tenta anexar esses bytes à reserva como `B2B_<localizador>_voucher.pdf` e confere o nome na lista do HITS. A conferência sempre verifica esse anexo: ausente sem PDF para reanexar é divergência. Erros deixam a reserva criada como sucesso parcial; não devem provocar nova criação.
 - O fluxo de upload foi observado: a janela de anexos lista Nome do arquivo/URL, recebe PDF por `#input_file_attachment` e salva por `#btn_send_attachment`. A implementação falha com erro claro sem o aviso “Salvo com sucesso” e o nome do arquivo na lista.
 
 ## Robustez citada na implementação de origem

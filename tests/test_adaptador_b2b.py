@@ -6,6 +6,7 @@ import copy
 import pytest
 
 from integrations.hits.adaptador_b2b import adaptar
+from integrations.hits import config
 from integrations.hits.reserva import Reserva
 
 HOTEIS = [{"nome": "Tri Hotel Smart Chapecó"}, {"nome": "Tri Hotel Canela"}]
@@ -88,6 +89,14 @@ class TestReserva:
         with pytest.raises(ValueError, match="fora da pasta"):
             reserva.arquivo_pdf_b2b()
 
-    def test_pdf_de_link_http_nao_e_anexado(self):
-        reserva = Reserva(dados={"auditoria": {"documento": {"origem": "LINK_HTTP"}}})
+    def test_pdf_baixado_pelo_link_e_anexado(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(config, "PASTA_VOUCHERS", tmp_path)
+        arquivo = tmp_path / "abc123.pdf"
+        arquivo.write_bytes(b"%PDF-1.4")
+        reserva = Reserva(dados={"auditoria": {"documento": {
+            "origem": "LINK_HTTP", "formato": "PDF", "conteudo_registrado_em": str(arquivo)}}})
+        assert reserva.arquivo_pdf_b2b() == (arquivo.resolve(), "abc123.pdf")
+
+    def test_link_que_devolveu_pagina_nao_tem_pdf(self):
+        reserva = Reserva(dados={"auditoria": {"documento": {"origem": "LINK_HTTP", "formato": "HTML"}}})
         assert reserva.arquivo_pdf_b2b() is None

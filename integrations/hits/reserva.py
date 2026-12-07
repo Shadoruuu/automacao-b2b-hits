@@ -28,13 +28,18 @@ class Reserva:
     remetente: str = ""
 
     def arquivo_pdf_b2b(self) -> tuple[Path, str] | None:
-        """PDF arquivado do anexo Outlook B2B (None se a origem não for PDF anexado).
+        """PDF do voucher guardado em data/vouchers/, para anexar na reserva.
 
-        Só aceita arquivo dentro de data/vouchers/, com extensão .pdf e até
-        15 MB; PDFs obtidos por link HTTP não são anexados automaticamente.
+        Vale o PDF anexado ao e-mail, o PDF local e o PDF baixado pelo link
+        do portal (desde 2026-12-07: toda reserva leva o voucher anexado).
+        None se não há PDF: origem desconhecida ou o link devolveu uma página.
+        Só aceita arquivo dentro de data/vouchers/, com extensão .pdf e até 15 MB.
         """
         documento = (self.dados.get("auditoria") or {}).get("documento") or {}
-        if documento.get("origem") not in ("ANEXO_PDF_OUTLOOK", "ARQUIVO_PDF_LOCAL"):
+        origem = documento.get("origem")
+        if origem not in ("ANEXO_PDF_OUTLOOK", "ARQUIVO_PDF_LOCAL", "LINK_HTTP"):
+            return None
+        if origem == "LINK_HTTP" and documento.get("formato") != "PDF":
             return None
         caminho_raw = documento.get("conteudo_registrado_em")
         if not caminho_raw:

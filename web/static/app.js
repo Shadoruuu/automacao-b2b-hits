@@ -256,7 +256,7 @@ async function carregarLog(){
 
 // ------------------------------------------------------------ conferência
 const RESULTADOS = {ok:["Sem divergência","s-concluida"],corrigido:["Corrigida","s-conferir"],divergente:["Com divergência","s-erro"],erro:["Não conferida","s-erro"]};
-const CAMPOS = {check_in:"Check-in",check_out:"Check-out",status:"Status",hospedes:"Hóspedes",valor:"Valor",categoria:"Categoria",observacao:"Observação",anexo_pdf:"Anexo do PDF",arrumacao:"Arrumação"};
+const CAMPOS = {check_in:"Check-in",check_out:"Check-out",status:"Status",hospedes:"Hóspedes",valor:"Valor",categoria:"Categoria",observacao:"Observação",anexo_pdf:"Voucher anexado",arrumacao:"Arrumação"};
 const STATUS_CAMPO = {correto:["Correto","s-concluida"],corrigido:["Corrigido","s-conferir"],divergente:["Divergente","s-erro"],nao_aplicavel:["Não conferido","s-neutro"]};
 let conferencia = {reservas:[]};
 let conferenciaFiltro = "";
@@ -321,7 +321,7 @@ function atualizarBotaoConferir(){
 }
 async function conferir(localizadores){
   if(!localizadores.length)return;
-  if(!confirm(`Conferir ${localizadores.length} reserva(s) no HITS?\n\nO robô vai abrir o HITS neste computador e ler cada reserva. Se o anexo do PDF estiver faltando, ele anexa de novo.`))return;
+  if(!confirm(`Conferir ${localizadores.length} reserva(s) no HITS?\n\nO robô vai abrir o HITS neste computador e ler cada reserva. Se o voucher não estiver anexado e houver o PDF guardado, ele anexa de novo.`))return;
   try{const r=await api("/api/conferencia/iniciar",{method:"POST",body:JSON.stringify({localizadores})});selecionadas.clear();toast(`Conferência de ${r.quantidade} reserva(s) iniciada.`);await carregarConferencia();}
   catch(e){toast(e.message);}
 }

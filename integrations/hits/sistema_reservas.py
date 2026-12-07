@@ -457,7 +457,8 @@ class SistemaReservas:
         """Última etapa da sessão única (duplicidade → inserção → conferência):
         lê de volta o que ficou gravado e compara com o voucher. Corrige
         sozinho o que tem caminho de edição conhecido — arrumação (lápis da
-        governança) e anexo do PDF. Devolve campo -> (esperado, gravado,
+        governança) e anexo do PDF. O anexo do voucher é sempre conferido;
+        sem PDF guardado para reanexar, ausência é divergência. Devolve campo -> (esperado, gravado,
         "correto"|"corrigido"|"divergente"|"nao_aplicavel").
 
         Com a reserva ainda aberta (logo depois de corrigir_reserva com
@@ -478,8 +479,7 @@ class SistemaReservas:
                 hotel = self._hotel_hits(reserva.dados.get("hotel", "")) if self._multi_propriedade else ""
                 self._abrir_reserva_conferida(voucher, hotel)
             resultado["observacao"] = self._conferir_observacao(observacao_esperada)
-            if self._pdf_b2b_disponivel(reserva):
-                resultado["anexo_pdf"] = self._conferir_anexo(reserva)
+            resultado["anexo_pdf"] = self._conferir_anexo(reserva)
             if reserva.dados.get("arrumacao"):
                 resultado["arrumacao"] = self._conferir_arrumacao(list(reserva.dados["arrumacao"]))
             resultado.update(conferir_linha_lista(
@@ -520,25 +520,41 @@ class SistemaReservas:
         return (esperado, " | ".join(textos)[:300] or "(sem observação)", "divergente")
 
     def _conferir_anexo(self, reserva: Reserva) -> tuple[str, str, str]:
+        """O voucher está nos Anexos da reserva? Procura o nome que o robô usa
+        (B2B_<localizador>_voucher.pdf); se faltar e houver PDF guardado,
+        anexa de novo. Um PDF com outro nome (anexado à mão) é citado, mas
+        conta como divergência: a conferência não sabe se é o voucher."""
         nome = self._nome_upload_pdf(reserva.localizador_canal())
-        if self._anexo_presente(nome):
+        presente, outros = self._ler_anexos(nome)
+        if presente:
             return (nome, nome, "correto")
-        log.warning("O PDF do voucher não está nos anexos da reserva: anexando de novo.")
-        self._anexar_pdf_b2b_se_disponivel(reserva)
-        self._fechar_janela_anexos()
-        ok = self._anexo_presente(nome)
-        return (nome, nome if ok else "(ausente)", "corrigido" if ok else "divergente")
+        if self._pdf_b2b_disponivel(reserva):
+            log.warning("O PDF do voucher não está nos anexos da reserva: anexando de novo.")
+            self._anexar_pdf_b2b_se_disponivel(reserva)
+            self._fechar_janela_anexos()
+            presente, outros = self._ler_anexos(nome)
+            return (nome, nome if presente else self._anexo_ausente(outros), "corrigido" if presente else "divergente")
+        log.warning("O voucher não está anexado à reserva e não há PDF guardado para anexar.")
+        return (nome, self._anexo_ausente(outros, sem_pdf=True), "divergente")
 
-    def _anexo_presente(self, nome: str) -> bool:
+    @staticmethod
+    def _anexo_ausente(outros: list[str], sem_pdf: bool = False) -> str:
+        texto = "(ausente" + ("; sem PDF guardado para anexar" if sem_pdf else "")
+        return texto + (f"; outro anexo: {', '.join(outros)})" if outros else ")")
+
+    def _ler_anexos(self, nome: str) -> tuple[bool, list[str]]:
+        """Abre a janela Anexos: (o voucher está lá?, outros PDFs listados)."""
         self._pagina.click(config.SELETORES["anexos_reserva"]["botao_abrir"])
-        presente = False
+        texto = ""
         for _ in range(10):
-            if nome in self._pagina.locator("body").inner_text():
-                presente = True
-                break
+            texto = self._pagina.locator("body").inner_text()
+            if nome in texto:
+                self._fechar_janela_anexos()
+                return True, []
             self._pagina.wait_for_timeout(300)
         self._fechar_janela_anexos()
-        return presente
+        outros = sorted({n for n in re.findall(r"[\w.-]+\.pdf", texto, flags=re.IGNORECASE) if n != nome})
+        return False, outros[:3]
 
     def _fechar_janela_anexos(self) -> None:
         botao = config.SELETORES["anexos_reserva"]["botao_fechar"]
