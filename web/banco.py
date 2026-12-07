@@ -1,0 +1,120 @@
+"""Banco SQLite da interface web: usuários, sessões, fila de reservas e log."""
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+WEB_DIR = Path(__file__).resolve().parent
+DB_PATH = Path(os.environ.get("AUTOMACAO_WEB_DB", WEB_DIR.parent / "automacao.db"))
+ROLES = {"admin": "ADMIN", "operador": "OPERADOR"}
+# Tipos do log de operações (aba Log).
+TIPOS_LOG = ("coleta", "insercao", "alteracao", "cancelamento", "conferencia", "ocorrencia")
+
+
+@contextmanager
+def connect():
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def init_db() -> None:
+    with connect() as conn:
+        conn.executescript(f"""
+        CREATE TABLE IF NOT EXISTS users (
+            username TEXT PRIMARY KEY COLLATE NOCASE,
+            display_name TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ({", ".join(repr(r) for r in ROLES)})),
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sessions (
+            token_hash TEXT PRIMARY KEY,
+            username TEXT NOT NULL COLLATE NOCASE REFERENCES users(username) ON DELETE CASCADE,
+            expires_at TEXT NOT NULL
+        );
+        -- Uma linha por e-mail não lido encontrado na última coleta.
+        CREATE TABLE IF NOT EXISTS fila (
+            entry_id TEXT PRIMARY KEY,
+            recebido_em TEXT,
+            assunto TEXT,
+            localizador TEXT,
+            hotel TEXT,
+            check_in TEXT,
+            check_out TEXT,
+            hospede TEXT,
+            composicao TEXT,
+            valor TEXT,
+            status TEXT NOT NULL,
+            detalhe TEXT,
+            voucher TEXT,
+            coletado_em TEXT NOT NULL,
+            atualizado_em TEXT NOT NULL
+        );
+        -- Resultado de cada conferência (a tela mostra a última por localizador).
+        CREATE TABLE IF NOT EXISTS conferencias (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            localizador TEXT NOT NULL,
+            voucher TEXT,
+            hotel TEXT,
+            conferido_em TEXT NOT NULL,
+            resultado TEXT NOT NULL CHECK(resultado IN ('ok', 'corrigido', 'divergente', 'erro')),
+            campos_json TEXT,
+            detalhe TEXT,
+            usuario TEXT
+        );
+        CREATE INDEX IF NOT EXISTS conferencias_localizador ON conferencias(localizador, id);
+        """)
+        _criar_ou_migrar_log(conn)
+        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now(),))
+
+
+def _sql_log() -> str:
+    return f"""CREATE TABLE log_operacoes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            criado_em TEXT NOT NULL,
+            tipo TEXT NOT NULL CHECK(tipo IN ({", ".join(repr(t) for t in TIPOS_LOG)})),
+            localizador TEXT,
+            voucher TEXT,
+            hotel TEXT,
+            detalhe TEXT NOT NULL,
+            usuario TEXT
+        )"""
+
+
+def _criar_ou_migrar_log(conn) -> None:
+    """Cria o log ou, se a tabela é de uma versão com menos tipos (o CHECK do
+    SQLite não muda com ALTER), recria-a mantendo todos os registros."""
+    linha = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='log_operacoes'").fetchone()
+    if linha is None:
+        conn.execute(_sql_log())
+    elif any(repr(tipo) not in linha[0] for tipo in TIPOS_LOG):
+        conn.execute("DROP INDEX IF EXISTS log_operacoes_tipo")
+        conn.execute("ALTER TABLE log_operacoes RENAME TO log_operacoes_antigo")
+        conn.execute(_sql_log())
+        conn.execute("INSERT INTO log_operacoes SELECT * FROM log_operacoes_antigo")
+        conn.execute("DROP TABLE log_operacoes_antigo")
+    conn.execute("CREATE INDEX IF NOT EXISTS log_operacoes_tipo ON log_operacoes(tipo, id)")
+
+
+def registrar_log(tipo: str, detalhe: str, *, localizador: str | None = None, voucher: str | None = None,
+                  hotel: str | None = None, usuario: str | None = None) -> None:
+    if tipo not in TIPOS_LOG:
+        raise ValueError(f"Tipo de log desconhecido: {tipo}")
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO log_operacoes(criado_em, tipo, localizador, voucher, hotel, detalhe, usuario) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (now(), tipo, localizador, voucher, hotel, detalhe, usuario))

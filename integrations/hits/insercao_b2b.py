@@ -29,6 +29,7 @@ from integrations.outlook.privacy import mascarar_email, mascarar_nome
 from . import config
 from .adaptador_b2b import ResultadoAdaptacao, adaptar
 from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao
+from .limpeza import limpar_capturas_antigas
 from .registro import NAO_TOCAR, RETOMAR_CONFERENCIA, RETOMAR_CORRECAO, Registro
 from .regras import texto_observacao
 from .reserva import Reserva
@@ -138,7 +139,14 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
 
 
 def _dados_sem_auditoria(reserva: Reserva) -> dict:
-    return {k: v for k, v in reserva.dados.items() if k != "auditoria"}
+    """Dados para o registro, sem a auditoria (links, avisos de extração).
+    Só o documento de origem fica: é o caminho do PDF que a conferência
+    avulsa precisa para conferir (e reanexar) o anexo."""
+    dados = {k: v for k, v in reserva.dados.items() if k != "auditoria"}
+    documento = (reserva.dados.get("auditoria") or {}).get("documento")
+    if documento:
+        dados["auditoria"] = {"documento": documento}
+    return dados
 
 
 # ------------------------------------------------------------- apresentação
@@ -255,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         datefmt="%H:%M:%S", stream=sys.stdout)
+    limpar_capturas_antigas()
     try:
         voucher, id_email_origem = _ler_voucher(args)
     except Exception as erro:  # noqa: BLE001 — mensagem curta, sem stack com dados

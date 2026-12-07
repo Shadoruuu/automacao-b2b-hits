@@ -157,7 +157,13 @@ class OutlookClassicReader:
         return tuple(pdfs)
 
     def listar_emails(self, config: OutlookConfig, folder_override: str | None = None,
-                      *, somente_nao_lidos: bool = False) -> list[MensagemEmail]:
+                      *, somente_nao_lidos: bool = False, exigir_unico: bool = True) -> list[MensagemEmail]:
+        """Lista até `config.email_limit` e-mails, do mais recente ao mais antigo.
+
+        Com `somente_nao_lidos`, só os não lidos; por padrão exige que haja
+        exatamente um (fluxo de linha de comando). A coleta da interface web
+        passa `exigir_unico=False` para receber todos.
+        """
         nome_pasta = folder_override.strip() if folder_override else config.folder_name
         try:
             inbox = self._store().GetDefaultFolder(OL_FOLDER_INBOX)
@@ -188,7 +194,7 @@ class OutlookClassicReader:
                     item = itens.Item(indice)
                     if int(getattr(item, "Class", 0)) == 43:
                         emails_nao_lidos.append(item)
-                if len(emails_nao_lidos) != 1:
+                if exigir_unico and len(emails_nao_lidos) != 1:
                     raise OutlookClassicError(
                         f"Esperava exatamente 1 e-mail não lido na pasta '{nome_pasta}', "
                         f"mas encontrei {len(emails_nao_lidos)}. Nenhum corpo foi lido."
@@ -205,17 +211,7 @@ class OutlookClassicReader:
                 # 43 é olMail; ignora convites e outros tipos sem abrir conteúdo.
                 if int(getattr(item, "Class", 0)) != 43:
                     continue
-                recebido = getattr(item, "ReceivedTime", None)
-                mensagens.append(MensagemEmail(
-                    id=str(getattr(item, "EntryID", "") or ""),
-                    remetente_nome=str(getattr(item, "SenderName", "") or ""),
-                    remetente_email=self._email_smtp(item),
-                    assunto=str(getattr(item, "Subject", "") or ""),
-                    recebido_em=recebido,
-                    tem_anexos=int(item.Attachments.Count) > 0,
-                    corpo_texto=str(getattr(item, "Body", "") or ""),
-                    corpo_html=str(getattr(item, "HTMLBody", "") or ""),
-                ))
+                mensagens.append(self._mensagem_de_item(item))
             return mensagens
         except OutlookClassicError:
             raise
@@ -223,6 +219,28 @@ class OutlookClassicReader:
             raise OutlookClassicError(
                 f"Falha ao listar mensagens da pasta '{nome_pasta}' no Outlook Classic."
             ) from exc
+
+    def _mensagem_de_item(self, item: Any) -> MensagemEmail:
+        return MensagemEmail(
+            id=str(getattr(item, "EntryID", "") or ""),
+            remetente_nome=str(getattr(item, "SenderName", "") or ""),
+            remetente_email=self._email_smtp(item),
+            assunto=str(getattr(item, "Subject", "") or ""),
+            recebido_em=getattr(item, "ReceivedTime", None),
+            tem_anexos=int(item.Attachments.Count) > 0,
+            corpo_texto=str(getattr(item, "Body", "") or ""),
+            corpo_html=str(getattr(item, "HTMLBody", "") or ""),
+        )
+
+    def obter_mensagem(self, entry_id: str) -> MensagemEmail:
+        """Relê um e-mail pelo EntryID (corpo incluído, anexos não)."""
+        try:
+            item = self._session.GetItemFromID(entry_id, self._store().StoreID)
+        except Exception as exc:
+            raise OutlookClassicError("O e-mail não foi encontrado no Outlook (movido ou excluído?).") from exc
+        if int(getattr(item, "Class", 0)) != 43:
+            raise OutlookClassicError("O EntryID informado não é de um e-mail.")
+        return self._mensagem_de_item(item)
 
     def ler_anexos_pdf_da_mensagem(
         self, mensagem: MensagemEmail, config: OutlookConfig, folder_override: str | None = None

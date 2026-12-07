@@ -75,8 +75,49 @@ def selecionar_voucher(
     except ErroProcessamentoVoucher as exc:
         raise OutlookClassicError(str(exc)) from exc
 
+    _anotar_links(dados, links)
+    return mensagem, dados, links
+
+
+def extrair_voucher_da_mensagem(
+    reader: OutlookClassicReader,
+    config: OutlookConfig,
+    mensagem: MensagemEmail,
+    *,
+    pasta: str | None = None,
+) -> dict:
+    """Extrai o voucher de uma mensagem já escolhida (coleta da interface web).
+
+    Mesmas regras de `selecionar_voucher`: um único link do portal aprovado,
+    ou, sem link, exatamente um PDF anexado. Qualquer outra situação levanta
+    OutlookClassicError sem abrir nada.
+    """
+    links = extrair_links(mensagem.corpo_texto, mensagem.corpo_html)
+    candidatos = [link for link in links if link.possivel_voucher and link.dominio == PORTAL_HOST]
+    if len(candidatos) > 1:
+        raise OutlookClassicError("O e-mail contém mais de um link candidato do portal B2B Reservas; nenhum foi aberto.")
+    try:
+        if candidatos:
+            dados = processar(mensagem, candidatos[0])
+        else:
+            if not mensagem.tem_anexos:
+                raise OutlookClassicError(f"O e-mail não tem link de {PORTAL_HOST} nem anexo.")
+            if not mensagem.anexos_pdf:
+                mensagem = reader.ler_anexos_pdf_da_mensagem(mensagem, config, folder_override=pasta)
+            if len(mensagem.anexos_pdf) != 1:
+                raise OutlookClassicError(
+                    f"Esperava exatamente 1 anexo PDF no e-mail, mas encontrei {len(mensagem.anexos_pdf)}. "
+                    "Nenhum PDF foi processado."
+                )
+            dados = processar_anexo_pdf(mensagem, mensagem.anexos_pdf[0])
+    except ErroProcessamentoVoucher as exc:
+        raise OutlookClassicError(str(exc)) from exc
+    _anotar_links(dados, links)
+    return dados
+
+
+def _anotar_links(dados: dict, links: list[LinkEncontrado]) -> None:
     dados["auditoria"]["links_email"] = [
         {"dominio": item.dominio, "status": item.estado, "possivel_voucher": item.possivel_voucher}
         for item in links
     ]
-    return mensagem, dados, links

@@ -195,3 +195,15 @@ class TestConferenciaFinal:
         assert inserir(reserva, outro, registro, espera_s=0) == "concluida"
         # A nova execução só confere: não recria nem refaz a correção.
         assert outro.criadas == 0 and outro.correcoes == [] and outro.conferidas == ["761900"]
+
+
+def test_registro_guarda_so_o_documento_da_auditoria(reserva, tmp_path):
+    """A conferência avulsa precisa do caminho do PDF; o resto da auditoria não vai para o registro."""
+    reserva.dados["auditoria"] = {"documento": {"origem": "ANEXO_PDF_OUTLOOK", "conteudo_registrado_em": "x.pdf"},
+                                  "links_email": [{"dominio": "portal.b2breservas.com.br"}]}
+    registro = Registro(tmp_path / "r.sqlite")
+    inserir(reserva, RoboFalso(), registro, tentativas=1, espera_s=0)
+    import json
+    dados = json.loads(registro.obter(reserva.localizador_canal())["dados_json"])
+    assert dados["auditoria"] == {"documento": {"origem": "ANEXO_PDF_OUTLOOK", "conteudo_registrado_em": "x.pdf"}}
+    registro.fechar()

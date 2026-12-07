@@ -1,0 +1,347 @@
+"""Coleta e inserção da interface web com Outlook e HITS falsos."""
+from __future__ import annotations
+
+import copy
+import time
+from contextlib import contextmanager
+from datetime import datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+import web.app as webapp
+import web.banco as banco
+import web.robo as robo
+from integrations.hits.adaptador_b2b import adaptar
+from integrations.hits.erros import ErroSistema
+from integrations.hits.registro import Registro
+from integrations.outlook.message import MensagemEmail
+from integrations.outlook.outlook_classic import OutlookClassicError
+
+HOTEIS = [{"nome": "Tri Hotel Smart Chapecó"}]
+
+
+def _mensagem(entry_id: str, assunto: str) -> MensagemEmail:
+    return MensagemEmail(id=entry_id, remetente_nome="B2B", remetente_email="reservas@trihotel.com.br",
+                         assunto=assunto, recebido_em=datetime(2026, 12, 7, 9, 30), tem_anexos=False)
+
+
+class OutlookFalso:
+    def __init__(self, mensagens):
+        self.mensagens = {m.id: m for m in mensagens}
+        self.lidas = []
+
+    def listar_emails(self, cfg, *, somente_nao_lidos, exigir_unico):
+        assert somente_nao_lidos and not exigir_unico
+        return [m for m in self.mensagens.values() if m.id not in self.lidas]
+
+    def obter_mensagem(self, entry_id):
+        return self.mensagens[entry_id]
+
+    def marcar_como_lido(self, entry_id):
+        self.lidas.append(entry_id)
+        return True
+
+
+class HitsFalso:
+    def __init__(self, falhar_correcao=False, conferencia=None):
+        self.falhar_correcao = falhar_correcao
+        self.conferencia = conferencia or {"valor": ("585,00", "585,00", "correto")}
+        self.criadas = 0
+        self.conferidas = []
+        self._confirmacao_criacao_disparada = False
+        self.usou_fallback_luxo = False
+        self.motivo_fallback = None
+        self.usou_fallback_twin = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def criar_reserva(self, reserva):
+        self.criadas += 1
+        return "761900"
+
+    def corrigir_reserva(self, *args, **kwargs):
+        if self.falhar_correcao:
+            raise ErroSistema("modal travado")
+
+    def conferir_reserva(self, voucher, reserva, observacao_esperada=None):
+        self.conferidas.append((voucher, observacao_esperada))
+        if isinstance(self.conferencia, Exception):
+            raise self.conferencia
+        return self.conferencia
+
+    def obter_verificacao(self):
+        return {}
+
+
+@pytest.fixture
+def ambiente(tmp_path, monkeypatch, voucher_extraido):
+    monkeypatch.setattr(banco, "DB_PATH", tmp_path / "web.db")
+    banco.init_db()
+    outlook = OutlookFalso([_mensagem("email-bom", "Reserva B2B 123"), _mensagem("email-ruim", "Promoção")])
+    hits = HitsFalso()
+
+    @contextmanager
+    def abrir_outlook():
+        yield outlook, object()
+
+    def extrair(reader, cfg, mensagem):
+        if mensagem.id == "email-ruim":
+            raise OutlookClassicError("O e-mail não tem link de b2b nem anexo.")
+        return copy.deepcopy(voucher_extraido)
+
+    monkeypatch.setattr(robo, "abrir_outlook", abrir_outlook)
+    monkeypatch.setattr(robo, "extrair_voucher", extrair)
+    monkeypatch.setattr(robo, "adaptar", lambda dados: adaptar(dados, HOTEIS))
+    monkeypatch.setattr(robo, "abrir_hits", lambda: hits)
+    monkeypatch.setattr(robo, "abrir_registro", lambda: Registro(tmp_path / "registro.sqlite"))
+    monkeypatch.setattr(robo, "validar_configuracao", lambda: [])
+    robo.ESTADO.update(robo._estado_inicial())
+    return outlook, hits
+
+
+def _fila():
+    with banco.connect() as conn:
+        return {linha["entry_id"]: dict(linha) for linha in conn.execute("SELECT * FROM fila")}
+
+
+def _log():
+    with banco.connect() as conn:
+        return [dict(linha) for linha in conn.execute("SELECT * FROM log_operacoes ORDER BY id")]
+
+
+def test_coleta_lista_pendentes_e_nao_reconhecidos(ambiente):
+    resumo = robo.executar_coleta("Arthur")
+    fila = _fila()
+    assert fila["email-bom"]["status"] == "pendente"
+    assert fila["email-bom"]["localizador"]
+    assert fila["email-ruim"]["status"] == "nao_reconhecido"
+    assert "1 pendente(s)" in resumo
+    assert [(l["tipo"], l["usuario"]) for l in _log()] == [("coleta", "Arthur")]
+
+
+def test_insercao_conclui_marca_lido_e_registra_log(ambiente):
+    outlook, hits = ambiente
+    robo.executar_coleta("Arthur")
+    robo.executar_insercao("Maria", ["email-bom"])
+    linha = _fila()["email-bom"]
+    assert (linha["status"], linha["voucher"]) == ("concluida", "761900")
+    assert outlook.lidas == ["email-bom"]
+    insercoes = [l for l in _log() if l["tipo"] == "insercao"]
+    assert len(insercoes) == 1 and insercoes[0]["voucher"] == "761900" and insercoes[0]["usuario"] == "Maria"
+
+    # Nova coleta: o e-mail já lido sai da lista.
+    robo.executar_coleta("Arthur")
+    assert set(_fila()) == {"email-ruim"}
+
+
+def test_correcao_feita_na_conferencia_vira_alteracao(ambiente):
+    _outlook, hits = ambiente
+    hits.conferencia = {"valor": ("585,00", "585,00", "corrigido")}
+    robo.executar_coleta("Arthur")
+    robo.executar_insercao("Maria", ["email-bom"])
+    tipos = [l["tipo"] for l in _log()]
+    assert tipos.count("insercao") == 1 and tipos.count("alteracao") == 1
+
+
+def test_falha_na_correcao_vira_ocorrencia_e_pode_retomar(ambiente):
+    outlook, hits = ambiente
+    hits.falhar_correcao = True
+    robo.executar_coleta("Arthur")
+    robo.executar_insercao("Maria", ["email-bom"])
+    assert _fila()["email-bom"]["status"] == "correcao_pendente"
+    assert outlook.lidas == []
+    assert any(l["tipo"] == "ocorrencia" and "Correção pendente" in l["detalhe"] for l in _log())
+
+    # A retomada não recria: só corrige e confere o voucher já existente.
+    hits.falhar_correcao = False
+    robo.executar_insercao("Maria", ["email-bom"])
+    assert hits.criadas == 1
+    assert _fila()["email-bom"]["status"] == "concluida"
+    assert any(l["tipo"] == "alteracao" for l in _log())
+
+
+def test_coleta_mostra_onde_o_robo_parou(ambiente, tmp_path):
+    robo.executar_coleta("Arthur")
+    localizador = _fila()["email-bom"]["localizador"]
+    registro = Registro(tmp_path / "registro.sqlite")
+    registro.registrar(localizador, "conferir", "divergente em ['valor']", voucher="761900")
+    registro.fechar()
+    robo.executar_coleta("Arthur")
+    linha = _fila()["email-bom"]
+    assert (linha["status"], linha["voucher"]) == ("conferir", "761900")
+
+
+@pytest.fixture
+def cliente(ambiente):
+    with TestClient(webapp.app) as cliente:
+        cliente.post("/api/auth/setup", json={"username": "admin", "display_name": "Arthur", "password": "senha-forte"})
+        cliente.post("/api/auth/login", json={"username": "admin", "password": "senha-forte"})
+        yield cliente
+
+
+def _esperar_robo(cliente):
+    for _ in range(100):
+        estado = cliente.get("/api/coleta").json()
+        if not estado["robo"]["rodando"]:
+            return estado
+        time.sleep(0.05)
+    raise AssertionError("o robô não terminou")
+
+
+def test_api_coleta_insercao_e_log(cliente):
+    assert cliente.post("/api/coleta/inserir", json={}).status_code == 400   # nada coletado ainda
+    assert cliente.post("/api/coleta/iniciar").status_code == 202
+    estado = _esperar_robo(cliente)
+    assert {r["status"] for r in estado["reservas"]} == {"pendente", "nao_reconhecido"}
+    assert estado["ultima_coleta"]["usuario"] == "Arthur"
+
+    resposta = cliente.post("/api/coleta/inserir", json={"entry_ids": None})
+    assert resposta.json()["quantidade"] == 1
+    estado = _esperar_robo(cliente)
+    assert estado["robo"]["erro"] is None
+    assert "Inserção: 1 de 1" in estado["robo"]["resultado"]
+
+    log = cliente.get("/api/log", params={"tipo": "insercao"}).json()
+    assert log["totais"]["insercao"] == 1 and log["totais"]["cancelamento"] == 0
+    assert log["registros"][0]["voucher"] == "761900"
+    assert cliente.get("/api/log", params={"busca": "761900"}).json()["registros"]
+    assert cliente.get("/api/log", params={"tipo": "xyz"}).status_code == 400
+
+
+def test_api_recusa_segundo_trabalho_simultaneo(cliente):
+    robo.ESTADO["rodando"] = True
+    try:
+        assert cliente.post("/api/coleta/iniciar").status_code == 409
+    finally:
+        robo.ESTADO["rodando"] = False
+
+
+def test_rotas_do_robo_exigem_login(ambiente):
+    with TestClient(webapp.app) as cliente:
+        assert cliente.get("/api/coleta").status_code == 401
+        assert cliente.post("/api/coleta/iniciar").status_code == 401
+        assert cliente.get("/api/log").status_code == 401
+
+
+def test_localizador_ja_concluido_nao_vira_alteracao(ambiente):
+    """Dois e-mails com o mesmo localizador: o segundo não toca o HITS."""
+    outlook, hits = ambiente
+    outlook.mensagens["email-repetido"] = _mensagem("email-repetido", "Reserva B2B 123 (reenvio)")
+    robo.executar_coleta("Arthur")
+    robo.executar_insercao("Maria", ["email-bom", "email-repetido"])
+    assert hits.criadas == 1
+    tipos = [l["tipo"] for l in _log()]
+    assert tipos.count("insercao") == 1 and "alteracao" not in tipos
+    assert any(l["tipo"] == "ocorrencia" and l["detalhe"].startswith("Nada feito") for l in _log())
+
+
+# ------------------------------------------------------------ conferência
+def _inserir_uma(hits):
+    robo.executar_coleta("Arthur")
+    robo.executar_insercao("Maria", ["email-bom"])
+    hits.conferidas.clear()
+    return _fila()["email-bom"]["localizador"]
+
+
+def _conferencias():
+    with banco.connect() as conn:
+        return [dict(linha) for linha in conn.execute("SELECT * FROM conferencias ORDER BY id")]
+
+
+def test_lista_reservas_inseridas_para_conferir(ambiente):
+    _outlook, hits = ambiente
+    localizador = _inserir_uma(hits)
+    [reserva] = robo.reservas_inseridas()
+    assert (reserva["localizador"], reserva["voucher"], reserva["status"]) == (localizador, "761900", "concluida")
+    assert reserva["tem_dados"] and "dados_json" not in reserva
+
+
+def test_conferencia_sem_divergencia(ambiente, tmp_path, voucher_extraido):
+    _outlook, hits = ambiente
+    localizador = _inserir_uma(hits)
+    resumo = robo.executar_conferencia("Joana", [localizador])
+    assert "1 sem divergência" in resumo
+    # A observação esperada vem dos dados guardados na criação.
+    assert hits.conferidas == [("761900", adaptar(voucher_extraido, HOTEIS).reserva.dados["observacao_hits"] or None)]
+    [conf] = _conferencias()
+    assert (conf["resultado"], conf["usuario"]) == ("ok", "Joana")
+    assert any(l["tipo"] == "conferencia" and l["usuario"] == "Joana" for l in _log())
+    registro = Registro(tmp_path / "registro.sqlite")
+    assert registro.obter(localizador)["status"] == "concluida"
+    registro.fechar()
+
+
+def test_conferencia_divergente_marca_para_conferir(ambiente, tmp_path):
+    _outlook, hits = ambiente
+    localizador = _inserir_uma(hits)
+    hits.conferencia = {"valor": ("585,00", "600,00", "divergente"), "status": ("Confirmada", "Confirmada", "correto")}
+    robo.executar_conferencia("Joana", [localizador])
+    [conf] = _conferencias()
+    assert conf["resultado"] == "divergente" and "valor" in conf["detalhe"]
+    registro = Registro(tmp_path / "registro.sqlite")
+    assert registro.obter(localizador)["status"] == "conferir"
+    registro.fechar()
+    assert _fila()["email-bom"]["status"] == "conferir"
+
+
+def test_conferencia_que_corrige_vira_alteracao(ambiente):
+    _outlook, hits = ambiente
+    localizador = _inserir_uma(hits)
+    hits.conferencia = {"anexo_pdf": ("x.pdf", "x.pdf", "corrigido")}
+    robo.executar_conferencia("Joana", [localizador])
+    assert _conferencias()[0]["resultado"] == "corrigido"
+    assert [l["detalhe"] for l in _log() if l["tipo"] == "alteracao"][-1] == "Corrigido na conferência: anexo_pdf."
+
+
+def test_falha_na_conferencia_vira_ocorrencia_e_segue(ambiente, tmp_path):
+    _outlook, hits = ambiente
+    localizador = _inserir_uma(hits)
+    hits.conferencia = ErroSistema("lista não carregou")
+    resumo = robo.executar_conferencia("Joana", [localizador])
+    assert "1 não conferida" in resumo
+    assert _conferencias()[0]["resultado"] == "erro"
+    assert any(l["tipo"] == "ocorrencia" and "lista não carregou" in l["detalhe"] for l in _log())
+    registro = Registro(tmp_path / "registro.sqlite")
+    assert registro.obter(localizador)["status"] == "concluida"   # erro de leitura não muda o status
+    registro.fechar()
+
+
+def test_api_conferencia(cliente, ambiente):
+    _outlook, hits = ambiente
+    assert cliente.post("/api/conferencia/iniciar", json={}).status_code == 400
+    localizador = _inserir_uma(hits)
+    resposta = cliente.get("/api/conferencia").json()
+    assert resposta["reservas"][0]["conferivel"] and resposta["reservas"][0]["ultima_conferencia"] is None
+    assert cliente.post("/api/conferencia/iniciar", json={"localizadores": [localizador]}).json()["quantidade"] == 1
+    for _ in range(100):
+        resposta = cliente.get("/api/conferencia").json()
+        if not resposta["robo"]["rodando"]:
+            break
+        time.sleep(0.05)
+    ultima = resposta["reservas"][0]["ultima_conferencia"]
+    assert ultima["resultado"] == "ok" and ultima["campos"]["valor"][2] == "correto"
+    assert cliente.get("/api/log", params={"tipo": "conferencia"}).json()["totais"]["conferencia"] == 1
+
+
+def test_migracao_do_log_preserva_registros(tmp_path, monkeypatch):
+    import sqlite3
+    monkeypatch.setattr(banco, "DB_PATH", tmp_path / "antigo.db")
+    antigo = sqlite3.connect(banco.DB_PATH)
+    antigo.executescript("""
+        CREATE TABLE log_operacoes (id INTEGER PRIMARY KEY AUTOINCREMENT, criado_em TEXT NOT NULL,
+            tipo TEXT NOT NULL CHECK(tipo IN ('coleta', 'insercao', 'alteracao', 'cancelamento', 'ocorrencia')),
+            localizador TEXT, voucher TEXT, hotel TEXT, detalhe TEXT NOT NULL, usuario TEXT);
+        CREATE INDEX log_operacoes_tipo ON log_operacoes(tipo, id);
+        INSERT INTO log_operacoes(criado_em, tipo, detalhe, usuario) VALUES ('2026-12-07T09:00:00', 'coleta', 'antiga', 'Arthur');
+    """)
+    antigo.commit()
+    antigo.close()
+    banco.init_db()
+    banco.init_db()   # rodar de novo não migra outra vez
+    banco.registrar_log("conferencia", "nova")
+    assert [(l["tipo"], l["detalhe"]) for l in _log()] == [("coleta", "antiga"), ("conferencia", "nova")]

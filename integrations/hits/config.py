@@ -80,6 +80,8 @@ TENTATIVAS = _env_int("HITS_TENTATIVAS", 3)
 ESPERA_INICIAL_SEGUNDOS = _env_int("HITS_ESPERA_INICIAL_SEGUNDOS", 10)
 ESTRATEGIA_DEDUP = _env("ESTRATEGIA_DEDUP", padrao="numero_reserva")
 SCREENSHOTS_DIR = PASTA_DADOS / "screenshots"
+# Capturas de tela de erro mais velhas que isso são apagadas (0 = nunca apagar).
+DIAS_CAPTURAS = _env_int("HITS_DIAS_CAPTURAS", 30)
 INTERVENCOES_DIR = PASTA_DADOS / "intervencoes"
 REGISTRO_DB = PASTA_DADOS / "registro_hits.sqlite"
 PASTA_VOUCHERS = PASTA_DADOS / "vouchers"

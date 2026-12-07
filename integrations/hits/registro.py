@@ -49,6 +49,10 @@ class Registro:
         linha = self._db.execute("SELECT * FROM reservas WHERE localizador=?", (localizador,)).fetchone()
         return dict(linha) if linha else None
 
+    def listar(self) -> list[dict]:
+        """Todas as reservas do registro, da mais recente à mais antiga."""
+        return [dict(linha) for linha in self._db.execute("SELECT * FROM reservas ORDER BY atualizado_em DESC")]
+
     def registrar(self, localizador: str, status: str, detalhe: str = "", *, hotel: str = "",
                   voucher: str | None = None, dados: dict | None = None) -> None:
         agora = datetime.now(timezone.utc).isoformat(timespec="seconds")

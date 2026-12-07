@@ -452,7 +452,8 @@ class SistemaReservas:
         return dict(self._verificacao)
 
     # ------------------------- conferência final ------------------------
-    def conferir_reserva(self, voucher: str, reserva: Reserva) -> dict[str, tuple[str, str, str]]:
+    def conferir_reserva(self, voucher: str, reserva: Reserva,
+                         observacao_esperada: str | None = None) -> dict[str, tuple[str, str, str]]:
         """Última etapa da sessão única (duplicidade → inserção → conferência):
         lê de volta o que ficou gravado e compara com o voucher. Corrige
         sozinho o que tem caminho de edição conhecido — arrumação (lápis da
@@ -460,7 +461,11 @@ class SistemaReservas:
         "correto"|"corrigido"|"divergente"|"nao_aplicavel").
 
         Com a reserva ainda aberta (logo depois de corrigir_reserva com
-        fechar_aba=False) não faz login, troca de hotel nem pesquisa."""
+        fechar_aba=False) não faz login, troca de hotel nem pesquisa.
+
+        `observacao_esperada`: para conferir numa sessão que não criou a
+        reserva (conferência avulsa), o texto que deve estar na observação;
+        sem ele, vale o que esta sessão gravou."""
         from playwright.sync_api import Error as ErroPlaywright
 
         resultado: dict[str, tuple[str, str, str]] = {}
@@ -472,7 +477,7 @@ class SistemaReservas:
             if not re.search(rf"reservations/{re.escape(voucher)}/edit", self._pagina.url or ""):
                 hotel = self._hotel_hits(reserva.dados.get("hotel", "")) if self._multi_propriedade else ""
                 self._abrir_reserva_conferida(voucher, hotel)
-            resultado["observacao"] = self._conferir_observacao()
+            resultado["observacao"] = self._conferir_observacao(observacao_esperada)
             if self._pdf_b2b_disponivel(reserva):
                 resultado["anexo_pdf"] = self._conferir_anexo(reserva)
             if reserva.dados.get("arrumacao"):
@@ -499,8 +504,8 @@ class SistemaReservas:
         except (OSError, ValueError):
             return False
 
-    def _conferir_observacao(self) -> tuple[str, str, str]:
-        esperado = self._observacao_gravada
+    def _conferir_observacao(self, esperado_externo: str | None = None) -> tuple[str, str, str]:
+        esperado = self._observacao_gravada or esperado_externo
         if not esperado:
             # Retomada em outra execução: o texto não foi montado nesta sessão.
             return ("", "", "nao_aplicavel")
