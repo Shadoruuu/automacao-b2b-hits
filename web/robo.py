@@ -172,8 +172,8 @@ def _executar(funcao, *args) -> None:
         _atualizar(rodando=False, atual=None, etapa=None, intervencao=None, concluido_em=now())
 
 
-def iniciar_coleta(usuario: str) -> None:
-    _disparar("coleta", usuario, 0, executar_coleta, usuario)
+def iniciar_coleta(usuario: str, automatico: bool = False) -> None:
+    _disparar("coleta", usuario, 0, executar_coleta, usuario, automatico)
 
 
 def iniciar_insercao(usuario: str, entry_ids: list[str] | None) -> int:
@@ -262,7 +262,7 @@ def _atualizar_fila(entry_id: str, **campos) -> None:
                      (*campos.values(), entry_id))
 
 
-def executar_coleta(usuario: str) -> str:
+def executar_coleta(usuario: str, automatico: bool = False) -> str:
     contagem = {"pendente": 0, "bloqueada": 0, "nao_reconhecido": 0, "outros": 0}
     registro = abrir_registro()
     try:
@@ -306,8 +306,17 @@ def executar_coleta(usuario: str) -> str:
     resumo_coleta = (f"Coleta: {len(ids)} e-mail(s) não lido(s) — {contagem['pendente']} pendente(s), "
                      f"{contagem['bloqueada']} bloqueada(s), {contagem['nao_reconhecido']} não reconhecido(s)"
                      + (f", {contagem['outros']} já processada(s) pelo robô" if contagem["outros"] else "") + ".")
-    registrar_log("coleta", resumo_coleta, usuario=usuario)
+    # A leitura automática (a cada 10 min) só entra no log quando muda algo:
+    # sem isso o log ganhava 144 linhas iguais por dia.
+    if not (automatico and resumo_coleta == _ultima_coleta_no_log()):
+        registrar_log("coleta", resumo_coleta, usuario=usuario)
     return resumo_coleta
+
+
+def _ultima_coleta_no_log() -> str | None:
+    with connect() as conn:
+        linha = conn.execute("SELECT detalhe FROM log_operacoes WHERE tipo='coleta' ORDER BY id DESC LIMIT 1").fetchone()
+    return linha["detalhe"] if linha else None
 
 
 # ------------------------------------------------------------ inserção
@@ -475,6 +484,17 @@ def reservas_inseridas() -> list[dict]:
                       "categoria": vendida, "categoria_alocada": alocada,
                       "categoria_diferente": categoria_diferente(vendida, alocada)})
     return saida
+
+
+def nunca_conferidas() -> list[str]:
+    """Reservas conferíveis que nenhuma conferência concluiu ainda (pedido de
+    2026-12-07: "se já foi conferida em algum momento, não precisa repassar").
+    Conferência que parou com erro (HITS fora, navegador caiu) não conta."""
+    with connect() as conn:
+        conferidas = {linha["localizador"] for linha in conn.execute(
+            "SELECT DISTINCT localizador FROM conferencias WHERE resultado IN ('ok', 'corrigido', 'divergente')")}
+    return [r["localizador"] for r in reservas_inseridas()
+            if r["status"] in CONFERIVEIS and r["tem_dados"] and r["localizador"] not in conferidas]
 
 
 def iniciar_conferencia(usuario: str, localizadores: list[str] | None) -> int:

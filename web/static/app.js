@@ -159,6 +159,7 @@ function renderColeta(){
   document.getElementById("qtdConferir").textContent=conta(x=>["conferir","incerta"].includes(x.status));
   document.getElementById("qtdConcluidas").textContent=conta(x=>["concluida","duplicada"].includes(x.status));
   const u=coleta.ultima_coleta;
+  document.getElementById("agendaColeta").innerHTML=textoAgenda(coleta.agenda?.coleta,"Leitura automática dos e-mails");
   document.getElementById("ultimaColeta").textContent=u?`Última coleta em ${dataHora(u.criado_em)} por ${u.usuario||"—"}. ${u.detalhe}`:"Nenhuma coleta feita ainda.";
   const emLote=conta(x=>coleta.inseriveis_em_lote.includes(x.status));
   document.getElementById("btnColetar").disabled=r.rodando;
@@ -270,7 +271,18 @@ function filtroConferencia(x){
   const busca=document.getElementById("conferenciaBusca").value.trim().toLowerCase();
   return !busca||[x.localizador,x.voucher,x.hotel].some(v=>String(v||"").toLowerCase().includes(busca));
 }
+// Trabalhos automáticos (web/agenda.py): intervalo e próxima execução.
+function textoAgenda(t,nome){
+  if(!t)return "";
+  if(!t.intervalo_min)return `<span class="agenda-auto desligada">${esc(nome)} desligada</span>`;
+  const cada=t.intervalo_min%60===0?`${t.intervalo_min/60} h`:`${t.intervalo_min} min`;
+  const hora=v=>new Date(v).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+  const proxima=t.proxima?(new Date(t.proxima)<=new Date()?" · roda assim que o robô ficar livre":` · próxima às ${hora(t.proxima)}`):"";
+  const ultima=t.ultima?` · última às ${hora(t.ultima)}${t.resultado&&t.resultado!=="disparado"?` (${esc(t.resultado)})`:""}`:"";
+  return `<span class="agenda-auto">${esc(nome)} a cada ${cada}${proxima}${ultima}</span>`;
+}
 function renderConferencia(){
+  document.getElementById("agendaConferencia").innerHTML=textoAgenda(conferencia.agenda?.conferencia,"Conferência automática das reservas nunca conferidas");
   const lista=conferencia.reservas, r=conferencia.robo||{rodando:false};
   const conta=fn=>lista.filter(fn).length;
   document.getElementById("qtdInseridas").textContent=lista.length;

@@ -11,8 +11,8 @@
   <script>
     (function(){var t=localStorage.getItem("tema")||(matchMedia("(prefers-color-scheme: dark)").matches?"escuro":"claro");document.documentElement.setAttribute("data-tema",t);})();
   </script>
-  <link rel="stylesheet" href="/static/base.css?v=7">
-  <link rel="stylesheet" href="/static/style.css?v=7">
+  <link rel="stylesheet" href="/static/base.css?v=8">
+  <link rel="stylesheet" href="/static/style.css?v=8">
 </head>
 <body>
 <section id="authScreen" class="tela-login">
@@ -88,6 +88,7 @@
           <div>
             <h1 id="coletaTitulo">Coleta de reservas</h1>
             <p class="resumo">L&ecirc; os e-mails n&atilde;o lidos da pasta B2B, extrai cada voucher e insere no HITS. <span id="ultimaColeta">Nenhuma coleta feita ainda.</span></p>
+            <p id="agendaColeta" class="agenda-linha"></p>
           </div>
           <div class="acoes-cabecalho">
             <button id="btnColetar" class="btn-secundario" type="button" onclick="coletar()">&#8635; Coletar e-mails n&atilde;o lidos</button>
@@ -115,6 +116,7 @@
           <div>
             <h1 id="conferenciaTitulo">Confer&ecirc;ncia das reservas inseridas</h1>
             <p class="resumo">Reabre no HITS as reservas que o rob&ocirc; inseriu e compara com o voucher: check-in, check-out, status, h&oacute;spedes, valor, observa&ccedil;&atilde;o, promotor e se o voucher est&aacute; anexado.</p>
+            <p id="agendaConferencia" class="agenda-linha"></p>
           </div>
           <div class="acoes-cabecalho">
             <button id="btnConferirSelecionadas" type="button" onclick="conferir(selecionadasConferencia())">Conferir selecionadas</button>
@@ -220,6 +222,6 @@
     </main>
   </div>
 </div>
-<script src="/static/app.js?v=7"></script>
+<script src="/static/app.js?v=8"></script>
 </body>
 </html>

@@ -135,3 +135,13 @@ table.tabela-campos th, table.tabela-campos td { font-size: 0.8rem; padding: 0.4
   table.tabela-movel td.col-check:first-child { display: flex; border-bottom: none; padding-bottom: 0; margin: 0; }
   .user-row { flex-direction: column; align-items: stretch; }
 }
+
+/* Trabalhos automáticos (leitura de e-mails e conferência). */
+.agenda-linha { margin: -0.4rem 0 0.6rem; }
+.agenda-auto {
+  display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; font-weight: 600;
+  color: var(--ok-texto); background: var(--ok-fundo); border: 1px solid var(--ok-linha);
+  border-radius: 999px; padding: 0.18rem 0.7rem;
+}
+.agenda-auto::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.agenda-auto.desligada { color: var(--texto-suave); background: var(--fundo); border-color: var(--borda-card); }

@@ -15,6 +15,8 @@ Login no mesmo modelo da aplicação de governança: no primeiro acesso cria-se 
 - **Conferência**: lista as reservas que o robô inseriu (registro em `data/registro_hits.sqlite`) e, para as selecionadas, reabre cada uma no HITS e compara com os dados do voucher guardados na criação: check-in, check-out, status, hóspedes, valor, observação, promotor (PILOTO TESTE; se faltar, põe) e se o voucher (`B2B_<localizador>_voucher.pdf`) está nos Anexos. Se o voucher faltar e o PDF estiver guardado, reanexa; sem PDF guardado (reservas inseridas antes de 07/12/2026), a falta é divergência e alguém anexa à mão. O resto só lê. Divergência deixa a reserva como "Conferir no HITS"; o detalhe campo a campo fica na tela.
 - **Log**: inserções, alterações (correções feitas na conferência ou retomadas), cancelamentos, ocorrências e coletas, com data, reserva e quem acionou. O robô ainda não cancela reservas; a categoria fica pronta para quando cancelar.
 
+- **Automático**: com o servidor no ar, a leitura dos e-mails roda sozinha a cada 10 min (só lê, não insere) e, a cada 1 h, a conferência das reservas que nunca tiveram uma conferência concluída; quem já foi conferida não é repassada. Aparece no log como "Automático"; a leitura só registra quando o resultado muda. Se o robô estiver ocupado, espera e roda em seguida. Intervalos em `AUTOMACAO_COLETA_MIN` e `AUTOMACAO_CONFERENCIA_MIN` (0 desliga).
+
 O servidor precisa rodar no computador que tem o Outlook Classic aberto e o `.env` do HITS configurado.
 
 ```powershell

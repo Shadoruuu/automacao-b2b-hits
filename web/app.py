@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from integrations.hits.limpeza import limpar_capturas_antigas
 
-from . import robo
+from . import agenda, robo
 from .banco import TIPOS_LOG, WEB_DIR, connect, init_db, now
 
 STATIC_DIR = WEB_DIR / "static"
@@ -69,12 +69,28 @@ async def _limpeza_diaria() -> None:
         await asyncio.sleep(24 * 60 * 60)
 
 
+async def _trabalhos_automaticos() -> None:
+    """Leitura dos e-mails e conferência automáticas (web/agenda.py)."""
+    agenda.AGENDA = agenda.Agenda()
+    while True:
+        await asyncio.sleep(agenda.GIRO_S)
+        try:
+            await asyncio.to_thread(agenda.AGENDA.giro)
+        except Exception:  # noqa: BLE001
+            log.exception("Falha na agenda automática")
+
+
+def _estado_agenda() -> dict | None:
+    return agenda.AGENDA.estado() if agenda.AGENDA else None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    limpeza = asyncio.create_task(_limpeza_diaria())
+    tarefas = [asyncio.create_task(_limpeza_diaria()), asyncio.create_task(_trabalhos_automaticos())]
     yield
-    limpeza.cancel()
+    for tarefa in tarefas:
+        tarefa.cancel()
 
 
 app = FastAPI(title="Automação B2B - TRI Hotéis", lifespan=lifespan)
@@ -231,7 +247,8 @@ def estado_coleta(user=Depends(require_user)):
         ).fetchone()
     for reserva in reservas:
         reserva["categoria_diferente"] = robo.categoria_diferente(reserva["categoria"], reserva["categoria_alocada"])
-    return {"robo": robo.instantaneo(), "reservas": reservas, "ultima_coleta": dict(ultima) if ultima else None,
+    return {"robo": robo.instantaneo(), "agenda": _estado_agenda(), "reservas": reservas,
+            "ultima_coleta": dict(ultima) if ultima else None,
             "inseriveis": list(robo.INSERIVEIS), "inseriveis_em_lote": list(robo.INSERIVEIS_EM_LOTE)}
 
 
@@ -306,7 +323,7 @@ def estado_conferencia(user=Depends(require_user)):
             ultima["campos"] = json.loads(ultima.pop("campos_json") or "null")
         reserva["ultima_conferencia"] = ultima
         reserva["conferivel"] = reserva["status"] in robo.CONFERIVEIS and reserva["tem_dados"]
-    return {"robo": robo.instantaneo(), "reservas": reservas}
+    return {"robo": robo.instantaneo(), "agenda": _estado_agenda(), "reservas": reservas}
 
 
 @app.post("/api/conferencia/iniciar", status_code=202)

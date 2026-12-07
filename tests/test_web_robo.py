@@ -382,3 +382,85 @@ def test_api_coleta_traz_a_categoria_diferente(cliente, ambiente):
         conn.execute("UPDATE fila SET categoria='STANDARD', categoria_alocada='LUXO CA' WHERE entry_id='email-ruim'")
     linhas = {x["entry_id"]: x for x in cliente.get("/api/coleta").json()["reservas"]}
     assert linhas["email-ruim"]["categoria_diferente"] is True
+
+
+# ------------------------------------------------- trabalhos automáticos
+from datetime import datetime as _dt, timedelta as _td
+
+from web import agenda as agenda_mod
+
+
+def test_leitura_automatica_nao_repete_coleta_igual_no_log(ambiente):
+    robo.executar_coleta("Arthur")
+    robo.executar_coleta(agenda_mod.USUARIO, automatico=True)
+    assert [l["tipo"] for l in _log()].count("coleta") == 1
+    robo.executar_coleta("Arthur")            # manual sempre registra
+    assert [l["tipo"] for l in _log()].count("coleta") == 2
+
+
+def test_nunca_conferidas_ignora_as_ja_conferidas(ambiente):
+    _outlook, hits = ambiente
+    robo.executar_coleta("Arthur")
+    robo.executar_insercao("Maria", ["email-bom"])
+    localizador = robo.reservas_inseridas()[0]["localizador"]
+    assert robo.nunca_conferidas() == [localizador]
+    robo._salvar_conferencia("Maria", localizador, "761900", "", "erro", None, "HITS fora")
+    assert robo.nunca_conferidas() == [localizador]      # erro não conta como conferida
+    robo._salvar_conferencia("Maria", localizador, "761900", "", "divergente", {}, "status")
+    assert robo.nunca_conferidas() == []
+
+
+def _agenda(monkeypatch, ocupado=False, pendentes=("123",)):
+    chamadas = []
+
+    def coleta(usuario, automatico=False):
+        if ocupado:
+            raise robo.RoboOcupado("ocupado")
+        chamadas.append(("coleta", usuario, automatico))
+
+    def conferencia(usuario, localizadores):
+        chamadas.append(("conferencia", usuario, list(localizadores)))
+        return len(localizadores)
+
+    monkeypatch.setattr(robo, "iniciar_coleta", coleta)
+    monkeypatch.setattr(robo, "iniciar_conferencia", conferencia)
+    monkeypatch.setattr(robo, "nunca_conferidas", lambda: list(pendentes))
+    inicio = _dt(2026, 12, 7, 8, 0)
+    return agenda_mod.Agenda(10, 60, agora=inicio), inicio, chamadas
+
+
+def test_agenda_le_emails_a_cada_10_min_e_confere_a_cada_hora(monkeypatch):
+    agenda, inicio, chamadas = _agenda(monkeypatch)
+    assert agenda.giro(inicio) == []                                  # nada vencido ao subir
+    assert agenda.giro(inicio + _td(minutes=1)) == ["coleta"]
+    assert agenda.giro(inicio + _td(minutes=5)) == []
+    assert agenda.giro(inicio + _td(minutes=11)) == ["coleta"]
+    assert agenda.giro(inicio + _td(minutes=60)) == ["coleta"]        # as duas venceram: uma por vez
+    assert agenda.giro(inicio + _td(minutes=60, seconds=30)) == ["conferencia"]
+    assert ("coleta", "Automático", True) in chamadas
+    assert ("conferencia", "Automático", ["123"]) in chamadas
+
+
+def test_agenda_com_robo_ocupado_tenta_no_proximo_giro(monkeypatch):
+    agenda, inicio, _chamadas = _agenda(monkeypatch, ocupado=True)
+    assert agenda.giro(inicio + _td(minutes=1)) == []
+    assert agenda.estado()["coleta"]["ultima"] is None               # continua vencida
+
+
+def test_conferencia_automatica_sem_pendentes_nao_abre_o_hits(monkeypatch):
+    agenda, inicio, chamadas = _agenda(monkeypatch, pendentes=())
+    agenda.trabalhos["coleta"]["proxima"] = None
+    assert agenda.giro(inicio + _td(minutes=60)) == []
+    assert chamadas == [] and agenda.estado()["conferencia"]["resultado"] == "nada a conferir"
+
+
+def test_intervalo_zero_desliga(monkeypatch):
+    monkeypatch.setenv("AUTOMACAO_COLETA_MIN", "0")
+    agenda = agenda_mod.Agenda(conferencia_min=60)
+    assert agenda.estado()["coleta"]["proxima"] is None
+
+
+def test_api_traz_a_agenda(cliente, monkeypatch):
+    monkeypatch.setattr(agenda_mod, "AGENDA", agenda_mod.Agenda(10, 60))
+    assert cliente.get("/api/coleta").json()["agenda"]["coleta"]["intervalo_min"] == 10
+    assert cliente.get("/api/conferencia").json()["agenda"]["conferencia"]["intervalo_min"] == 60
