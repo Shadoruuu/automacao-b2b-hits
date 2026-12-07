@@ -85,6 +85,11 @@ modal_apartamento:
   # Quando não se sabe o número do apto de antemão, usar o primeiro visível:
   botao_selecionar_apto_qualquer: "button[id^='btn_selectRoom_']"
   botao_confirmar: "#btn_save_selectUpdateRoom"
+  # "X" que fecha a janela sem escolher apartamento (cancelRooms). Gravado
+  # numa intervenção ao vivo em 2026-12-07: a STANDARD veio sem apartamento.
+  botao_cancelar: "#btn_cancel_selectUpdateRoom"
+  # Quanto esperar o 1º apartamento aparecer antes de dar a janela por vazia.
+  espera_aptos_ms: 10000
 
 modal_atualizacao_diaria:
   # O modal que aparece durante a CRIAÇÃO (logo após confirmar o

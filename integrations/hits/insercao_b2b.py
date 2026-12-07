@@ -97,6 +97,10 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
         except ErroTemporario as erro:
             registro.registrar(localizador, "erro", str(erro), hotel=hotel)
             raise
+        # Categoria em que o HITS ficou (pode ser upgrade da vendida): a
+        # interface mostra quando difere do voucher.
+        reserva.dados["categoria_alocada"] = getattr(sistema, "categoria_hits", None) or ""
+        reserva.dados["categoria_alocada_codigo"] = getattr(sistema, "categoria_codigo", None) or ""
         registro.registrar(localizador, "criada", "Reserva criada; correção em seguida.",
                            hotel=hotel, voucher=voucher, dados=_dados_sem_auditoria(reserva))
         log.info("Reserva criada: voucher %s.", voucher)
@@ -173,6 +177,7 @@ def resumo_simulacao(resultado: ResultadoAdaptacao, revelar: bool = False) -> di
             "check_out": dados.get("data_saida"),
             "hospedes": dados.get("qtd_hospedes"),
             "composicao": dados.get("tipo_quarto"),
+            "categoria": dados.get("categoria_voucher"),
             "valor_total": dados.get("valor"),
             "anexa_pdf": bool(_pdf_disponivel(reserva)),
             # A categoria do HITS só se sabe na busca de disponibilidade; aqui

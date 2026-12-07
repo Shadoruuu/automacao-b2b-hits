@@ -53,6 +53,8 @@ class HitsFalso:
         self.usou_fallback_luxo = False
         self.motivo_fallback = None
         self.usou_fallback_twin = False
+        self.categoria_hits = "LUXO CA"      # o voucher de teste vendeu LUXO
+        self.categoria_codigo = "CALX"
 
     def __enter__(self):
         return self
@@ -345,3 +347,38 @@ def test_migracao_do_log_preserva_registros(tmp_path, monkeypatch):
     banco.init_db()   # rodar de novo não migra outra vez
     banco.registrar_log("conferencia", "nova")
     assert [(l["tipo"], l["detalhe"]) for l in _log()] == [("coleta", "antiga"), ("conferencia", "nova")]
+
+
+def test_categoria_igual_a_vendida_nao_e_destacada(ambiente):
+    robo.executar_coleta("Arthur")
+    robo.executar_insercao("Maria", ["email-bom"])
+    linha = _fila()["email-bom"]
+    assert (linha["categoria"], linha["categoria_alocada"]) == ("LUXO", "LUXO CA")
+    assert not any("diferente da categoria" in l["detalhe"] for l in _log())
+    assert robo.reservas_inseridas()[0]["categoria_diferente"] is False
+
+
+def test_upgrade_de_categoria_aparece_na_fila_no_log_e_na_conferencia(ambiente):
+    _outlook, hits = ambiente
+    hits.categoria_hits, hits.categoria_codigo = "SUPERIOR CA", "CASP"
+    robo.executar_coleta("Arthur")
+    robo.executar_insercao("Maria", ["email-bom"])
+    linha = _fila()["email-bom"]
+    assert (linha["categoria"], linha["categoria_alocada"]) == ("LUXO", "SUPERIOR CA")
+    insercao = next(l for l in _log() if l["tipo"] == "insercao")
+    assert "Alocada em SUPERIOR CA, diferente da categoria do voucher (LUXO)." in insercao["detalhe"]
+    reserva = robo.reservas_inseridas()[0]
+    assert (reserva["categoria"], reserva["categoria_alocada"], reserva["categoria_diferente"]) == (
+        "LUXO", "SUPERIOR CA", True)
+
+
+def test_api_coleta_traz_a_categoria_diferente(cliente, ambiente):
+    _outlook, hits = ambiente
+    hits.categoria_hits = "SUPERIOR CA"
+    robo.executar_coleta("Arthur")
+    robo.executar_insercao("Maria", ["email-bom"])
+    robo.executar_coleta("Arthur")   # e-mail já lido sai; a linha some
+    with banco.connect() as conn:    # simula o e-mail ainda na lista
+        conn.execute("UPDATE fila SET categoria='STANDARD', categoria_alocada='LUXO CA' WHERE entry_id='email-ruim'")
+    linhas = {x["entry_id"]: x for x in cliente.get("/api/coleta").json()["reservas"]}
+    assert linhas["email-ruim"]["categoria_diferente"] is True

@@ -135,3 +135,17 @@ def test_sem_hotel_fica_ausente():
     d = extrair("Hóspede: Fulano\nCheck-in: 01/02/2027\nCheck-out: 03/02/2027\n")
     assert d["hotel"]["nome"] is None
     assert "hotel.nome" in d["validacao"]["campos_ausentes"]
+
+
+def test_categoria_standard_sem_rotulo_no_bloco_do_hotel(texto_voucher_pdf):
+    # Reserva 25597312: o PDF trazia "STANDARD" sozinho abaixo da cidade do hotel.
+    texto = texto_voucher_pdf.replace("\nLUXO\n", "\nSTANDARD\n", 1)
+    assert "\nSTANDARD\n" in texto
+    d = extrair(texto, email_remetente="reservas@trihotel.com.br")
+    assert d["acomodacao"]["categoria"] == "STANDARD"
+    assert "acomodacao.categoria" not in d["validacao"]["campos_ausentes"]
+
+
+def test_palavra_qualquer_no_bloco_do_hotel_nao_vira_categoria(texto_voucher_pdf):
+    d = extrair(texto_voucher_pdf.replace("\nLUXO\n", "\nSUPERIOR\n", 1), email_remetente="reservas@trihotel.com.br")
+    assert d["acomodacao"]["categoria"] is None

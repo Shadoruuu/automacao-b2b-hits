@@ -60,6 +60,8 @@ def init_db() -> None:
             status TEXT NOT NULL,
             detalhe TEXT,
             voucher TEXT,
+            categoria TEXT,
+            categoria_alocada TEXT,
             coletado_em TEXT NOT NULL,
             atualizado_em TEXT NOT NULL
         );
@@ -78,6 +80,10 @@ def init_db() -> None:
         CREATE INDEX IF NOT EXISTS conferencias_localizador ON conferencias(localizador, id);
         """)
         _criar_ou_migrar_log(conn)
+        existentes = {linha[1] for linha in conn.execute("PRAGMA table_info(fila)")}
+        for coluna in ("categoria", "categoria_alocada"):   # filas criadas antes de 2026-12-07
+            if coluna not in existentes:
+                conn.execute(f"ALTER TABLE fila ADD COLUMN {coluna} TEXT")
         conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now(),))
 
 

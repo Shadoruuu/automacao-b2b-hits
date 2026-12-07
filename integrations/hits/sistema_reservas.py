@@ -50,6 +50,13 @@ log = logging.getLogger(__name__)
 
 # Acima disso a busca por localizador não filtrou (ver _pesquisar_localizador_canal).
 MAX_VOUCHERS_POR_LOCALIZADOR = 5
+# Categorias com janela de apartamentos vazia que o robô pula numa criação.
+MAX_CATEGORIAS_SEM_QUARTO = 6
+
+
+def _codigo_do_bloco(descricao: str) -> str:
+    """Código da categoria (1ª linha do bloco da busca, ex.: CALX)."""
+    return next((linha.strip() for linha in descricao.splitlines() if linha.strip()), "")
 
 
 # Únicos campos confirmados editáveis numa reserva já criada, sem precisar
@@ -187,6 +194,7 @@ class SistemaReservas:
         self.usou_fallback_twin = False
         self.categoria_usada = None
         self.categoria_codigo = None
+        self._codigos_sem_quarto = set()
         self._observacao_gravada = None
         self.valor_diaria = None
         self.aviso_criancas = None
@@ -234,7 +242,7 @@ class SistemaReservas:
             self._etapa("categoria", self._selecionar_categoria, reserva, pode_pular=False,
                         orientacao="Deixe a lista de categorias visível e clique em Repetir.")
             # Nunca repetir: o clique de confirmação pode já ter criado a reserva.
-            self._etapa("apartamento", self._selecionar_apartamento, pode_repetir=False,
+            self._etapa("apartamento", self._selecionar_apartamento, reserva, pode_repetir=False,
                         orientacao=("NÃO clique de novo sem conferir. Se a reserva foi criada, deixe a tela "
                                     "nela (/reservations/<voucher>/edit) e clique em Seguir. Se não foi, "
                                     "crie manualmente e deixe a tela nela; ou Cancele."))
@@ -1484,6 +1492,9 @@ class SistemaReservas:
             raise ErroTemporario("Nenhuma categoria de quarto retornada pela busca de disponibilidade.")
 
         descricoes = [blocos.nth(i).inner_text() for i in range(total)]
+        # Categorias cuja janela de apartamentos já veio vazia nesta criação
+        # (ver _selecionar_apartamento): a busca ainda as lista, mas não servem.
+        sem_quarto = {i for i, d in enumerate(descricoes) if _codigo_do_bloco(d) in self._codigos_sem_quarto}
         # Pela composição de camas: criança < 5 anos não conta (2026-11-26).
         qtd_hospedes = ocupantes_de_cama(reserva.dados, int(reserva.dados["qtd_hospedes"]))
         # Regra de 2026-11-23: sempre Standard (ou a Luxo básica de hotel sem
@@ -1495,6 +1506,7 @@ class SistemaReservas:
         indice, rotulo, montar_casal, motivo_conferir = escolher_categoria(
             descricoes, qtd_hospedes, reserva.dados.get("tipo_quarto", ""), reserva.dados.get("categoria_nivel"),
             nivel_obrigatorio=reserva.dados.get("categoria_obrigatoria") or None,
+            indisponiveis=sem_quarto,
         )
         # O aviso de idade de criança que faltou vai junto (observação + e-mail).
         self.motivo_fallback = "\n".join(m for m in (motivo_conferir, self.aviso_criancas) if m) or None
@@ -1537,8 +1549,29 @@ class SistemaReservas:
         botao_confirmar.wait_for(state="visible", timeout=10000)
         botao_confirmar.click()
 
-    def _selecionar_apartamento(self) -> None:
+    def _selecionar_apartamento(self, reserva: Reserva | None = None) -> None:
         cfg = config.SELETORES["modal_apartamento"]
+        # A busca pode listar uma categoria (com "N Disponível") cuja janela de
+        # apartamentos vem vazia (achado ao vivo em 2026-12-07, Executive
+        # Caxias, STANDARD: o clique esperou 15 s e travou). Nada foi gravado
+        # até aqui: fecha a janela, refaz a busca e escolhe a próxima
+        # categoria pela regra (mesmo nível, senão o upgrade Standard → Luxo
+        # → Superior). Para quando a regra não tiver mais o que oferecer.
+        for _ in range(MAX_CATEGORIAS_SEM_QUARTO):
+            if self._visivel(cfg["botao_selecionar_apto_qualquer"], timeout=cfg.get("espera_aptos_ms", 10000)):
+                break
+            if reserva is None:
+                raise ErroTemporario("A janela de apartamentos abriu sem nenhum apartamento disponível.")
+            codigo = self.categoria_codigo or ""
+            log.warning("Categoria %s sem apartamento livre na janela; fechando e tentando a próxima.", codigo)
+            self._codigos_sem_quarto.add(codigo)
+            self._pagina.locator(cfg["botao_cancelar"]).first.click()
+            self._pagina.wait_for_timeout(800)
+            self._pagina.click(config.SELETORES["busca_apartamento"]["botao_buscar"])
+            self._pagina.wait_for_timeout(1500)
+            self._selecionar_categoria(reserva)   # ErroTemporario quando não sobra categoria
+        else:
+            raise ErroTemporario("Nenhuma categoria da busca tinha apartamento livre na janela de seleção.")
         self._pagina.locator(cfg["botao_selecionar_apto_qualquer"]).first.click()
         # A partir da tentativa do clique, o servidor pode ter gravado mesmo
         # que o navegador reporte timeout. Tratar como resultado incerto.

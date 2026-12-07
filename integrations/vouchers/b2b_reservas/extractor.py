@@ -333,9 +333,10 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
             fontes["hits.composicao_quarto"] = {"regra": "TWIN padrao para 2 hospedes, salvo CASAL explicito no voucher"}
 
     # Alguns formatos imprimem a categoria do quarto sem rótulo entre o
-    # endereço do hotel e a pensão. Preserva como candidata para conferência.
+    # endereço do hotel e a pensão. Só aceita as categorias que o robô sabe
+    # escolher no HITS (Luxo e Standard); qualquer outra continua bloqueada.
     for indice, linha in enumerate(linhas):
-        if (_norm(linha) == "luxo" and indice > 0 and not dados["acomodacao"]["categoria"]
+        if (_norm(linha) in {"luxo", "standard", "std"} and indice > 0 and not dados["acomodacao"]["categoria"]
                 and "hotel" in _norm(" ".join(linhas[max(0, indice - 3):indice]))):
             dados["auditoria"]["opcoes_candidatas"]["acomodacao.categoria"] = [linha.strip()]
             dados["acomodacao"]["categoria"] = linha.strip()

@@ -27,6 +27,7 @@ from integrations.hits.erros import ErroDuplicado, ErroSistema, ErroTemporario, 
 from integrations.hits.insercao_b2b import inserir, marcar_email_se_concluida, resumo_simulacao
 from integrations.hits.intervencao import InterrupcaoManual
 from integrations.hits.registro import Registro
+from integrations.hits.regras import categoria_diferente
 from integrations.hits.reserva import Reserva
 from integrations.hits.retry import com_retry
 from integrations.outlook.privacy import redigir_assunto
@@ -199,7 +200,8 @@ def pedir_parada() -> None:
 
 
 # ------------------------------------------------------------ coleta
-def _linha_da_fila(mensagem, resumo: dict | None, status: str, detalhe: str, voucher: str | None) -> dict:
+def _linha_da_fila(mensagem, resumo: dict | None, status: str, detalhe: str, voucher: str | None,
+                   categoria_alocada: str | None = None) -> dict:
     hits = (resumo or {}).get("hits") or {}
     return {
         "entry_id": mensagem.id,
@@ -211,6 +213,8 @@ def _linha_da_fila(mensagem, resumo: dict | None, status: str, detalhe: str, vou
         "check_out": hits.get("check_out"),
         "hospede": hits.get("contato_nome"),
         "composicao": hits.get("composicao"),
+        "categoria": hits.get("categoria"),
+        "categoria_alocada": categoria_alocada,
         "valor": str(hits["valor_total"]) if hits.get("valor_total") is not None else None,
         "status": status,
         "detalhe": detalhe,
@@ -218,17 +222,34 @@ def _linha_da_fila(mensagem, resumo: dict | None, status: str, detalhe: str, vou
     }
 
 
+def categoria_alocada(linha_registro: dict | None) -> str | None:
+    """Categoria em que a reserva ficou no HITS, guardada pelo robô na criação."""
+    try:
+        return json.loads((linha_registro or {}).get("dados_json") or "{}").get("categoria_alocada") or None
+    except ValueError:
+        return None
+
+
+def descrever_categoria(vendida: str | None, alocada: str | None) -> str:
+    """Texto para o log quando a reserva ficou noutra categoria; vazio se igual."""
+    if not categoria_diferente(vendida, alocada):
+        return ""
+    return f"Alocada em {alocada}, diferente da categoria do voucher ({vendida})."
+
+
 def _salvar_na_fila(linha: dict) -> None:
     agora = now()
     with connect() as conn:
         conn.execute("""
             INSERT INTO fila(entry_id, recebido_em, assunto, localizador, hotel, check_in, check_out, hospede,
-                             composicao, valor, status, detalhe, voucher, coletado_em, atualizado_em)
+                             composicao, categoria, categoria_alocada, valor, status, detalhe, voucher,
+                             coletado_em, atualizado_em)
             VALUES (:entry_id, :recebido_em, :assunto, :localizador, :hotel, :check_in, :check_out, :hospede,
-                    :composicao, :valor, :status, :detalhe, :voucher, :agora, :agora)
+                    :composicao, :categoria, :categoria_alocada, :valor, :status, :detalhe, :voucher, :agora, :agora)
             ON CONFLICT(entry_id) DO UPDATE SET recebido_em=excluded.recebido_em, assunto=excluded.assunto,
                 localizador=excluded.localizador, hotel=excluded.hotel, check_in=excluded.check_in,
                 check_out=excluded.check_out, hospede=excluded.hospede, composicao=excluded.composicao,
+                categoria=excluded.categoria, categoria_alocada=excluded.categoria_alocada,
                 valor=excluded.valor, status=excluded.status, detalhe=excluded.detalhe, voucher=excluded.voucher,
                 coletado_em=excluded.coletado_em, atualizado_em=excluded.atualizado_em
         """, {**linha, "agora": agora})
@@ -252,7 +273,7 @@ def executar_coleta(usuario: str) -> str:
             _mensagem(f"{len(mensagens)} e-mail(s) não lido(s) encontrado(s).")
             for indice, mensagem in enumerate(mensagens, start=1):
                 _atualizar(atual={"assunto": redigir_assunto(mensagem.assunto)}, etapa="leitura")
-                resumo, voucher = None, None
+                resumo, voucher, alocada = None, None, None
                 try:
                     resultado = adaptar(extrair_voucher(reader, cfg, mensagem))
                     resumo = resumo_simulacao(resultado)
@@ -261,13 +282,14 @@ def executar_coleta(usuario: str) -> str:
                     if anterior and anterior["status"] != "bloqueada":
                         # O robô já passou por este localizador: mostra onde parou.
                         status, detalhe, voucher = anterior["status"], anterior.get("detalhe") or "", anterior.get("voucher")
+                        alocada = categoria_alocada(anterior)
                     elif not resultado.pode_gravar:
                         status, detalhe = "bloqueada", "; ".join(resultado.bloqueios)
                     else:
                         status, detalhe = "pendente", "; ".join(resultado.avisos)
                 except Exception as erro:  # noqa: BLE001 — um e-mail ruim não para a coleta
                     status, detalhe = "nao_reconhecido", str(erro) or erro.__class__.__name__
-                linha = _linha_da_fila(mensagem, resumo, status, detalhe, voucher)
+                linha = _linha_da_fila(mensagem, resumo, status, detalhe, voucher, alocada)
                 _salvar_na_fila(linha)
                 contagem[status if status in contagem else "outros"] += 1
                 _mensagem(f"{linha['localizador'] or linha['assunto']}: {status.replace('_', ' ')}.")
@@ -330,7 +352,7 @@ ROTULOS = {
 
 
 def _registrar_resultado(usuario: str, localizador: str, hotel: str, criado: str | None, trabalhou: bool,
-                         status: str, detalhe: str, voucher: str | None) -> None:
+                         status: str, detalhe: str, voucher: str | None, nota_categoria: str = "") -> None:
     if not trabalhou:
         # O registro do robô já tinha este localizador como concluído/incerto/duplicado: nada foi tocado no HITS.
         registrar_log("ocorrencia", f"Nada feito no HITS: localizador já estava como {ROTULOS.get(status, status)} "
@@ -340,6 +362,7 @@ def _registrar_resultado(usuario: str, localizador: str, hotel: str, criado: str
     corrigido = "Corrigido na conferência" in detalhe
     if criado:
         texto = "Reserva criada no HITS e conferida." if status == "concluida" else "Reserva criada no HITS."
+        texto = f"{texto} {nota_categoria}".strip()
         registrar_log("insercao", texto, localizador=localizador, voucher=criado, hotel=hotel, usuario=usuario)
     if status == "concluida" and (corrigido or not criado):
         texto = detalhe if corrigido else f"Correção e conferência concluídas em reserva já existente. {detalhe}".strip()
@@ -419,9 +442,11 @@ def _inserir_um(usuario: str, entry_id: str, reader, cfg, sistema, registro: Reg
     status = final.get("status") or ("erro" if erro else status)
     detalhe = final.get("detalhe") or (str(erro) if erro else "")
     voucher = final.get("voucher") or progresso.voucher_criado
-    _atualizar_fila(entry_id, status=status, detalhe=detalhe, voucher=voucher)
+    alocada = categoria_alocada(final)
+    _atualizar_fila(entry_id, status=status, detalhe=detalhe, voucher=voucher, categoria_alocada=alocada)
     _registrar_resultado(usuario, localizador, hotel, progresso.voucher_criado, progresso.trabalhou,
-                         status, detalhe, voucher)
+                         status, detalhe, voucher,
+                         nota_categoria=descrever_categoria(reserva.dados.get("categoria_voucher"), alocada))
     _mensagem(f"{localizador}: {ROTULOS.get(status, status)}" + (f" — voucher {voucher}." if voucher else "."),
               "info" if status == "concluida" else "aviso")
     marcar_email_se_concluida(status, entry_id, marcar=reader.marcar_como_lido)   # já loga o resultado
@@ -436,9 +461,20 @@ def reservas_inseridas() -> list[dict]:
         linhas = registro.listar()
     finally:
         registro.fechar()
-    return [{**{k: v for k, v in linha.items() if k != "dados_json"},
-             "tem_dados": bool(linha.get("dados_json"))}
-            for linha in linhas if linha.get("voucher")]
+    saida = []
+    for linha in linhas:
+        if not linha.get("voucher"):
+            continue
+        try:
+            dados = json.loads(linha.get("dados_json") or "{}")
+        except ValueError:
+            dados = {}
+        vendida, alocada = dados.get("categoria_voucher") or None, dados.get("categoria_alocada") or None
+        saida.append({**{k: v for k, v in linha.items() if k != "dados_json"},
+                      "tem_dados": bool(linha.get("dados_json")),
+                      "categoria": vendida, "categoria_alocada": alocada,
+                      "categoria_diferente": categoria_diferente(vendida, alocada)})
+    return saida
 
 
 def iniciar_conferencia(usuario: str, localizadores: list[str] | None) -> int:

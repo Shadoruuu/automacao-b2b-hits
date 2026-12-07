@@ -931,6 +931,10 @@ td.vazio { padding: 26px 12px; color: var(--muted); text-align: center; }
 .s-inserindo { background: #fff0e7; color: #873500; }
 .s-concluida { background: #e4f4e9; color: #145936; }
 .s-conferir { background: #e8eefc; color: #2a4689; }
+.s-categoria { background: #fff1d6; color: #8a5300; margin-top: 6px; }
+.tabela-reservas td small.categoria-troca { color: #8a5300; }
+html[data-theme="dark"] .s-categoria { background: #4a3510; color: #ffd08a; }
+html[data-theme="dark"] .tabela-reservas td small.categoria-troca { color: #ffd08a; }
 .s-erro { background: #fde8e6; color: #8a2d25; }
 
 .log-filtros { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 14px; }

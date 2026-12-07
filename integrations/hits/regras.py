@@ -82,6 +82,10 @@ def resolver_hotel(hotel_bruto: str, hoteis: list[dict]) -> str:
 # básica deles é a Luxo. Então: Standard quando o hotel tem; senão a Luxo
 # básica. Nunca Superior, Suíte, Master, Flat, Slim nem PNE.
 NIVEIS_ACIMA = ("SUPERIOR", "SUITE", "MASTER", "FLAT", "SLIM", "EXECUTIVA", "TEMATICA", "PNE")
+# B2B (pedido de 2026-12-07): sem quarto na categoria vendida, sobe um nível
+# nesta ordem. Nunca desce: Standard só quando o voucher vendeu Standard.
+ORDEM_UPGRADE = ("STANDARD", "LUXO", "SUPERIOR")
+ROTULO_NIVEL = {"STANDARD": "STD", "LUXO": "LUXO", "SUPERIOR": "SUP"}
 TIPOS = {
     "CASAL": re.compile(r"\bCA(SAL)?\b(?!\s*\+\s*\d)"),
     "CASAL +1": re.compile(r"\bCA(SAL)?\s*\+\s*1\b|\bC\+1"),
@@ -112,6 +116,30 @@ def nivel_da_categoria_vendida(categoria: str | None) -> str | None:
     return None
 
 
+def nivel_da_categoria_hits(nome: str | None) -> str | None:
+    """Nível (STANDARD, LUXO ou SUPERIOR) de uma categoria do HITS pelo nome
+    ("LUXO CA", "CASAL STANDARD", "SUPERIOR CA"), pela mesma regra da
+    escolha: sem Standard e sem nível acima, é a Luxo básica. Suíte, Master,
+    PNE etc. ficam None."""
+    cab = sem_acento(nome or "").upper().strip()
+    if not cab:
+        return None
+    if "SUPERIOR" in cab and not any(m in cab for m in NIVEIS_ACIMA if m != "SUPERIOR"):
+        return "SUPERIOR"
+    if any(m in cab for m in NIVEIS_ACIMA):
+        return None
+    return "STANDARD" if e_standard(cab) else "LUXO"
+
+
+def categoria_diferente(vendida: str | None, alocada: str | None) -> bool | None:
+    """True se a categoria em que a reserva ficou no HITS não é do nível
+    vendido no voucher; None quando falta um dos dois para comparar."""
+    if not vendida or not alocada:
+        return None
+    nivel_vendido = nivel_da_categoria_vendida(vendida)
+    return nivel_vendido is None or nivel_da_categoria_hits(alocada) != nivel_vendido
+
+
 def nivel_coobrastur(nomes_categorias: list[str]) -> str:
     """"STANDARD" se o hotel tem alguma categoria Standard; senão "LUXO"."""
     return "STANDARD" if any(e_standard(cabecalho_categoria(n)) for n in nomes_categorias) else "LUXO"
@@ -119,7 +147,7 @@ def nivel_coobrastur(nomes_categorias: list[str]) -> str:
 
 def escolher_categoria(
     descricoes: list[str], qtd_hospedes: int, tipo_quarto: str = "", nivel: str | None = None,
-    nivel_obrigatorio: str | None = None,
+    nivel_obrigatorio: str | None = None, indisponiveis: set[int] | frozenset[int] = frozenset(),
 ) -> tuple[int, str, bool, str | None]:
     """Escolhe a categoria entre os blocos devolvidos pela busca do HITS.
 
@@ -134,14 +162,21 @@ def escolher_categoria(
     ErroTemporario só quando não há categoria utilizável.
 
     `nivel_obrigatorio` ("STANDARD" ou "LUXO") vem da categoria VENDIDA no
-    voucher (B2B): só esse nível serve, sem cair para outro nem para
-    "qualquer categoria". Pedido de 2026-12-03: o B2B vendeu LUXO e o robô
-    criou em CAST (Casal Standard) no Xanxerê — incorreto.
+    voucher (B2B). Pedido de 2026-12-03: o B2B vendeu LUXO e o robô criou em
+    CAST (Casal Standard) no Xanxerê — incorreto. Pedido de 2026-12-07: se a
+    busca não trouxer quarto do nível vendido (a categoria some da tela ou
+    aparece com 0 disponível), sobe na ORDEM_UPGRADE (Standard → Luxo →
+    Superior) e avisa na observação; nunca desce, nunca "qualquer categoria".
     """
+    # Categoria esgotada pode vir na lista com "0 Disponível": não serve.
+    # `indisponiveis`: blocos cuja janela de apartamentos já veio vazia.
+    sem_vaga = {i for i, d in enumerate(descricoes) if re.search(r"(?i)(?<!\d)0\s+dispon", d)} | set(indisponiveis)
     cabecalhos = [cabecalho_categoria(d) for d in descricoes]
     pede_twin = bool(re.search(r"\bTWIN\b|SOLTEIRO", sem_acento(tipo_quarto).upper()))
 
     def do_nivel(cab: str, nivel_alvo: str) -> bool:
+        if nivel_alvo == "SUPERIOR":
+            return "SUPERIOR" in cab and not any(m in cab for m in NIVEIS_ACIMA if m != "SUPERIOR")
         if any(m in cab for m in NIVEIS_ACIMA):
             return False
         if nivel_alvo == "STANDARD":
@@ -155,22 +190,31 @@ def escolher_categoria(
     else:
         ordem = []
 
-    niveis = (nivel_obrigatorio,) if nivel_obrigatorio else ("STANDARD", "LUXO")
+    if nivel_obrigatorio in ORDEM_UPGRADE:
+        niveis = ORDEM_UPGRADE[ORDEM_UPGRADE.index(nivel_obrigatorio):]
+    elif nivel_obrigatorio:
+        niveis = (nivel_obrigatorio,)
+    else:
+        niveis = ("STANDARD", "LUXO")
     for nivel_alvo in niveis:
-        elegiveis = [i for i, cab in enumerate(cabecalhos) if do_nivel(cab, nivel_alvo)]
+        elegiveis = [i for i, cab in enumerate(cabecalhos) if i not in sem_vaga and do_nivel(cab, nivel_alvo)]
         for tipo, montar_casal in ordem:
             for i in elegiveis:
                 if TIPOS[tipo].search(cabecalhos[i]):
                     pedido = "TWIN" if pede_twin else ("CASAL" if qtd_hospedes <= 2 else tipo)
-                    return i, f"{pedido} {'STD' if nivel_alvo == 'STANDARD' else 'LUXO'}", montar_casal, None
+                    motivo = None
+                    if nivel_obrigatorio and nivel_alvo != nivel_obrigatorio:
+                        motivo = (f"UPGRADE - SEM DISPONIBILIDADE EM {nivel_obrigatorio}, "
+                                  f"ALOCADO EM {nivel_alvo} ({cabecalhos[i]})")
+                    return i, f"{pedido} {ROTULO_NIVEL[nivel_alvo]}", montar_casal, motivo
 
     if nivel_obrigatorio:
         raise ErroTemporario(
-            f"O voucher vendeu {nivel_obrigatorio} e a busca não devolveu categoria {nivel_obrigatorio} "
-            f"para {qtd_hospedes} hóspede(s){' TWIN' if pede_twin else ''} nessas datas — reserva não criada, "
-            "escolha a categoria manualmente."
+            f"O voucher vendeu {nivel_obrigatorio} e a busca não devolveu quarto em "
+            f"{' nem '.join(niveis)} para {qtd_hospedes} hóspede(s){' TWIN' if pede_twin else ''} "
+            "nessas datas — reserva não criada, escolha a categoria manualmente."
         )
-    nao_pne = [i for i, cab in enumerate(cabecalhos) if "PNE" not in cab
+    nao_pne = [i for i, cab in enumerate(cabecalhos) if "PNE" not in cab and i not in sem_vaga
                and (pede_twin or not TIPOS["TWIN"].search(cab))]
     if nao_pne:
         i = nao_pne[0]

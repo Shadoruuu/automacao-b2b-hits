@@ -149,9 +149,31 @@ class TestCategoriaVendida:
         # 2026-12-03, Xanxerê: o B2B vendeu LUXO e o robô criou em CAST.
         assert regras.escolher_categoria([CAST, LUXO_CA], 1, "CASAL", nivel_obrigatorio="LUXO")[:2] == (1, "CASAL LUXO")
 
-    def test_sem_luxo_nao_cai_para_outra(self):
-        with pytest.raises(ErroTemporario, match="vendeu LUXO"):
-            regras.escolher_categoria([CAST, SUPERIOR_CA], 1, "CASAL", nivel_obrigatorio="LUXO")
+    def test_sem_luxo_sobe_para_superior_e_avisa(self):
+        indice, rotulo, _, motivo = regras.escolher_categoria(
+            [CAST, SUPERIOR_CA], 1, "CASAL", nivel_obrigatorio="LUXO")
+        assert (indice, rotulo) == (1, "CASAL SUP")
+        assert motivo.startswith("UPGRADE - SEM DISPONIBILIDADE EM LUXO, ALOCADO EM SUPERIOR")
+
+    def test_standard_fora_da_tela_sobe_para_luxo(self):
+        # 2026-12-07: a tela de seleção às vezes não mostra a Standard.
+        indice, rotulo, _, motivo = regras.escolher_categoria(
+            [SUPERIOR_CA, LUXO_CA], 1, "CASAL", nivel_obrigatorio="STANDARD")
+        assert (indice, rotulo) == (1, "CASAL LUXO")
+        assert "SEM DISPONIBILIDADE EM STANDARD, ALOCADO EM LUXO" in motivo
+
+    def test_standard_esgotada_com_zero_disponivel_sobe(self):
+        cast_esgotada = CAST + chr(10) + "0 Disponível"
+        assert regras.escolher_categoria(
+            [cast_esgotada, LUXO_CA], 1, "CASAL", nivel_obrigatorio="STANDARD")[:2] == (1, "CASAL LUXO")
+
+    def test_standard_vendida_e_disponivel_fica_em_standard(self):
+        assert regras.escolher_categoria(
+            [LUXO_CA, CAST], 1, "CASAL", nivel_obrigatorio="STANDARD") == (1, "CASAL STD", False, None)
+
+    def test_superior_esgotada_nao_desce_nem_usa_qualquer(self):
+        with pytest.raises(ErroTemporario, match="vendeu LUXO.*LUXO nem SUPERIOR"):
+            regras.escolher_categoria([CAST], 1, "CASAL", nivel_obrigatorio="LUXO")
 
     def test_sem_nivel_obrigatorio_mantem_regra_coobrastur(self):
         assert regras.escolher_categoria([LUXO_CA, CAST], 1)[:2] == (1, "CASAL STD")
@@ -233,3 +255,19 @@ class TestArrumacaoConfere:
     def test_diferente_ou_vazia(self):
         assert not regras.arrumacao_confere("CASAL", ["SINGLE"])
         assert not regras.arrumacao_confere("", ["SINGLE"])
+
+
+@pytest.mark.parametrize("nome, nivel", [
+    ("LUXO CA", "LUXO"), ("CASAL STANDARD", "STANDARD"), ("STD TWIN", "STANDARD"),
+    ("SUPERIOR CA", "SUPERIOR"), ("SUITE MASTER", None), ("LUXO PNE", None), ("", None),
+])
+def test_nivel_da_categoria_hits(nome, nivel):
+    assert regras.nivel_da_categoria_hits(nome) == nivel
+
+
+@pytest.mark.parametrize("vendida, alocada, diferente", [
+    ("STANDARD", "CASAL STANDARD", False), ("STANDARD", "LUXO CA", True), ("LUXO", "SUPERIOR CA", True),
+    ("LUXO", "LUXO CA", False), ("LUXO", "CASAL STANDARD", True), ("LUXO", None, None), (None, "LUXO CA", None),
+])
+def test_categoria_diferente(vendida, alocada, diferente):
+    assert regras.categoria_diferente(vendida, alocada) is diferente

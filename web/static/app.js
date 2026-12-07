@@ -141,6 +141,12 @@ let coletaTimer = null;
 let roboAtual = {rodando:false};
 let ultimoRodando = false;
 
+// Categoria vendida no voucher × categoria em que a reserva ficou no HITS.
+function categoriaInfo(x){
+  if(x.categoria_alocada&&x.categoria_diferente)return `<span class="status s-categoria" title="O voucher vendeu ${esc(x.categoria||"—")}; a reserva ficou em ${esc(x.categoria_alocada)} no HITS.">Categoria diferente</span><small class="categoria-troca">Voucher: <b>${esc(x.categoria||"—")}</b> → HITS: <b>${esc(x.categoria_alocada)}</b></small>`;
+  if(x.categoria_alocada)return `<small>Categoria: ${esc(x.categoria_alocada)}</small>`;
+  return x.categoria?`<small>Categoria: ${esc(x.categoria)}</small>`:"";
+}
 function statusBadge(status){const [rotulo,classe]=STATUS[status]||[status,"s-neutro"];return `<span class="status ${classe}">${esc(rotulo)}</span>`;}
 function dataHora(v){return v?new Date(v).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";}
 function dataCurta(v){if(!v)return "—";const m=String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);return m?`${m[3]}/${m[2]}`:esc(v);}
@@ -185,7 +191,7 @@ function renderColeta(){
     return `<tr class="${atual?"linha-atual":""}">
       <td data-label="Recebido">${dataHora(x.recebido_em)}</td>
       <td data-label="Localizador"><strong>${esc(x.localizador||"—")}</strong>${x.voucher?`<small>Voucher ${esc(x.voucher)}</small>`:""}${x.localizador?"":`<small>${esc(x.assunto||"")}</small>`}</td>
-      <td data-label="Hotel">${esc(x.hotel||"—")}</td>
+      <td data-label="Hotel">${esc(x.hotel||"—")}${categoriaInfo(x)}</td>
       <td data-label="Período">${dataCurta(x.check_in)} → ${dataCurta(x.check_out)}${x.composicao?`<small>${esc(x.composicao)}</small>`:""}</td>
       <td data-label="Hóspede">${esc(x.hospede||"—")}</td>
       <td data-label="Situação">${statusBadge(x.status)}${x.detalhe?`<small class="detalhe">${esc(x.detalhe)}</small>`:""}</td>
@@ -298,7 +304,7 @@ function renderConferencia(){
     const linhas=[`<tr class="${atual?"linha-atual":""}">
       <td class="col-check"><input type="checkbox" data-selecionar="${esc(x.localizador)}" ${selecionadas.has(x.localizador)?"checked":""} ${pode?"":"disabled"} aria-label="Selecionar ${esc(x.localizador)}" title="${esc(motivo)}"></td>
       <td data-label="Localizador"><strong>${esc(x.localizador)}</strong><small>Voucher ${esc(x.voucher)}</small></td>
-      <td data-label="Hotel">${esc(x.hotel||"—")}</td>
+      <td data-label="Hotel">${esc(x.hotel||"—")}${categoriaInfo(x)}</td>
       <td data-label="Situação no robô">${statusBadge(x.status)}<small>${dataHora(x.atualizado_em)}</small></td>
       <td data-label="Última conferência"><span class="status ${classe}">${rotulo}</span>${u?`<small>${dataHora(u.conferido_em)} · ${esc(u.usuario||"—")}</small><small class="detalhe">${esc(u.detalhe||"")}</small>`:""}</td>
       <td class="acao"><div class="acao-botoes">${u?.campos?`<button class="secondary mini" type="button" data-detalhes="${esc(x.localizador)}" aria-expanded="${abertas.has(x.localizador)}">${abertas.has(x.localizador)?"Ocultar campos":"Ver campos"}</button> `:""}${pode?`<button class="secondary mini" type="button" data-conferir="${esc(x.localizador)}">Conferir</button>`:""}</div></td>

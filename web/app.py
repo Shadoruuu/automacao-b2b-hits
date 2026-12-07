@@ -223,12 +223,14 @@ def estado_coleta(user=Depends(require_user)):
     with connect() as conn:
         reservas = [dict(linha) for linha in conn.execute("""
             SELECT entry_id, recebido_em, assunto, localizador, hotel, check_in, check_out, hospede,
-                   composicao, valor, status, detalhe, voucher, atualizado_em
+                   composicao, categoria, categoria_alocada, valor, status, detalhe, voucher, atualizado_em
             FROM fila ORDER BY recebido_em
         """).fetchall()]
         ultima = conn.execute(
             "SELECT criado_em, detalhe, usuario FROM log_operacoes WHERE tipo='coleta' ORDER BY id DESC LIMIT 1"
         ).fetchone()
+    for reserva in reservas:
+        reserva["categoria_diferente"] = robo.categoria_diferente(reserva["categoria"], reserva["categoria_alocada"])
     return {"robo": robo.instantaneo(), "reservas": reservas, "ultima_coleta": dict(ultima) if ultima else None,
             "inseriveis": list(robo.INSERIVEIS), "inseriveis_em_lote": list(robo.INSERIVEIS_EM_LOTE)}
 
