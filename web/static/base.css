@@ -1,0 +1,620 @@
+/* Base visual da Central de Automações TRI Hotéis (aplicação de Crédito,
+   static/css/base.css, copiada em 2026-12-07 para a interface ficar igual).
+   Não editar aqui o que é da base: o que é desta interface fica em style.css.
+   Cores da marca (na Central vêm de settings.MARCA_*). */
+:root {
+  --marca-cor-primaria: #FF7733; --marca-cor-primaria-clara: #FF9419;
+  --marca-cor-hover: #C44A14; --marca-cor-suave: #FFE9DC;
+  --marca-cor-primaria-escuro: #FF7733; --marca-cor-primaria-clara-escuro: #FFBF00;
+  --marca-cor-hover-escuro: #F06A22; --marca-cor-suave-escuro: #3A1E10;
+}
+/* Estilo comum de todas as telas (antes embutido em templates/_base.html;
+   separado em 2026-11-13 pra o navegador guardar em vez de baixar 23 KB a
+   cada tela). As cores da marca vêm do bloco pequeno que ficou no
+   _base.html (--marca-*), definidas em settings.MARCA_*.
+
+   Identidade Tri Hotéis (2026-11-27, pelo Manual de Identidade Visual
+   2024 da Gaia Comunicação): Laranja Tri #FF7733 (Pantone 165), cores de
+   apoio #FF9419 / #FFBF00 / #FFEC86, "calor, aconchego e acolhimento",
+   "cantos mais arredondados, forma mais amigável e moderna". Títulos em
+   New Order (fonte da marca — arquivos em static/fonts/, licença da
+   agência; sem eles cai na Montserrat), texto em Montserrat (a fonte de
+   apoio do manual, licença aberta, embutida em static/fonts/). */
+  @font-face {
+    font-family: "Montserrat"; font-style: normal; font-weight: 400 700; font-display: swap;
+    src: url("fonts/montserrat-latin-var.woff2") format("woff2");
+  }
+  :root {
+    --laranja: var(--marca-cor-primaria);
+    --laranja-2: var(--marca-cor-primaria-clara);
+    --laranja-hover: var(--marca-cor-hover);
+    --laranja-suave: var(--marca-cor-suave);
+    --anel-foco: color-mix(in srgb, var(--laranja) 35%, transparent);
+    /* Laranja Tri puro (#FF7733) é marca/destaque; com texto branco em cima
+       fica 2,6:1 (fraco). Botão usa um tom mais fechado e texto/link em
+       laranja usa o escuro (5:1). */
+    --laranja-botao: #DC561B;
+    --laranja-texto: #B8430D;
+    --amarelo-tri: #FFBF00;
+
+    --fonte-titulo: "New Order", "Montserrat", "Segoe UI", Arial, sans-serif;
+    --fonte-texto: "Montserrat", "Segoe UI", Arial, sans-serif;
+    --raio: 16px;          /* cartões, seções, tabelas */
+    --raio-controle: 12px; /* botões, caixas */
+
+    /* Neutros quentes (antes cinza-frio): fundo creme bem claro, bordas
+       areia; o laranja continua só no que é ação, destaque ou tela atual. */
+    --fundo: #FAF7F4;
+    --fundo-gradiente: #FAF7F4;
+    --fundo-card: #FFFFFF;
+    --fundo-card-solido: #FFFFFF;
+    --fundo-cabecalho-tabela: #FCF8F5;
+    --borda-card: #EFE6DE;
+    --sombra-card: 0 1px 2px rgba(64, 32, 8, 0.04), 0 4px 16px -8px rgba(64, 32, 8, 0.08);
+    --texto: #2B2018;
+    --texto-suave: #6E6157;
+    --borda: #E3D8CE;
+
+    --ok-fundo: #DCFCE7; --ok-texto: #0F7B3D; --ok-linha: #86EFAC;
+    --parcial-fundo: #FEF3C7; --parcial-texto: #92660A; --parcial-linha: #FCD34D;
+    --falha-fundo: #FEE2E2; --falha-texto: #B91C1C; --falha-linha: #FCA5A5;
+  }
+
+  html[data-tema="escuro"] {
+    color-scheme: dark;   /* controles nativos (calendário, seleção) no escuro */
+    --laranja: var(--marca-cor-primaria-escuro);
+    --laranja-2: var(--marca-cor-primaria-clara-escuro);
+    --laranja-hover: var(--marca-cor-hover-escuro);
+    --laranja-suave: var(--marca-cor-suave-escuro);
+    --anel-foco: color-mix(in srgb, var(--laranja) 35%, transparent);
+
+    --laranja-botao: #E8621F;
+    --laranja-texto: #FF9C66;
+
+    --fundo: #16110E;
+    --fundo-gradiente: #16110E;
+    --fundo-card: #1E1814;
+    --fundo-card-solido: #1E1814;
+    --fundo-cabecalho-tabela: #241D18;
+    --borda-card: #322821;
+    --sombra-card: none;
+    --texto: #EDE6E0;
+    --texto-suave: #A89A8F;
+    --borda: #3D3129;
+
+    --ok-fundo: #0F2A1C; --ok-texto: #6EE7A8; --ok-linha: #16532F;
+    --parcial-fundo: #2E2408; --parcial-texto: #FBCB4E; --parcial-linha: #5A430F;
+    --falha-fundo: #33161A; --falha-texto: #FB9494; --falha-linha: #5C2226;
+  }
+
+  * { box-sizing: border-box; }
+  /* button/a viraram inline-flex: sem isto o atributo hidden deixava de esconder. */
+  [hidden] { display: none !important; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: var(--fonte-texto);
+    margin: 0; padding: 0;
+    background: var(--fundo-gradiente); color: var(--texto);
+    background-attachment: fixed;
+    transition: background-color 0.2s, color 0.2s;
+    -webkit-font-smoothing: antialiased;
+    font-size: 15px; line-height: 1.5;
+  }
+  h1, h2, h3, .titulo-marca { font-family: var(--fonte-titulo); letter-spacing: -0.01em; }
+  /* Título da página com a "marquinha" laranja arredondada à esquerda — o
+     detalhe de identidade que aparece em toda tela. */
+  h1 {
+    font-size: 1.6rem; font-weight: 700; margin: 0 0 0.25rem; line-height: 1.2;
+    display: flex; align-items: center; gap: 0.55rem;
+  }
+  h1::before {
+    content: ""; flex-shrink: 0; width: 0.42rem; height: 1.25em; border-radius: 999px;
+    background: linear-gradient(180deg, var(--amarelo-tri), var(--laranja) 55%);
+  }
+  h2 { font-size: 1.12rem; font-weight: 700; }
+  h3 { font-size: 0.98rem; font-weight: 700; }
+  a { color: var(--laranja-texto); }
+
+  /* Menu lateral (pedido do usuário em 2026-08-16 — a barra horizontal
+     ficou apertada com 8 módulos). Vira barra horizontal de novo abaixo
+     de 860px, onde uma coluna fixa não cabe (ver media query no fim). */
+  .app-shell { display: flex; min-height: 100vh; align-items: stretch; }
+  .sidebar {
+    width: 248px; flex-shrink: 0; display: flex; flex-direction: column; gap: 1rem;
+    padding: 1.3rem 0.9rem 1rem; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    background: var(--fundo-card);
+    border-right: 1px solid var(--borda-card);
+    /* faixa de cor da marca no topo da barra lateral */
+    background-image: linear-gradient(90deg, var(--laranja), var(--laranja-2), var(--amarelo-tri));
+    background-size: 100% 4px; background-repeat: no-repeat;
+  }
+  /* Área de proteção do manual: nada a menos de X do logotipo (X = altura
+     do "R" de "tri", ~0,9rem neste tamanho) — por isso nenhum texto ao lado
+     ou embaixo dele (2026-11-27, correção pedida pelo usuário). */
+  .marca {
+    display: flex; align-items: center; padding: 0.9rem 0.9rem 0.9rem;
+    text-decoration: none;
+  }
+  /* Logotipo oficial (versão horizontal do manual); no tema escuro, a branca. */
+  .marca .logo-marca { height: 2.3rem; width: auto; display: block; }
+  .marca .logo-marca.branco { display: none; }
+  html[data-tema="escuro"] .marca .logo-marca.cor { display: none; }
+  html[data-tema="escuro"] .marca .logo-marca.branco { display: block; }
+
+  nav.nav-lateral { display: flex; flex-direction: column; gap: 0.1rem; flex: 1; min-height: 0; overflow-y: auto; }
+  nav.nav-lateral a {
+    display: flex; align-items: center; gap: 0.65rem; position: relative;
+    text-decoration: none; color: var(--texto-suave); font-weight: 600; font-size: 0.84rem; white-space: nowrap;
+    padding: 0.46rem 0.7rem; border-radius: var(--raio-controle); transition: color 0.15s, background-color 0.15s;
+  }
+  nav.nav-lateral a svg { width: 18px; height: 18px; flex-shrink: 0; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  nav.nav-lateral a:hover { color: var(--texto); background: var(--fundo); }
+  nav.nav-lateral a.ativo { color: var(--laranja-texto); background: var(--laranja-suave); font-weight: 700; }
+  nav.nav-lateral a.ativo svg { stroke: var(--laranja); }
+  /* Categorias do menu (2026-11-30): título pequeno em maiúsculas que abre/fecha o grupo. */
+  nav.nav-lateral details.grupo-menu { display: flex; flex-direction: column; gap: 0.1rem; margin-top: 0.35rem; }
+  nav.nav-lateral details.grupo-menu > summary {
+    list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+    padding: 0.4rem 0.7rem 0.25rem; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase;
+    color: var(--texto-suave); border-radius: var(--raio-controle); user-select: none;
+  }
+  nav.nav-lateral details.grupo-menu > summary::-webkit-details-marker { display: none; }
+  nav.nav-lateral details.grupo-menu > summary::after {
+    content: ""; width: 6px; height: 6px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor;
+    transform: rotate(-45deg); transition: transform 0.15s; margin-right: 0.2rem;
+  }
+  nav.nav-lateral details.grupo-menu[open] > summary::after { transform: rotate(45deg); }
+  nav.nav-lateral details.grupo-menu > summary:hover { color: var(--texto); }
+  nav.nav-lateral details.grupo-menu > summary:focus-visible { outline: 2px solid var(--laranja); outline-offset: 1px; }
+  nav.nav-lateral details.grupo-menu[data-ativo] > summary { color: var(--laranja-texto); }
+  nav.nav-lateral a.ativo::before {
+    content: ""; position: absolute; left: -0.9rem; top: 0.4rem; bottom: 0.4rem; width: 4px;
+    border-radius: 0 4px 4px 0; background: var(--laranja);
+  }
+
+  .sidebar-rodape { display: flex; flex-direction: column; gap: 0.45rem; padding-top: 0.7rem; border-top: 1px solid var(--borda-card); }
+  .sidebar-rodape .usuario-atual { color: var(--texto-suave); font-size: 0.83rem; padding: 0 0.4rem; }
+  .sidebar-rodape .usuario-atual strong { color: var(--texto); font-weight: 700; display: block; }
+  .sidebar-rodape a { text-decoration: none; color: var(--texto-suave); font-weight: 600; font-size: 0.86rem; padding: 0 0.4rem; }
+  .sidebar-rodape a:hover { color: var(--laranja-texto); }
+  /* Sininho de avisos (comentários com @menção, 2026-12-01) — static/js/sino.js. */
+  .sino-wrap { position: relative; }
+  .sino { display: flex; align-items: center; justify-content: flex-start; gap: 0.45rem; width: 100%; background: none; border: none; box-shadow: none;
+    padding: 0.2rem 0.4rem; color: var(--texto-suave); font-weight: 600; font-size: 0.86rem; border-radius: 8px; }
+  .sino:hover { background: var(--laranja-suave); color: var(--laranja-texto); box-shadow: none; transform: none; }
+  .sino svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .sino-n { margin-left: auto; min-width: 1.3rem; padding: 0 0.35rem; border-radius: 999px; background: var(--laranja); color: #fff;
+    font-size: 0.72rem; font-weight: 800; line-height: 1.3rem; text-align: center; }
+  .sino-painel { position: fixed; left: 12px; bottom: 12px; width: min(360px, 90vw); max-height: 60vh; overflow-y: auto; z-index: 50;
+    background: var(--fundo-card-solido); border: 1px solid var(--borda-card); border-radius: 12px; box-shadow: 0 12px 32px -12px rgba(0,0,0,.4); padding: 0.6rem; }
+  .sino-topo { display: flex; align-items: center; justify-content: space-between; padding: 0.1rem 0.3rem 0.5rem; font-size: 0.88rem; }
+  .sino-link { background: none; border: none; box-shadow: none; padding: 0; color: var(--texto-suave); font-size: 0.74rem; text-decoration: underline; }
+  .sino-link:hover { background: none; box-shadow: none; color: var(--laranja-texto); transform: none; }
+  .sino-item { display: block; padding: 0.5rem 0.55rem; border-radius: 9px; text-decoration: none; color: var(--texto); font-size: 0.82rem; }
+  .sino-item:hover { background: var(--laranja-suave); }
+  .sino-item.nao-lido { background: color-mix(in srgb, var(--laranja-suave) 60%, transparent); }
+  .sino-item .sino-cab { color: var(--texto-suave); font-size: 0.74rem; }
+  .sino-item .sino-txt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 0.15rem; }
+  .sino-vazio { color: var(--texto-suave); font-size: 0.82rem; padding: 0.3rem; margin: 0; }
+  #abre-menu.tem-aviso { position: relative; }
+  #abre-menu.tem-aviso::after { content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--laranja); }
+  .sidebar-rodape .linha-tema { display: flex; align-items: center; justify-content: space-between; padding: 0 0.4rem; }
+
+  .area-principal { flex: 1; min-width: 0; }
+  /* 1440 (era 1180): em monitor grande as tabelas usam a largura em vez de espremer (2026-11-30). */
+  .conteudo-pagina { max-width: 1440px; margin: 0 auto; padding: 1.6rem 1.5rem 4rem; }
+
+  .subnav { display: flex; gap: 1.3rem; margin-bottom: 1.1rem; flex-wrap: wrap; border-bottom: 1px solid var(--borda-card); }
+  .subnav a { margin-bottom: -1px; }
+  .subnav a {
+    text-decoration: none; color: var(--texto-suave); font-weight: 600; font-size: 0.86rem;
+    padding: 0.35rem 0; border-bottom: 2px solid transparent; transition: color 0.15s, border-color 0.15s;
+  }
+  .subnav a { border-bottom-width: 3px; padding: 0.4rem 0.1rem; }
+  .subnav a:hover { color: var(--laranja-texto); border-color: var(--laranja-suave); }
+  .subnav a.ativo { color: var(--laranja-texto); border-color: var(--laranja); font-weight: 700; }
+  /* Segunda linha (telas do grupo aberto, ex.: Revenue › Vendas) — pílulas menores. */
+  .subnav.subnav-2 { gap: 0.4rem; border-bottom: none; margin: -0.5rem 0 1.1rem; }
+  .subnav.subnav-2 a { font-size: 0.8rem; padding: 0.25rem 0.75rem; border: 1px solid var(--borda-card); border-radius: 999px; margin: 0; }
+  .subnav.subnav-2 a:hover { border-color: var(--laranja-suave); }
+  .subnav.subnav-2 a.ativo { background: var(--laranja-suave); border-color: var(--laranja-suave); color: var(--laranja-texto); }
+
+  #alterna-tema {
+    border: 1px solid var(--borda-card); background: var(--fundo-card); color: var(--texto);
+    border-radius: 999px; width: 2.1rem; height: 2.1rem; cursor: pointer;
+    font-size: 1rem; line-height: 1; display: flex; align-items: center; justify-content: center;
+    box-shadow: var(--sombra-card); transition: transform 0.15s, border-color 0.15s;
+    margin: 0;
+  }
+  #alterna-tema:hover { border-color: var(--laranja); transform: translateY(-1px); }
+
+  /* Celular e tablet (pedido do usuário em 2026-11-04): o menu vira uma
+     barra fina no topo com o botão ☰; a lista de telas só aparece quando
+     abre (antes ocupava meia tela antes do conteúdo). */
+  #abre-menu { display: none; }
+  @media (max-width: 860px) {
+    .app-shell { flex-direction: column; }
+    .sidebar {
+      width: 100%; height: auto; position: sticky; top: 0; z-index: 50; flex-direction: row; flex-wrap: wrap;
+      align-items: center; gap: 0.4rem 0.8rem; padding: 0.55rem 1rem; overflow: visible;
+      border-right: none; border-bottom: 1px solid var(--borda-card);
+    }
+    .marca { padding: 0; }
+    .marca .logo-marca { height: 1.8rem; }
+    #abre-menu {
+      display: inline-flex; margin-left: auto; padding: 0.45rem 0.6rem; background: none; color: var(--texto);
+      border: 1px solid var(--borda); box-shadow: none; font-size: 1.1rem; line-height: 1;
+    }
+    #abre-menu:hover { background: var(--fundo); }
+    nav.nav-lateral, .sidebar-rodape { display: none; }
+    .sidebar.menu-aberto nav.nav-lateral { display: flex; flex-basis: 100%; flex-direction: column; overflow-y: visible; padding-top: 0.4rem; }
+    nav.nav-lateral a { padding: 0.65rem 0.7rem; font-size: 0.95rem; }
+    .sidebar.menu-aberto .sidebar-rodape {
+      display: flex; flex-basis: 100%; flex-direction: row; align-items: center; justify-content: space-between;
+      gap: 0.6rem; padding: 0.6rem 0 0.2rem;
+    }
+    .sidebar-rodape .usuario-atual strong { display: inline; }
+    .sidebar-rodape.publico { display: flex; margin-left: auto; border-top: none; padding-top: 0; }
+    .conteudo-pagina { padding: 1rem 1rem 3rem; }
+    h1 { font-size: 1.25rem; }
+  }
+
+
+  .cartoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; margin: 1rem 0 1.4rem; }
+  .cartao {
+    background: var(--fundo-card); border: 1px solid var(--borda-card); border-radius: var(--raio);
+    padding: 0.95rem 1.1rem; box-shadow: var(--sombra-card); position: relative;
+  }
+  .cartao .rotulo { font-size: 0.7rem; color: var(--texto-suave); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }
+  .cartao .detalhe { font-size: 0.78rem; color: var(--texto-suave); margin-top: 0.15rem; }
+  .cartao .valor {
+    font-family: var(--fonte-titulo); font-variant-numeric: tabular-nums; font-size: 1.6rem; font-weight: 700;
+    color: var(--texto); margin-top: 0.2rem; display: block; line-height: 1.15;
+  }
+
+  /* Padrão de controles (revisão de 2026-11-04, pedido do usuário: botões e
+     caixas desalinhados e cada tela de um jeito). Botão e caixa de seleção
+     têm a MESMA altura (mesmo padding vertical, line-height e borda de 1px),
+     pra ficarem lado a lado alinhados. Botão não tem mais margin-top
+     automático: o espaço vem do container (.barra-filtros, .acoes-form). */
+  button, input[type=submit] {
+    margin: 0; padding: 0.55rem 1.15rem; cursor: pointer; line-height: 1.25;
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+    background: var(--laranja-botao); color: #fff;
+    border: 1px solid transparent; border-radius: var(--raio-controle);
+    font-family: inherit; font-size: 0.9rem; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap;
+    box-shadow: none;
+    transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease, border-color 0.12s, color 0.12s;
+  }
+  button:hover, input[type=submit]:hover { background: var(--laranja-hover); box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--laranja) 70%, transparent); }
+  button:active { transform: translateY(1px); }
+  button[disabled] { opacity: 0.6; cursor: not-allowed; transform: none; }
+  /* Secundário: ações de apoio (atalhos, limpar, baixar, alternar). */
+  button.btn-secundario, a.btn-secundario {
+    background: var(--fundo-card-solido); color: var(--texto); border-color: var(--borda); box-shadow: none;
+  }
+  button.btn-secundario:hover, a.btn-secundario:hover { border-color: var(--laranja); color: var(--laranja-texto); box-shadow: none; background: var(--fundo-card-solido); }
+  button.btn-secundario[aria-pressed="true"] { border-color: var(--laranja); color: var(--laranja-texto); background: var(--laranja-suave); }
+  button.btn-perigo, a.btn-perigo {
+    background: var(--fundo-card-solido); color: var(--falha-texto); border-color: var(--falha-linha); box-shadow: none;
+  }
+  button.btn-perigo:hover, a.btn-perigo:hover { background: var(--falha-fundo); box-shadow: none; }
+  button.btn-pequeno, a.btn-pequeno { padding: 0.3rem 0.75rem; font-size: 0.8rem; border-radius: 10px; }
+  /* Link com cara de botão (download, abrir), mesma altura dos outros. */
+  a.btn-primario, a.btn-secundario, a.btn-perigo {
+    display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.55rem 1.15rem; line-height: 1.25;
+    border: 1px solid var(--borda); border-radius: var(--raio-controle); font-size: 0.9rem; font-weight: 700;
+    text-decoration: none; white-space: nowrap;
+  }
+  a.btn-primario { background: var(--laranja-botao); color: #fff; border-color: transparent; }
+  a.btn-primario:hover { background: var(--laranja-hover); }
+  a.btn-pequeno { padding: 0.3rem 0.75rem; font-size: 0.8rem; border-radius: 10px; }
+
+  /* Cabeçalho de página: título + descrição à esquerda, estado/ações à direita. */
+  .cabecalho-pagina {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 0.8rem 1.5rem;
+    flex-wrap: wrap; margin-bottom: 1rem;
+  }
+  .cabecalho-pagina > div:first-child { flex: 1 1 420px; min-width: 0; }
+  .cabecalho-pagina .resumo { margin-bottom: 0; }
+  .cabecalho-pagina .acoes-cabecalho { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+
+  /* Barra de filtros/formulário em linha: rótulo em cima, caixas e botões
+     alinhados pela base. Use .campo pra cada caixa e .empurra pra mandar
+     um grupo (ex.: botão principal) pra direita. */
+  .barra-filtros {
+    display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.7rem 0.8rem;
+    padding: 0.95rem 1.1rem; margin: 0 0 1rem;
+    background: var(--fundo-card); border: 1px solid var(--borda-card); border-radius: var(--raio);
+    box-shadow: var(--sombra-card);
+  }
+  .barra-filtros.sem-fundo { padding: 0; background: none; border: none; box-shadow: none; }
+  .campo { display: flex; flex-direction: column; gap: 0.3rem; flex: 0 1 190px; min-width: 130px; }
+  .campo.largo { flex: 1 1 200px; min-width: 170px; }
+  .campo.estreito { flex: 0 0 160px; min-width: 0; }
+  /* Montserrat é mais larga: data com um pouco menos de espaço lateral pra não encostar no ícone. */
+  input[type=date], input[type=month] { padding-right: 0.55rem; min-width: 9.5rem; font-variant-numeric: tabular-nums; }
+  .campo > label, .rotulo-campo {
+    font-size: 0.74rem; font-weight: 700; color: var(--texto-suave); letter-spacing: 0.02em;
+  }
+  .campo select, .campo input, .campo textarea { width: 100%; }
+  .grupo-botoes { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+  .empurra { margin-left: auto; }
+  .separador-vertical { align-self: stretch; width: 1px; background: var(--borda); margin: 0 0.2rem; }
+  .contagem-filtro { font-size: 0.82rem; color: var(--texto-suave); white-space: nowrap; align-self: center; }
+  .acoes-form { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 1rem; }
+
+  /* Selo "atualizado há X min" (era copiado em cada painel). */
+  .selo-status {
+    display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.35rem 0.85rem;
+    border-radius: 999px; font-size: 0.78rem; font-weight: 700; white-space: nowrap;
+    border: 1px solid transparent;
+  }
+  .selo-status::before {
+    content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor;
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent);
+    animation: pulso-selo 2.2s ease-in-out infinite;
+  }
+  .selo-status.ok { background: var(--ok-fundo); color: var(--ok-texto); border-color: var(--ok-linha); }
+  .selo-status.parcial { background: var(--parcial-fundo); color: var(--parcial-texto); border-color: var(--parcial-linha); }
+  .selo-status.falha { background: var(--falha-fundo); color: var(--falha-texto); border-color: var(--falha-linha); }
+  @keyframes pulso-selo { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  /* Cartões + gráfico lado a lado, sem esticar os cartões até a altura do gráfico. */
+  .grade-visual { display: grid; grid-template-columns: 1fr 230px; gap: 0.75rem; align-items: stretch; margin-bottom: 1rem; }
+  .grade-visual .cartoes { margin: 0; grid-template-columns: repeat(3, 1fr); gap: 0.65rem; align-content: stretch; }
+  .grade-visual .cartoes.quatro { grid-template-columns: repeat(4, 1fr); }
+  .grade-visual .cartao { display: flex; flex-direction: column; justify-content: center; }
+  .grafico-lateral {
+    background: var(--fundo-card); border: 1px solid var(--borda-card); border-radius: 14px;
+    box-shadow: var(--sombra-card); padding: 0.6rem; display: flex; align-items: center; justify-content: center;
+    height: 190px; position: relative;
+  }
+  .grafico-lateral canvas { max-height: 100%; }
+  @media (max-width: 980px) {
+    .grade-visual { grid-template-columns: 1fr; }
+    .grade-visual .cartoes, .grade-visual .cartoes.quatro { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  }
+
+  /* input:not([type]) pega o <input> sem o atributo "type" no HTML — o
+     navegador trata como texto do mesmo jeito, mas o seletor input[type=text]
+     só bate quando "text" está escrito de verdade na tag (achado ao vivo em
+     2026-09-28: vários campos de templates/cotacoes/index.html ficaram sem
+     esse estilo por causa disso). email/search/number também entraram aqui
+     pelo mesmo motivo — faltavam desde sempre, não só nessa tela. */
+  select, input[type=text], input[type=password], input[type=date], input[type=month], input[type=file],
+  input[type=email], input[type=search], input[type=number], input:not([type]), textarea {
+    padding: 0.55rem 0.85rem; font-size: 0.92rem; background: var(--fundo-card-solido); color: var(--texto);
+    border: 1px solid var(--borda); border-radius: var(--raio-controle); font-family: inherit;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  select:focus, input[type=text]:focus, input[type=password]:focus, input[type=date]:focus, input[type=month]:focus,
+  input[type=file]:focus, input[type=email]:focus, input[type=search]:focus,
+  input[type=number]:focus, input:not([type]):focus, textarea:focus {
+    outline: none; border-color: var(--laranja); box-shadow: 0 0 0 3px var(--anel-foco);
+  }
+
+  code {
+    background: var(--laranja-suave); color: var(--texto); padding: 0.15rem 0.4rem; border-radius: 5px;
+    font-variant-numeric: tabular-nums; font-size: 0.85em;
+  }
+
+  .erro, .aviso {
+    padding: 0.8rem 1.05rem; border-radius: var(--raio-controle); margin-bottom: 1rem; font-size: 0.9rem;
+    border: 1px solid transparent;
+  }
+  .erro { background: var(--falha-fundo); color: var(--falha-texto); border-color: var(--falha-linha); }
+  .aviso { background: var(--parcial-fundo); color: var(--parcial-texto); border-color: var(--parcial-linha); }
+
+  /* Wrapper opt-in pra tabelas largas (muitas colunas ou texto longo, ex.:
+     razão social de empresa) — em telas estreitas a tabela ganha scroll
+     horizontal PRÓPRIO em vez de estourar a largura da página inteira. */
+  .tabela-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 1rem; }
+  .tabela-scroll table { margin-top: 0; }
+
+  table {
+    border-collapse: separate; border-spacing: 0; width: 100%; margin-top: 1rem;
+    background: var(--fundo-card); border-radius: var(--raio); overflow: hidden;
+    border: 1px solid var(--borda-card); box-shadow: var(--sombra-card);
+  }
+  /* Tabelas (2026-11-30): a Montserrat é ~10% mais larga que a Inter de antes e várias tabelas
+     passaram a sair da tela em 1366px — letra e espaço um pouco mais compactos, cabeçalho
+     alinhado pela base (título que quebra em 2 linhas não desalinha os outros), célula
+     centralizada na vertical e número à direita (class="num"). */
+  th, td { padding: 0.55rem 0.7rem; text-align: left; font-size: 0.83rem; border-bottom: 1px solid var(--borda-card); }
+  td { vertical-align: middle; }
+  th { vertical-align: bottom; }
+  th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  /* telas de notebook (≤1320 px): células mais justas pra tabela larga caber sem rolar pro lado */
+  @media (max-width: 1320px) { th, td { padding-left: 0.45rem; padding-right: 0.45rem; } }
+  th {
+    background: var(--fundo-cabecalho-tabela); color: var(--texto-suave); font-size: 0.66rem; text-transform: uppercase;
+    letter-spacing: 0.04em; font-weight: 700; line-height: 1.3;
+  }
+  tbody tr:hover td { background: color-mix(in srgb, var(--laranja-suave) 45%, var(--fundo-card)); }
+  tbody tr:last-child td { border-bottom: none; }
+  td { font-variant-numeric: tabular-nums; }
+  tr.ok td, tr.correto td { background: var(--ok-fundo); color: var(--ok-texto); }
+  tr.parcial td, tr.divergente td { background: var(--parcial-fundo); color: var(--parcial-texto); }
+  tr.falha td, tr.nao_encontrado_no_hits td { background: var(--falha-fundo); color: var(--falha-texto); }
+  .resumo { margin: 0.3rem 0 1rem; color: var(--texto-suave); font-size: 0.94rem; }
+  /* ⓘ ao lado do título (2026-11-06): o texto explicativo (p.explicativo)
+     sai da página e aparece só ao passar o mouse, tocar ou focar no ícone. */
+  .dica { position: relative; display: inline-flex; vertical-align: middle; margin-left: 0.45rem; }
+  .dica > button {
+    width: 1.25rem; height: 1.25rem; padding: 0; border-radius: 50%; box-shadow: none;
+    background: var(--fundo); color: var(--texto-suave); border: 1px solid var(--borda);
+    font-size: 0.72rem; font-weight: 700; font-style: italic; font-family: Georgia, serif; line-height: 1;
+  }
+  .dica > button:hover, .dica.aberta > button { background: var(--laranja-suave); color: var(--laranja-texto); border-color: var(--laranja); transform: none; }
+  .dica-texto {
+    display: none; position: absolute; left: 0; top: calc(100% + 0.4rem); z-index: 40; width: max-content; max-width: min(420px, 80vw);
+    padding: 0.65rem 0.8rem; border-radius: var(--raio-controle); background: var(--fundo-card-solido); color: var(--texto);
+    border: 1px solid var(--borda); box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.3);
+    font-size: 0.84rem; font-weight: 400; line-height: 1.45; letter-spacing: normal; text-transform: none; white-space: normal;
+  }
+  .dica:hover .dica-texto, .dica:focus-within .dica-texto, .dica.aberta .dica-texto { display: block; }
+  /* Tabela de texto (histórico, listas): sem a fonte mono das colunas 4+. */
+  table.tabela-texto td { font-family: inherit; }
+  td.sem-quebra { white-space: nowrap; }
+  td.observacao { color: var(--texto-suave); font-size: 0.82rem; max-width: 360px; }
+  .pilula { display: inline-block; padding: 0.12rem 0.6rem; border-radius: 999px; font-size: 0.76rem; font-weight: 700; background: var(--borda); color: var(--texto-suave); white-space: nowrap; }
+  .pilula.ok { background: var(--ok-fundo); color: var(--ok-texto); }
+  .pilula.parcial, .pilula.executando { background: var(--parcial-fundo); color: var(--parcial-texto); }
+  .pilula.falha { background: var(--falha-fundo); color: var(--falha-texto); }
+
+  /* Celular (até 640px). */
+  @media (max-width: 640px) {
+    /* Submenu e abas rolam pro lado em vez de quebrar em duas linhas. */
+    .subnav { flex-wrap: nowrap; overflow-x: auto; gap: 1.1rem; scrollbar-width: none; }
+    .subnav a { white-space: nowrap; }
+    /* Filtros: dois campos por linha, campo largo na linha inteira, nada passa da borda. */
+    .barra-filtros { padding: 0.75rem; gap: 0.6rem; }
+    .barra-filtros > *, .grupo-botoes { max-width: 100%; }
+    .campo, .campo.estreito, .campo[style] { flex: 1 1 140px !important; min-width: 0 !important; }
+    .campo.largo { flex-basis: 100% !important; }
+    .grupo-botoes > button, .grupo-botoes > a { flex: 1 1 auto; }
+    .separador-vertical { display: none; }
+    .empurra { margin-left: 0; }
+    .cabecalho-pagina .acoes-cabecalho { width: 100%; }
+    .cabecalho-pagina .acoes-cabecalho > * { flex: 1 1 auto; }
+    /* Cartões de número dois por linha; o gráfico lateral sai (os cartões já dizem o mesmo). */
+    .cartoes, .grade-visual .cartoes, .grade-visual .cartoes.quatro { grid-template-columns: repeat(2, 1fr); gap: 0.5rem; }
+    .grafico-lateral { display: none; }
+    .cartao { padding: 0.65rem 0.8rem; }
+    .cartao .valor { font-size: 1.2rem; }
+
+    /* Tabela vira lista de cartões: cada linha um cartão, cada célula
+       "Rótulo ....... valor" (rótulo vem de data-rotulo na célula; a 1ª
+       célula vira o título do cartão). Só em tabelas com .tabela-movel. */
+    table.tabela-movel, table.tabela-movel tbody { display: block; background: none; border: none; box-shadow: none; border-radius: 0; }
+    table.tabela-movel thead { display: none; }
+    table.tabela-movel tr {
+      display: block; margin-bottom: 0.6rem; padding: 0.6rem 0.85rem; border-radius: var(--raio);
+      background: var(--fundo-card); border: 1px solid var(--borda-card);
+    }
+    table.tabela-movel td {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 0.8rem;
+      padding: 0.28rem 0; border: none; text-align: right; font-size: 0.86rem; max-width: none !important;
+      white-space: normal !important; overflow: visible !important;
+    }
+    table.tabela-movel td::before {
+      content: attr(data-rotulo); flex-shrink: 0; text-align: left;
+      color: var(--texto-suave); font-size: 0.74rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    table.tabela-movel td:first-child { display: block; text-align: left; font-weight: 700; font-size: 0.95rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--borda-card); margin-bottom: 0.2rem; }
+    table.tabela-movel td:first-child::before { content: none; }
+    table.tabela-movel td.sem-rotulo { display: block; text-align: left; }
+    table.tabela-movel td.sem-rotulo::before { content: none; }
+    table.tabela-movel tbody tr:hover td { background: none; }
+    table.tabela-movel td.oculta-celular { display: none; }
+    .tabela-scroll:has(> table.tabela-movel) { overflow-x: visible; }
+    /* ⓘ no celular: o balão ocupa a largura da tela, logo abaixo da barra do topo
+       (achado na varredura de 2026-11-06: saía pela direita). */
+    .dica-texto { position: fixed; left: 1rem; right: 1rem; top: auto; bottom: 1rem; width: auto; max-width: none; }
+    /* Rolagem automática (ex.: "Ver na tabela") para abaixo da barra fixa do topo. */
+    html { scroll-padding-top: 4.5rem; }
+  }
+
+/* Barra de progresso (pedido de 2026-11-19: todo processo que carrega mostra
+   uma barra). Duas formas:
+   - #carregando-global: faixa fina no topo da tela, ligada sozinha pelo
+     comum.js em qualquer ação que demore (fetch, salvar, abrir tela, baixar);
+   - .barra-progresso-*: barra com % nos painéis que sabem quanto falta
+     (coletas, publicação, organizador de mapa). As telas antigas ainda têm a
+     cópia delas no <style> próprio; o visual é o mesmo. */
+#carregando-global {
+  position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 10000;
+  pointer-events: none; opacity: 0; transition: opacity 0.3s ease;
+}
+#carregando-global.ativo { opacity: 1; }
+/* largura segue o comum.js: anda a cada 0,2 s e enche até o fim em 0,25 s */
+#carregando-global .preenchida {
+  height: 100%; width: 0; background: linear-gradient(90deg, var(--laranja), var(--amarelo-tri));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--laranja) 60%, transparent);
+  transition: width 0.25s ease-out;
+}
+#carregando-global-texto {
+  position: fixed; top: 8px; right: 12px; z-index: 10000; pointer-events: none;
+  font-size: 0.78rem; padding: 0.2rem 0.6rem; border-radius: 999px;
+  background: var(--fundo-card, #fff); color: var(--texto-suave); border: 1px solid var(--borda);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); opacity: 0; transition: opacity 0.25s ease;
+}
+#carregando-global-texto.ativo { opacity: 1; }
+html.carregando, html.carregando * { cursor: progress; }
+
+.barra-progresso-wrap { margin: 0.6rem 0; }
+.barra-progresso-fundo { background: var(--borda); border-radius: 999px; height: 10px; overflow: hidden; }
+.barra-progresso-preenchida { background: linear-gradient(90deg, var(--laranja), var(--laranja-2)); height: 100%; border-radius: 999px; transition: width 0.4s ease; }
+.barra-progresso-preenchida.indeterminada { width: 35% !important; animation: barraVaivem 1.4s ease-in-out infinite; }
+@keyframes barraVaivem { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+.barra-progresso-texto { font-size: 0.8rem; color: var(--texto-suave); margin: 0.3rem 0 0; }
+@media (prefers-reduced-motion: reduce) {
+  .barra-progresso-preenchida.indeterminada { animation: none; width: 100% !important; margin-left: 0; opacity: 0.5; }
+  #carregando-global .preenchida { transition: none; }
+}
+
+/* Componentes que cada tela copiava no próprio <style> (padronização de
+   2026-11-27). As telas usam estes; o <style> da tela fica só com o que é
+   realmente dela. */
+.secao {
+  background: var(--fundo-card); border: 1px solid var(--borda-card); border-radius: var(--raio);
+  box-shadow: var(--sombra-card); padding: 1.15rem 1.3rem; margin: 1.2rem 0;
+}
+.secao > h2:first-child, .secao > .cabecalho-pagina:first-child h2 { margin-top: 0; }
+.secao h2 { font-size: 1.08rem; margin: 0 0 0.25rem; }
+.secao h3 { font-size: 0.95rem; margin: 1.1rem 0 0.35rem; }
+.passos { margin: 0.3rem 0 0.9rem; padding-left: 1.25rem; color: var(--texto-suave); font-size: 0.88rem; line-height: 1.6; }
+.passos li::marker { color: var(--laranja-texto); font-weight: 700; }
+.peq, .sub { font-size: 0.82rem; color: var(--texto-suave); }
+.nota { font-size: 0.8rem; color: var(--texto-suave); }
+.vazio, .vazio-lista { color: var(--texto-suave); font-size: 0.9rem; padding: 1.2rem; text-align: center; }
+.barra-progresso-indeterminada {
+  background: linear-gradient(90deg, var(--laranja), var(--laranja-2)); height: 100%; width: 35%;
+  border-radius: 999px; animation: barraVaivem 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) { .barra-progresso-indeterminada { animation: none; width: 100%; opacity: 0.5; } }
+.cartao.ok .valor { color: var(--ok-texto); }
+.cartao.parcial .valor { color: var(--parcial-texto); }
+.cartao.falha .valor { color: var(--falha-texto); }
+/* Cartão-atalho (Início): leve elevação ao passar o mouse. */
+a.cartao { text-decoration: none; color: inherit; transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s; }
+a.cartao:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--laranja) 40%, var(--borda-card)); box-shadow: 0 10px 24px -14px rgba(64, 32, 8, 0.35); }
+
+/* Janela (diálogo) genérica — Cobranças da Central e CRM de vendas (2026-11-30).
+   Mesmo visual da janela do "Cartão inválido" do Crédito. */
+dialog.dialogo {
+  border: 1px solid var(--borda-card); border-radius: 14px; background: var(--fundo-card-solido); color: var(--texto);
+  padding: 1.2rem 1.3rem; width: min(520px, 94vw); max-height: 92vh; overflow: auto;
+}
+dialog.dialogo::backdrop { background: rgba(10, 15, 20, 0.45); }
+dialog.dialogo h2 { margin: 0 0 0.6rem; font-size: 1.05rem; }
+dialog.dialogo dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 0.8rem; margin: 0 0 0.8rem; font-size: 0.88rem; }
+dialog.dialogo dt { color: var(--texto-suave); }
+dialog.dialogo dd { margin: 0; font-weight: 600; }
+dialog.dialogo .campo { margin-bottom: 0.7rem; }
+dialog.dialogo .acoes-dialogo { display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.9rem; }
+dialog.dialogo.largo { width: min(760px, 96vw); }
+
+/* Confirmação e Histórico (2026-12-02) — janelas abertas por static/js/comum.js:
+   confirmar() no lugar do confirm() do navegador e abrirHistorico(). */
+dialog.dlg-confirmar { width: min(460px, 94vw); }
+.dlg-confirmar-texto { margin: 0 0 0.8rem; line-height: 1.45; white-space: pre-line; }
+.dlg-historico-lista { display: flex; flex-direction: column; gap: 0.55rem; margin: 0.6rem 0; }
+.hist-item { border: 1px solid var(--borda-card); border-radius: 10px; padding: 0.55rem 0.75rem; background: var(--fundo); }
+.hist-cab { display: flex; flex-wrap: wrap; gap: 0.2rem 0.6rem; align-items: baseline; font-size: 0.88rem; }
+.hist-cab span { color: var(--texto-suave); font-size: 0.78rem; }
+.hist-item ul { margin: 0.35rem 0 0; padding-left: 1.1rem; font-size: 0.84rem; }
+.hist-item li { margin: 0.1rem 0; word-break: break-word; }
+
+/* Celular e tablet (auditoria de 2026-12-02, responsividade): toda tabela da
+   página rola para o lado DENTRO dela, em vez de empurrar a página inteira
+   (antes só quem estava em .tabela-scroll). Fica de fora a proposta de
+   cotação (.papel-escala), que é uma folha A4 reduzida e tem layout próprio. */
+@media (max-width: 860px) {
+  .area-principal, .conteudo-pagina { min-width: 0; max-width: 100%; }
+  .conteudo-pagina table:not(:is(.tabela-scroll, .papel-escala, .papel-wrap) table) {
+    display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%;
+  }
+  dialog.dialogo .acoes-dialogo > * { flex: 1 1 auto; }
+}

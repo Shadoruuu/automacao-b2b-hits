@@ -10,37 +10,28 @@ async function api(url, options={}) {
 }
 function toast(message){const el=document.getElementById("toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3000);}
 
-function applyTheme(theme){
-  const dark=theme==="dark";
-  document.documentElement.dataset.theme=dark?"dark":"light";
-  const button=document.getElementById("themeToggle");
-  if(button){button.innerHTML=dark?'☀ <span>Tema claro</span>':'☾ <span>Tema escuro</span>';button.setAttribute("aria-label",dark?"Ativar tema claro":"Ativar tema escuro");button.title=dark?"Ativar tema claro":"Ativar tema escuro";}
+// Tema igual ao da Central: data-tema="claro|escuro", guardado em localStorage "tema".
+function applyTheme(tema){
+  document.documentElement.setAttribute("data-tema",tema==="escuro"?"escuro":"claro");
 }
-function toggleTheme(){const next=document.documentElement.dataset.theme==="dark"?"light":"dark";localStorage.setItem("automacaoB2bTheme",next);applyTheme(next);}
+function toggleTheme(){const novo=document.documentElement.getAttribute("data-tema")==="escuro"?"claro":"escuro";localStorage.setItem("tema",novo);applyTheme(novo);}
 
-function setDesktopSidebarCollapsed(collapsed){
-  const shell=document.getElementById("appShell"),button=document.getElementById("desktopSidebarToggle");
-  shell.classList.toggle("desktop-sidebar-collapsed",collapsed);
-  button.setAttribute("aria-expanded",String(!collapsed));
-  button.setAttribute("aria-label",collapsed?"Expandir menu lateral":"Recolher menu lateral");
-  button.title=collapsed?"Expandir menu lateral":"Recolher menu lateral";
-}
-function toggleDesktopSidebar(){
-  const collapsed=!document.getElementById("appShell").classList.contains("desktop-sidebar-collapsed");
-  setDesktopSidebarCollapsed(collapsed);
-  localStorage.setItem("automacaoB2bSidebarCollapsed",String(collapsed));
-}
+// Celular/tablet: o menu lateral vira barra no topo com o botão ☰ (como na Central).
 function toggleMobileMenu(force){
-  const button=document.getElementById("mobileMenuToggle"),menu=document.getElementById("topbarMenu");
-  const open=typeof force==="boolean"?force:button.getAttribute("aria-expanded")!=="true";
-  button.setAttribute("aria-expanded",String(open));
-  button.setAttribute("aria-label",open?"Fechar menu de navegação":"Abrir menu de navegação");
-  menu.classList.toggle("open",open);
+  const sidebar=document.querySelector(".sidebar"),botao=document.getElementById("abre-menu");
+  if(!sidebar||!botao)return;
+  const aberto=typeof force==="boolean"?force:!sidebar.classList.contains("menu-aberto");
+  sidebar.classList.toggle("menu-aberto",aberto);
+  botao.setAttribute("aria-expanded",String(aberto));
+  botao.textContent=aberto?"✕":"☰";
 }
 function showTab(id){
   document.querySelectorAll(".panel").forEach(p=>p.classList.toggle("hidden",p.id!==id));
   document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("active",t.dataset.tab===id));
   toggleMobileMenu(false);
+  // O painel do robô fica dentro da tela aberta, logo abaixo dos cartões.
+  const slot=document.querySelector(`#${id} .progresso-slot`);
+  if(slot)slot.appendChild(document.getElementById("progresso"));
   if(id==="users"&&currentUser?.role==="admin")renderUsers().catch(e=>toast(e.message));
   const comRobo=id==="coleta"||id==="conferencia";
   if(!comRobo){document.getElementById("progresso").classList.add("hidden");pararAtualizacao();}
@@ -55,25 +46,18 @@ function showAuthScreen(firstSetup=false){
   document.getElementById("authScreen").classList.remove("hidden");
   document.getElementById("setupForm").classList.toggle("hidden",!firstSetup);
   document.getElementById("loginForm").classList.toggle("hidden",firstSetup);
-  document.getElementById("authTitle").textContent=firstSetup?"Configure o acesso inicial":"Entrar no sistema";
-  document.getElementById("authDescription").textContent=firstSetup?"Crie a conta ADMIN para começar a cadastrar os acessos da equipe.":"Use seu usuário e senha para acessar sua área.";
+  document.getElementById("authTitle").textContent=firstSetup?"Primeiro acesso":"Entrar";
+  document.getElementById("authDescription").textContent=firstSetup?"Crie a conta ADMIN para cadastrar os acessos da equipe.":"Use seu usuário e senha.";
   document.getElementById("authError").textContent="";
-}
-function setGreeting(){
-  const hour=new Date().getHours();const greeting=hour<12?"Bom dia":hour<18?"Boa tarde":"Boa noite";
-  document.getElementById("welcomeTitle").textContent=`${greeting}, ${currentUser.display_name}!`;
-  const today=new Date().toLocaleDateString("pt-BR",{weekday:"long",day:"2-digit",month:"2-digit",year:"numeric"});
-  document.getElementById("welcomeSubtitle").textContent=today;
 }
 function enterApp(user){
   currentUser=user;
   const isAdmin=user.role==="admin";
   document.getElementById("authScreen").classList.add("hidden");
   document.getElementById("appShell").hidden=false;
-  setDesktopSidebarCollapsed(localStorage.getItem("automacaoB2bSidebarCollapsed")==="true");
   document.querySelectorAll("[data-admin-only]").forEach(el=>el.classList.toggle("role-hidden",!isAdmin));
-  document.getElementById("userBadge").textContent=`${user.display_name} · ${isAdmin?"ADMIN":"OPERADOR"}`;
-  setGreeting();
+  document.getElementById("userName").textContent=user.display_name;
+  document.getElementById("userRole").textContent=isAdmin?"Admin":"Operador";
   showTab("coleta");
 }
 async function initialize(){
@@ -123,7 +107,7 @@ document.getElementById("conferenciaCorpo").addEventListener("click",event=>{
 });
 document.getElementById("logTipos").addEventListener("click",event=>{const b=event.target.closest("[data-tipo]");if(!b)return;logTipo=b.dataset.tipo;document.querySelectorAll(".log-tipo").forEach(x=>x.classList.toggle("active",x===b));carregarLog().catch(e=>toast(e.message));});
 document.getElementById("logBusca").addEventListener("input",()=>{clearTimeout(logBuscaTimer);logBuscaTimer=setTimeout(()=>carregarLog().catch(e=>toast(e.message)),300);});
-applyTheme(localStorage.getItem("automacaoB2bTheme")||"light");
+applyTheme(document.documentElement.getAttribute("data-tema"));
 initialize();
 
 // ------------------------------------------------------------ coleta
@@ -189,12 +173,12 @@ function renderColeta(){
     const pode=!r.rodando&&coleta.inseriveis.includes(x.status);
     const rotuloBotao=x.status==="conferir"?"Reconferir":["erro","criada","correcao_pendente"].includes(x.status)?"Tentar de novo":"Inserir";
     return `<tr class="${atual?"linha-atual":""}">
-      <td data-label="Recebido">${dataHora(x.recebido_em)}</td>
-      <td data-label="Localizador"><strong>${esc(x.localizador||"—")}</strong>${x.voucher?`<small>Voucher ${esc(x.voucher)}</small>`:""}${x.localizador?"":`<small>${esc(x.assunto||"")}</small>`}</td>
-      <td data-label="Hotel">${esc(x.hotel||"—")}${categoriaInfo(x)}</td>
-      <td data-label="Período">${dataCurta(x.check_in)} → ${dataCurta(x.check_out)}${x.composicao?`<small>${esc(x.composicao)}</small>`:""}</td>
-      <td data-label="Hóspede">${esc(x.hospede||"—")}</td>
-      <td data-label="Situação">${statusBadge(x.status)}${x.detalhe?`<small class="detalhe">${esc(x.detalhe)}</small>`:""}</td>
+      <td data-rotulo="Recebido">${dataHora(x.recebido_em)}</td>
+      <td data-rotulo="Localizador"><strong>${esc(x.localizador||"—")}</strong>${x.voucher?`<small>Voucher ${esc(x.voucher)}</small>`:""}${x.localizador?"":`<small>${esc(x.assunto||"")}</small>`}</td>
+      <td data-rotulo="Hotel">${esc(x.hotel||"—")}${categoriaInfo(x)}</td>
+      <td data-rotulo="Período">${dataCurta(x.check_in)} → ${dataCurta(x.check_out)}${x.composicao?`<small>${esc(x.composicao)}</small>`:""}</td>
+      <td data-rotulo="Hóspede">${esc(x.hospede||"—")}</td>
+      <td data-rotulo="Situação">${statusBadge(x.status)}${x.detalhe?`<small class="detalhe">${esc(x.detalhe)}</small>`:""}</td>
       <td class="acao">${pode?`<button class="secondary mini" type="button" data-inserir="${esc(x.entry_id)}">${rotuloBotao}</button>`:""}</td>
     </tr>`;}).join("");
 }
@@ -257,12 +241,12 @@ async function carregarLog(){
   const vazio=logTipo==="cancelamento"&&!busca?"Nenhum cancelamento registrado. O robô ainda não cancela reservas no HITS.":"Nenhum registro encontrado.";
   document.getElementById("logCorpo").innerHTML=dados.registros.map(x=>{const [rotulo,classe]=TIPOS_LOG[x.tipo]||[x.tipo,"s-neutro"];
     const reserva=(x.localizador?`<strong>${esc(x.localizador)}</strong>`:"")+[x.voucher?`Voucher ${x.voucher}`:"",x.hotel].filter(Boolean).map(v=>`<small>${esc(v)}</small>`).join("")||"—";
-    return `<tr><td data-label="Data e hora">${dataHora(x.criado_em)}</td><td data-label="Tipo"><span class="status ${classe}">${rotulo}</span></td><td data-label="Reserva" class="log-reserva">${reserva}</td><td data-label="Detalhe">${esc(x.detalhe)}</td><td data-label="Acionado por">${esc(x.usuario||"—")}</td></tr>`;}).join("")||`<tr><td colspan="5" class="vazio">${vazio}</td></tr>`;
+    return `<tr><td data-rotulo="Data e hora">${dataHora(x.criado_em)}</td><td data-rotulo="Tipo"><span class="status ${classe}">${rotulo}</span></td><td data-rotulo="Reserva" class="log-reserva">${reserva}</td><td data-rotulo="Detalhe">${esc(x.detalhe)}</td><td data-rotulo="Acionado por">${esc(x.usuario||"—")}</td></tr>`;}).join("")||`<tr><td colspan="5" class="vazio">${vazio}</td></tr>`;
 }
 
 // ------------------------------------------------------------ conferência
 const RESULTADOS = {ok:["Sem divergência","s-concluida"],corrigido:["Corrigida","s-conferir"],divergente:["Com divergência","s-erro"],erro:["Não conferida","s-erro"]};
-const CAMPOS = {check_in:"Check-in",check_out:"Check-out",status:"Status",hospedes:"Hóspedes",valor:"Valor",categoria:"Categoria",observacao:"Observação",anexo_pdf:"Voucher anexado",arrumacao:"Arrumação"};
+const CAMPOS = {check_in:"Check-in",check_out:"Check-out",status:"Status",hospedes:"Hóspedes",valor:"Valor",categoria:"Categoria",observacao:"Observação",anexo_pdf:"Voucher anexado",arrumacao:"Arrumação",promotor:"Promotor"};
 const STATUS_CAMPO = {correto:["Correto","s-concluida"],corrigido:["Corrigido","s-conferir"],divergente:["Divergente","s-erro"],nao_aplicavel:["Não conferido","s-neutro"]};
 let conferencia = {reservas:[]};
 let conferenciaFiltro = "";
@@ -303,10 +287,10 @@ function renderConferencia(){
     const [rotulo,classe]=u?RESULTADOS[u.resultado]:["Nunca conferida","s-neutro"];
     const linhas=[`<tr class="${atual?"linha-atual":""}">
       <td class="col-check"><input type="checkbox" data-selecionar="${esc(x.localizador)}" ${selecionadas.has(x.localizador)?"checked":""} ${pode?"":"disabled"} aria-label="Selecionar ${esc(x.localizador)}" title="${esc(motivo)}"></td>
-      <td data-label="Localizador"><strong>${esc(x.localizador)}</strong><small>Voucher ${esc(x.voucher)}</small></td>
-      <td data-label="Hotel">${esc(x.hotel||"—")}${categoriaInfo(x)}</td>
-      <td data-label="Situação no robô">${statusBadge(x.status)}<small>${dataHora(x.atualizado_em)}</small></td>
-      <td data-label="Última conferência"><span class="status ${classe}">${rotulo}</span>${u?`<small>${dataHora(u.conferido_em)} · ${esc(u.usuario||"—")}</small><small class="detalhe">${esc(u.detalhe||"")}</small>`:""}</td>
+      <td data-rotulo="Localizador"><strong>${esc(x.localizador)}</strong><small>Voucher ${esc(x.voucher)}</small></td>
+      <td data-rotulo="Hotel">${esc(x.hotel||"—")}${categoriaInfo(x)}</td>
+      <td data-rotulo="Situação no robô">${statusBadge(x.status)}<small>${dataHora(x.atualizado_em)}</small></td>
+      <td data-rotulo="Última conferência"><span class="status ${classe}">${rotulo}</span>${u?`<small>${dataHora(u.conferido_em)} · ${esc(u.usuario||"—")}</small><small class="detalhe">${esc(u.detalhe||"")}</small>`:""}</td>
       <td class="acao"><div class="acao-botoes">${u?.campos?`<button class="secondary mini" type="button" data-detalhes="${esc(x.localizador)}" aria-expanded="${abertas.has(x.localizador)}">${abertas.has(x.localizador)?"Ocultar campos":"Ver campos"}</button> `:""}${pode?`<button class="secondary mini" type="button" data-conferir="${esc(x.localizador)}">Conferir</button>`:""}</div></td>
     </tr>`];
     if(u?.campos&&abertas.has(x.localizador)){

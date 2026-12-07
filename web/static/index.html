@@ -1,187 +1,225 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-tema="claro">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#ffffff">
-  <title>Automa&ccedil;&atilde;o B2B | TRI Hot&eacute;is</title>
+  <meta name="theme-color" content="#FF7733">
+  <title>Automa&ccedil;&atilde;o B2B &mdash; TRI Hot&eacute;is</title>
   <link rel="apple-touch-icon" sizes="180x180" href="/static/pwa-icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/static/pwa-icon-192.png">
-  <link rel="stylesheet" href="/static/style.css?v=6">
+  <link rel="preload" href="/static/fonts/montserrat-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (function(){var t=localStorage.getItem("tema")||(matchMedia("(prefers-color-scheme: dark)").matches?"escuro":"claro");document.documentElement.setAttribute("data-tema",t);})();
+  </script>
+  <link rel="stylesheet" href="/static/base.css?v=7">
+  <link rel="stylesheet" href="/static/style.css?v=7">
 </head>
 <body>
-<section id="authScreen" class="auth-screen">
-  <div class="auth-brand"><img src="/static/tri-logo-horizontal.svg" alt="TRI Hot&eacute;is"><span>Automa&ccedil;&atilde;o de reservas B2B</span></div>
-  <div class="auth-card">
-    <p class="eyebrow">TRI HOT&Eacute;IS &middot; RESERVAS</p>
-    <h1 id="authTitle">Entrar no sistema</h1>
-    <p id="authDescription" class="muted">Use seu usu&aacute;rio e senha para acessar sua &aacute;rea.</p>
-    <form id="loginForm" class="auth-form">
-      <label for="loginUsername">Usu&aacute;rio</label><input id="loginUsername" name="username" autocomplete="username" required>
-      <label for="loginPassword">Senha</label><input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
-      <button class="primary auth-submit" type="submit">Entrar</button>
-    </form>
-    <form id="setupForm" class="auth-form hidden">
-      <p class="setup-note">Primeiro acesso: crie a conta ADMIN. Essa configura&ccedil;&atilde;o s&oacute; poder&aacute; ser feita uma vez.</p>
-      <label for="setupName">Nome do administrador</label><input id="setupName" autocomplete="name" required>
-      <label for="setupUsername">Usu&aacute;rio ADMIN</label><input id="setupUsername" autocomplete="username" required>
-      <label for="setupPassword">Senha (m&iacute;nimo 8 caracteres)</label><input id="setupPassword" type="password" autocomplete="new-password" minlength="8" required>
-      <button class="primary auth-submit" type="submit">Criar ADMIN</button>
-    </form>
-    <p id="authError" class="auth-error" role="alert"></p>
+<section id="authScreen" class="tela-login">
+  <div class="caixa-login">
+    <div class="painel-marca">
+      <img src="/static/marca/logo-preferencial-branco.svg" alt="TRI Hot&eacute;is">
+      <div>
+        <p class="titulo-marca">Automa&ccedil;&atilde;o B2B</p>
+        <p>Coleta dos vouchers, inser&ccedil;&atilde;o e confer&ecirc;ncia das reservas B2B no HITS.</p>
+      </div>
+    </div>
+    <div class="formulario-login">
+      <h1 id="authTitle">Entrar</h1>
+      <p id="authDescription" class="resumo">Use seu usu&aacute;rio e senha.</p>
+      <form id="loginForm">
+        <label for="loginUsername">Usu&aacute;rio</label><input id="loginUsername" name="username" type="text" autocomplete="username" required>
+        <label for="loginPassword">Senha</label><input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Entrar</button>
+      </form>
+      <form id="setupForm" class="hidden">
+        <p class="aviso">Primeiro acesso: crie a conta ADMIN. Essa configura&ccedil;&atilde;o s&oacute; pode ser feita uma vez.</p>
+        <label for="setupName">Nome do administrador</label><input id="setupName" type="text" autocomplete="name" required>
+        <label for="setupUsername">Usu&aacute;rio ADMIN</label><input id="setupUsername" type="text" autocomplete="username" required>
+        <label for="setupPassword">Senha (m&iacute;nimo 8 caracteres)</label><input id="setupPassword" type="password" autocomplete="new-password" minlength="8" required>
+        <button type="submit">Criar ADMIN</button>
+      </form>
+      <p id="authError" class="erro-login" role="alert"></p>
+    </div>
   </div>
 </section>
 
-<div id="appShell" hidden>
-<aside id="desktopSidebar" class="desktop-sidebar" aria-label="Navega&ccedil;&atilde;o principal">
-  <div class="desktop-sidebar-brand"><img class="sidebar-logo-full" src="/static/tri-logo-horizontal.svg" alt="TRI Hot&eacute;is"><img class="sidebar-logo-compact" src="/static/pwa-icon-192.png" alt="TRI Hot&eacute;is"></div>
-  <nav class="desktop-sidebar-nav">
-    <button class="tab sidebar-tab active" data-tab="coleta" title="Coleta" aria-label="Coleta" onclick="showTab('coleta')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span class="sidebar-label">Coleta</span></button>
-    <button class="tab sidebar-tab" data-tab="conferencia" title="Confer&ecirc;ncia" aria-label="Confer&ecirc;ncia" onclick="showTab('conferencia')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4.5H6.5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-14a1 1 0 0 0-1-1H15"/><rect x="9" y="3" width="6" height="3" rx="1"/><path d="m9 13 2 2 4-4.5"/></svg><span class="sidebar-label">Confer&ecirc;ncia</span></button>
-    <button class="tab sidebar-tab" data-tab="log" title="Log" aria-label="Log" onclick="showTab('log')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4M9.5 12h6M9.5 15.5h6M9.5 8.5h2"/></svg><span class="sidebar-label">Log</span></button>
-    <button class="tab sidebar-tab" data-tab="users" data-admin-only title="Equipe" aria-label="Equipe" onclick="showTab('users')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19v-1.5A4.5 4.5 0 0 1 8 13h2a4.5 4.5 0 0 1 4.5 4.5V19ZM16 5.2a3.1 3.1 0 0 1 0 5.8M17 13h.5a3.5 3.5 0 0 1 3.5 3.5V19h-4"/></svg><span class="sidebar-label">Equipe</span></button>
-  </nav>
-</aside>
-<header class="topbar">
-  <div class="topbar-inner">
-    <div class="topbar-heading">
-      <button id="desktopSidebarToggle" class="desktop-sidebar-toggle" type="button" aria-label="Recolher menu lateral" aria-expanded="true" title="Recolher menu lateral" onclick="toggleDesktopSidebar()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><path d="m15 9-3 3 3 3"/></svg></button>
-      <div class="brand-lockup">
-        <img class="brand-logo" src="/static/favicon-192.png" alt="TRI Hot&eacute;is">
-        <div class="brand-copy"><span class="brand-kicker">TRI HOT&Eacute;IS &middot; RESERVAS</span><strong class="brand">Automa&ccedil;&atilde;o B2B</strong></div>
+<div id="appShell" class="app-shell" hidden>
+  <aside class="sidebar">
+    <a class="marca" href="#coleta" onclick="showTab('coleta');return false;">
+      <span>
+        <img class="logo-marca cor" src="/static/marca/logo-horizontal.svg" alt="TRI Hot&eacute;is">
+        <img class="logo-marca branco" src="/static/marca/logo-horizontal-branco.svg" alt="" aria-hidden="true">
+      </span>
+    </a>
+    <button id="abre-menu" type="button" aria-label="Abrir menu" aria-expanded="false" aria-controls="menu-principal" onclick="toggleMobileMenu()">&#9776;</button>
+    <nav class="nav-lateral" id="menu-principal">
+      <details class="grupo-menu" open data-ativo>
+        <summary>Reservas B2B</summary>
+        <a href="#coleta" class="tab" data-tab="coleta" onclick="showTab('coleta');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span>Coleta</span></a>
+        <a href="#conferencia" class="tab" data-tab="conferencia" onclick="showTab('conferencia');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4.5H6.5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-14a1 1 0 0 0-1-1H15"/><rect x="9" y="3" width="6" height="3" rx="1"/><path d="m9 13 2 2 4-4.5"/></svg><span>Confer&ecirc;ncia</span></a>
+        <a href="#log" class="tab" data-tab="log" onclick="showTab('log');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Log</span></a>
+      </details>
+      <details class="grupo-menu" open data-admin-only>
+        <summary>Administra&ccedil;&atilde;o</summary>
+        <a href="#users" class="tab" data-tab="users" onclick="showTab('users');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19v-1.5A4.5 4.5 0 0 1 8 13h2a4.5 4.5 0 0 1 4.5 4.5V19ZM16 5.2a3.1 3.1 0 0 1 0 5.8M17 13h.5a3.5 3.5 0 0 1 3.5 3.5V19h-4"/></svg><span>Equipe</span></a>
+      </details>
+    </nav>
+    <div class="sidebar-rodape">
+      <span class="usuario-atual">Ol&aacute;, <strong id="userName"></strong><small id="userRole"></small></span>
+      <a href="#" onclick="logout();return false;">Sair</a>
+      <div class="linha-tema">
+        <button id="alterna-tema" type="button" onclick="toggleTheme()" title="Alternar modo claro/escuro" aria-label="Alternar modo claro/escuro">&#127763;</button>
       </div>
-      <button id="mobileMenuToggle" class="mobile-menu-toggle" type="button" aria-label="Abrir menu de navega&ccedil;&atilde;o" aria-expanded="false" aria-controls="topbarMenu" onclick="toggleMobileMenu()"><span></span><span></span><span></span></button>
     </div>
-    <div id="topbarMenu" class="topbar-menu">
-      <nav class="tabs" aria-label="Navega&ccedil;&atilde;o principal">
-        <button class="tab active" data-tab="coleta" onclick="showTab('coleta')">Coleta</button>
-        <button class="tab" data-tab="conferencia" onclick="showTab('conferencia')">Confer&ecirc;ncia</button>
-        <button class="tab" data-tab="log" onclick="showTab('log')">Log</button>
-        <button class="tab" data-tab="users" data-admin-only onclick="showTab('users')">Equipe</button>
+  </aside>
+
+  <div class="area-principal">
+    <main class="conteudo-pagina">
+      <nav class="subnav" aria-label="Telas">
+        <a href="#coleta" class="tab" data-tab="coleta" onclick="showTab('coleta');return false;">Coleta</a>
+        <a href="#conferencia" class="tab" data-tab="conferencia" onclick="showTab('conferencia');return false;">Confer&ecirc;ncia</a>
+        <a href="#log" class="tab" data-tab="log" onclick="showTab('log');return false;">Log</a>
+        <a href="#users" class="tab" data-tab="users" data-admin-only onclick="showTab('users');return false;">Equipe</a>
       </nav>
-      <div class="session-user"><span id="userBadge"></span><button id="themeToggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Ativar tema escuro" title="Alterar tema">&#9680; <span>Tema escuro</span></button><button class="logout-button" onclick="logout()">Sair</button></div>
-    </div>
+
+      <section id="coleta" class="panel" aria-labelledby="coletaTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="coletaTitulo">Coleta de reservas</h1>
+            <p class="resumo">L&ecirc; os e-mails n&atilde;o lidos da pasta B2B, extrai cada voucher e insere no HITS. <span id="ultimaColeta">Nenhuma coleta feita ainda.</span></p>
+          </div>
+          <div class="acoes-cabecalho">
+            <button id="btnColetar" class="btn-secundario" type="button" onclick="coletar()">&#8635; Coletar e-mails n&atilde;o lidos</button>
+            <button id="btnInserirTodas" type="button" onclick="inserir(null)">Inserir pendentes no HITS</button>
+          </div>
+        </div>
+        <div class="cartoes">
+          <div class="cartao parcial"><div class="rotulo">Pendentes</div><div class="valor" id="qtdPendentes">&mdash;</div></div>
+          <div class="cartao falha"><div class="rotulo">Bloqueadas ou com erro</div><div class="valor" id="qtdProblemas">&mdash;</div></div>
+          <div class="cartao"><div class="rotulo">Conferir no HITS</div><div class="valor" id="qtdConferir">&mdash;</div></div>
+          <div class="cartao ok"><div class="rotulo">Conclu&iacute;das</div><div class="valor" id="qtdConcluidas">&mdash;</div></div>
+        </div>
+        <div class="progresso-slot"></div>
+        <h2 class="titulo-tabela">Reservas dos e-mails n&atilde;o lidos</h2>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-reservas">
+            <thead><tr><th>Recebido</th><th>Localizador</th><th>Hotel</th><th>Per&iacute;odo</th><th>H&oacute;spede</th><th>Situa&ccedil;&atilde;o</th><th></th></tr></thead>
+            <tbody id="reservasCorpo"><tr><td colspan="7" class="vazio">Clique em &ldquo;Coletar e-mails n&atilde;o lidos&rdquo; para buscar as reservas.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="conferencia" class="panel hidden" aria-labelledby="conferenciaTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="conferenciaTitulo">Confer&ecirc;ncia das reservas inseridas</h1>
+            <p class="resumo">Reabre no HITS as reservas que o rob&ocirc; inseriu e compara com o voucher: check-in, check-out, status, h&oacute;spedes, valor, observa&ccedil;&atilde;o, promotor e se o voucher est&aacute; anexado.</p>
+          </div>
+          <div class="acoes-cabecalho">
+            <button id="btnConferirSelecionadas" type="button" onclick="conferir(selecionadasConferencia())">Conferir selecionadas</button>
+          </div>
+        </div>
+        <div class="cartoes">
+          <div class="cartao"><div class="rotulo">Inseridas pelo rob&ocirc;</div><div class="valor" id="qtdInseridas">&mdash;</div></div>
+          <div class="cartao parcial"><div class="rotulo">Nunca conferidas</div><div class="valor" id="qtdNuncaConferidas">&mdash;</div></div>
+          <div class="cartao ok"><div class="rotulo">Sem diverg&ecirc;ncia</div><div class="valor" id="qtdSemDivergencia">&mdash;</div></div>
+          <div class="cartao falha"><div class="rotulo">Com diverg&ecirc;ncia ou erro</div><div class="valor" id="qtdDivergentes">&mdash;</div></div>
+        </div>
+        <div class="progresso-slot"></div>
+        <div class="barra-filtros">
+          <div class="campo campo-chips">
+            <span class="rotulo-campo">Mostrar</span>
+            <div id="conferenciaFiltros" class="chips" role="tablist" aria-label="Filtrar reservas">
+              <button type="button" class="chip log-tipo active" data-filtro="">Todas</button>
+              <button type="button" class="chip log-tipo" data-filtro="nunca">Nunca conferidas</button>
+              <button type="button" class="chip log-tipo" data-filtro="divergente">Com diverg&ecirc;ncia</button>
+              <button type="button" class="chip log-tipo" data-filtro="ok">Sem diverg&ecirc;ncia</button>
+            </div>
+          </div>
+          <div class="campo largo">
+            <label for="conferenciaBusca">Buscar</label>
+            <input id="conferenciaBusca" type="search" placeholder="Localizador, voucher ou hotel">
+          </div>
+        </div>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-reservas tabela-conferencia">
+            <thead><tr><th class="col-check"><input id="conferenciaTodas" type="checkbox" aria-label="Selecionar todas as reservas confer&iacute;veis"></th><th>Localizador</th><th>Hotel</th><th>Situa&ccedil;&atilde;o no rob&ocirc;</th><th>&Uacute;ltima confer&ecirc;ncia</th><th></th></tr></thead>
+            <tbody id="conferenciaCorpo"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="log" class="panel hidden" aria-labelledby="logTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="logTitulo">Log de opera&ccedil;&otilde;es</h1>
+            <p class="resumo">Inser&ccedil;&otilde;es, altera&ccedil;&otilde;es e cancelamentos feitos no HITS, com quem acionou o rob&ocirc;.</p>
+          </div>
+        </div>
+        <div class="barra-filtros">
+          <div class="campo campo-chips">
+            <span class="rotulo-campo">Tipo</span>
+            <div id="logTipos" class="chips" role="tablist" aria-label="Tipo de registro">
+              <button type="button" class="chip log-tipo active" data-tipo="">Todos</button>
+              <button type="button" class="chip log-tipo" data-tipo="insercao">Inser&ccedil;&otilde;es <span></span></button>
+              <button type="button" class="chip log-tipo" data-tipo="alteracao">Altera&ccedil;&otilde;es <span></span></button>
+              <button type="button" class="chip log-tipo" data-tipo="cancelamento">Cancelamentos <span></span></button>
+              <button type="button" class="chip log-tipo" data-tipo="conferencia">Confer&ecirc;ncias <span></span></button>
+              <button type="button" class="chip log-tipo" data-tipo="ocorrencia">Ocorr&ecirc;ncias <span></span></button>
+              <button type="button" class="chip log-tipo" data-tipo="coleta">Coletas <span></span></button>
+            </div>
+          </div>
+          <div class="campo largo">
+            <label for="logBusca">Buscar</label>
+            <input id="logBusca" type="search" placeholder="Localizador, voucher, hotel ou usu&aacute;rio">
+          </div>
+        </div>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-log">
+            <thead><tr><th>Data e hora</th><th>Tipo</th><th>Reserva</th><th>Detalhe</th><th>Acionado por</th></tr></thead>
+            <tbody id="logCorpo"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="users" class="panel hidden" data-admin-only aria-labelledby="usersTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="usersTitulo">Acessos da equipe</h1>
+            <p class="resumo">Crie credenciais individuais ou exclua o acesso de um operador.</p>
+          </div>
+        </div>
+        <form id="createUserForm" class="barra-filtros">
+          <div class="campo largo"><label for="novoNome">Nome completo</label><input id="novoNome" name="display_name" type="text" autocomplete="name" required></div>
+          <div class="campo"><label for="novoUsuario">Usu&aacute;rio</label><input id="novoUsuario" name="username" type="text" autocomplete="off" minlength="3" required></div>
+          <div class="campo"><label for="novaSenha">Senha inicial</label><input id="novaSenha" name="password" type="password" autocomplete="new-password" minlength="8" required></div>
+          <div class="grupo-botoes"><button type="submit">Criar acesso</button></div>
+        </form>
+        <div id="userList" class="lista-usuarios"></div>
+      </section>
+
+      <!-- Painel do robô: o JS move para dentro da tela aberta (Coleta ou Conferência). -->
+      <div id="progresso" class="secao progresso hidden" aria-live="polite">
+        <div class="progresso-topo">
+          <div><h2 id="progressoTitulo"></h2><p id="progressoAtual" class="peq"></p></div>
+          <button id="btnParar" class="btn-secundario" type="button" onclick="pararRobo()">Parar ap&oacute;s a atual</button>
+        </div>
+        <div class="barra-progresso-fundo barra" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="progressoBarra" class="barra-progresso-preenchida"></div></div>
+        <p id="progressoContagem" class="barra-progresso-texto"></p>
+        <ol id="etapas" class="etapas">
+          <li data-etapa="leitura">Leitura do voucher</li>
+          <li data-etapa="criacao">Duplicidade e cria&ccedil;&atilde;o</li>
+          <li data-etapa="correcao">Corre&ccedil;&atilde;o</li>
+          <li data-etapa="conferencia">Confer&ecirc;ncia</li>
+        </ol>
+        <div id="intervencao" class="aviso hidden" role="alert"></div>
+        <ul id="progressoMensagens" class="progresso-mensagens"></ul>
+      </div>
+      <div id="toast" class="toast" role="status"></div>
+    </main>
   </div>
-</header>
-
-<main class="container">
-  <section class="intro">
-    <div>
-      <p class="eyebrow">RESERVAS B2B</p>
-      <h1 id="welcomeTitle">Automação B2B</h1>
-      <p id="welcomeSubtitle" class="muted"></p>
-    </div>
-  </section>
-
-  <div id="progresso" class="progresso progresso-global hidden" aria-live="polite">
-    <div class="progresso-topo">
-      <div><strong id="progressoTitulo"></strong><small id="progressoAtual"></small></div>
-      <button id="btnParar" class="secondary" type="button" onclick="pararRobo()">Parar ap&oacute;s a atual</button>
-    </div>
-    <div class="barra" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span id="progressoBarra"></span></div>
-    <small id="progressoContagem" class="progresso-contagem"></small>
-    <ol id="etapas" class="etapas">
-      <li data-etapa="leitura">Leitura do voucher</li>
-      <li data-etapa="criacao">Duplicidade e cria&ccedil;&atilde;o</li>
-      <li data-etapa="correcao">Corre&ccedil;&atilde;o</li>
-      <li data-etapa="conferencia">Confer&ecirc;ncia</li>
-    </ol>
-    <div id="intervencao" class="intervencao hidden" role="alert"></div>
-    <ul id="progressoMensagens" class="progresso-mensagens"></ul>
-  </div>
-
-  <section id="coleta" class="panel" aria-labelledby="coletaTitulo">
-    <div class="section-head coleta-head">
-      <div><p class="eyebrow">OUTLOOK &rarr; HITS</p><h2 id="coletaTitulo">Coleta de reservas</h2><p id="ultimaColeta" class="muted">Nenhuma coleta feita ainda.</p></div>
-      <div class="coleta-acoes">
-        <button id="btnColetar" class="secondary" type="button" onclick="coletar()">&#8635;&nbsp; Coletar e-mails n&atilde;o lidos</button>
-        <button id="btnInserirTodas" class="primary" type="button" onclick="inserir(null)">Inserir pendentes no HITS</button>
-      </div>
-    </div>
-
-    <div class="stats coleta-stats">
-      <article class="stat amber"><span>Pendentes</span><strong id="qtdPendentes">&mdash;</strong></article>
-      <article class="stat red"><span>Bloqueadas ou com erro</span><strong id="qtdProblemas">&mdash;</strong></article>
-      <article class="stat blue"><span>Conferir no HITS</span><strong id="qtdConferir">&mdash;</strong></article>
-      <article class="stat green"><span>Conclu&iacute;das</span><strong id="qtdConcluidas">&mdash;</strong></article>
-    </div>
-
-    <h3 class="coleta-subtitulo">Reservas dos e-mails n&atilde;o lidos</h3>
-    <div class="table-wrap">
-      <table class="tabela-reservas">
-        <thead><tr><th>Recebido</th><th>Localizador</th><th>Hotel</th><th>Per&iacute;odo</th><th>H&oacute;spede</th><th>Situa&ccedil;&atilde;o</th><th></th></tr></thead>
-        <tbody id="reservasCorpo"><tr><td colspan="7" class="vazio">Clique em &ldquo;Coletar e-mails n&atilde;o lidos&rdquo; para buscar as reservas.</td></tr></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section id="conferencia" class="panel hidden" aria-labelledby="conferenciaTitulo">
-    <div class="section-head coleta-head">
-      <div><p class="eyebrow">HITS</p><h2 id="conferenciaTitulo">Confer&ecirc;ncia das reservas inseridas</h2><p class="muted">Reabre no HITS as reservas que o rob&ocirc; inseriu e compara com o voucher: check-in, check-out, status, h&oacute;spedes, valor, observa&ccedil;&atilde;o e se o voucher est&aacute; anexado.</p></div>
-      <div class="coleta-acoes">
-        <button id="btnConferirSelecionadas" class="primary" type="button" onclick="conferir(selecionadasConferencia())">Conferir selecionadas</button>
-      </div>
-    </div>
-
-    <div class="stats coleta-stats">
-      <article class="stat"><span>Inseridas pelo rob&ocirc;</span><strong id="qtdInseridas">&mdash;</strong></article>
-      <article class="stat amber"><span>Nunca conferidas</span><strong id="qtdNuncaConferidas">&mdash;</strong></article>
-      <article class="stat green"><span>Sem diverg&ecirc;ncia</span><strong id="qtdSemDivergencia">&mdash;</strong></article>
-      <article class="stat red"><span>Com diverg&ecirc;ncia ou erro</span><strong id="qtdDivergentes">&mdash;</strong></article>
-    </div>
-
-    <div class="log-filtros">
-      <div id="conferenciaFiltros" class="log-tipos" role="tablist" aria-label="Filtrar reservas">
-        <button type="button" class="log-tipo active" data-filtro="">Todas</button>
-        <button type="button" class="log-tipo" data-filtro="nunca">Nunca conferidas</button>
-        <button type="button" class="log-tipo" data-filtro="divergente">Com diverg&ecirc;ncia</button>
-        <button type="button" class="log-tipo" data-filtro="ok">Sem diverg&ecirc;ncia</button>
-      </div>
-      <input id="conferenciaBusca" type="search" placeholder="Buscar localizador, voucher ou hotel" aria-label="Buscar reserva">
-    </div>
-    <div class="table-wrap">
-      <table class="tabela-reservas tabela-conferencia">
-        <thead><tr><th class="col-check"><input id="conferenciaTodas" type="checkbox" aria-label="Selecionar todas as reservas conferíveis"></th><th>Localizador</th><th>Hotel</th><th>Situa&ccedil;&atilde;o no rob&ocirc;</th><th>&Uacute;ltima confer&ecirc;ncia</th><th></th></tr></thead>
-        <tbody id="conferenciaCorpo"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section id="log" class="panel hidden" aria-labelledby="logTitulo">
-    <div class="section-head"><div><p class="eyebrow">REGISTRO</p><h2 id="logTitulo">Log de opera&ccedil;&otilde;es</h2><p class="muted">Inser&ccedil;&otilde;es, altera&ccedil;&otilde;es e cancelamentos feitos no HITS, com quem acionou o rob&ocirc;.</p></div></div>
-    <div class="log-filtros">
-      <div id="logTipos" class="log-tipos" role="tablist" aria-label="Tipo de registro">
-        <button type="button" class="log-tipo active" data-tipo="">Todos</button>
-        <button type="button" class="log-tipo" data-tipo="insercao">Inser&ccedil;&otilde;es <span></span></button>
-        <button type="button" class="log-tipo" data-tipo="alteracao">Altera&ccedil;&otilde;es <span></span></button>
-        <button type="button" class="log-tipo" data-tipo="cancelamento">Cancelamentos <span></span></button>
-        <button type="button" class="log-tipo" data-tipo="conferencia">Confer&ecirc;ncias <span></span></button>
-        <button type="button" class="log-tipo" data-tipo="ocorrencia">Ocorr&ecirc;ncias <span></span></button>
-        <button type="button" class="log-tipo" data-tipo="coleta">Coletas <span></span></button>
-      </div>
-      <input id="logBusca" type="search" placeholder="Buscar localizador, voucher, hotel ou usu&aacute;rio" aria-label="Buscar no log">
-    </div>
-    <div class="table-wrap">
-      <table class="tabela-log">
-        <thead><tr><th>Data e hora</th><th>Tipo</th><th>Reserva</th><th>Detalhe</th><th>Acionado por</th></tr></thead>
-        <tbody id="logCorpo"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section id="users" class="panel hidden" data-admin-only>
-    <div class="section-head"><div><h2>Acessos da equipe</h2><p class="muted">Crie credenciais individuais ou exclua o acesso de um operador.</p></div></div>
-    <form id="createUserForm" class="user-create-form">
-      <label>Nome completo<input name="display_name" autocomplete="name" required></label>
-      <label>Usu&aacute;rio<input name="username" autocomplete="off" minlength="3" required></label>
-      <label>Senha inicial<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
-      <button class="primary" type="submit">Criar acesso</button>
-    </form>
-    <div id="userList" class="user-list"></div>
-  </section>
-  <div id="toast" class="toast" role="status"></div>
-</main>
 </div>
-<script src="/static/app.js?v=6"></script>
+<script src="/static/app.js?v=7"></script>
 </body>
 </html>
