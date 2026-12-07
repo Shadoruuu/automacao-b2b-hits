@@ -85,6 +85,9 @@ DIAS_CAPTURAS = _env_int("HITS_DIAS_CAPTURAS", 30)
 INTERVENCOES_DIR = PASTA_DADOS / "intervencoes"
 REGISTRO_DB = PASTA_DADOS / "registro_hits.sqlite"
 PASTA_VOUCHERS = PASTA_DADOS / "vouchers"
+# Promotor de Vendas que o robô põe em toda reserva que insere (pedido de
+# 2026-12-07); vazio desliga.
+PROMOTOR = _env("HITS_PROMOTOR", padrao="PILOTO TESTE").strip()
 
 # --- YAMLs ------------------------------------------------------------------
 SELETORES: dict = _yaml("selectors.yaml")

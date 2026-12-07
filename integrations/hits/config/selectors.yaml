@@ -159,6 +159,15 @@ busca_voucher:
   # tutorial real, antes de anotar o voucher):
   botao_fechar_aba: "li.close-tabs a.material-icons"
 
+promotores:
+  # Seção "Promotores" no fim da reserva (mapeado ao vivo em 2026-12-07,
+  # voucher 765423). Escolher a sugestão grava na hora (PUT
+  # Reservation/<voucher>/create-commission), sem botão de salvar.
+  campo: "#TravelsAgency"
+  sugestao: "#input_travelsAgency_commission li"
+  # Nome de cada promotor já gravado (um cartão por promotor):
+  nome_gravado: "form[name='formCommission'] span[id^='link_entityDetail_']"
+
 observacoes:
   botao_adicionar: "#btn_addNote_reservation"
   tipo_select: "#modalNotesNoteType"

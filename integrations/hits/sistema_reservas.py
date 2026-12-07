@@ -339,6 +339,10 @@ class SistemaReservas:
                                     f"'{reserva.canal_vendas()}' no Gestor de Canal e clique em Seguir."))
             self._etapa("anexo_pdf", self._anexar_pdf_b2b_se_disponivel, reserva,
                         orientacao="Anexe o PDF do voucher (pasta data/vouchers) e clique em Seguir.")
+            if config.PROMOTOR:
+                self._etapa("promotor", self._adicionar_promotor,
+                            orientacao=(f"Em Promotores (fim da reserva), procure '{config.PROMOTOR}', "
+                                        "selecione a sugestão e clique em Seguir."))
             if fechar_aba:  # False: a conferência segue na mesma reserva aberta
                 try:
                     self._fechar_aba()
@@ -488,6 +492,8 @@ class SistemaReservas:
                 self._abrir_reserva_conferida(voucher, hotel)
             resultado["observacao"] = self._conferir_observacao(observacao_esperada)
             resultado["anexo_pdf"] = self._conferir_anexo(reserva)
+            if config.PROMOTOR:
+                resultado["promotor"] = self._conferir_promotor()
             if reserva.dados.get("arrumacao"):
                 resultado["arrumacao"] = self._conferir_arrumacao(list(reserva.dados["arrumacao"]))
             resultado.update(conferir_linha_lista(
@@ -526,6 +532,56 @@ class SistemaReservas:
                 return (esperado, esperado, "correto")
             self._pagina.wait_for_timeout(500)
         return (esperado, " | ".join(textos)[:300] or "(sem observação)", "divergente")
+
+    # ------------------------------------------------------------ promotor
+    def _promotores_gravados(self) -> list[str]:
+        cfg = config.SELETORES["promotores"]
+        return [normalizar_espacos(t).upper() for t in self._pagina.locator(cfg["nome_gravado"]).all_inner_texts()
+                if t.strip()]
+
+    def _adicionar_promotor(self) -> None:
+        """Põe o Promotor de Vendas config.PROMOTOR na reserva aberta (pedido
+        de 2026-12-07: toda reserva inserida pelo robô leva "PILOTO TESTE").
+        Idempotente: com o promotor já gravado, não faz nada. Escolher a
+        sugestão grava na hora; confirma relendo os cartões."""
+        nome = config.PROMOTOR
+        if not nome or nome.upper() in self._promotores_gravados():
+            return
+        cfg = config.SELETORES["promotores"]
+        campo = self._pagina.locator(cfg["campo"])
+        campo.scroll_into_view_if_needed()
+        campo.click()
+        campo.fill("")
+        campo.type(nome, delay=40)
+        # Só a sugestão com esse nome exato (cada item traz o nome e a comissão, "0%").
+        sugestao = self._pagina.locator(cfg["sugestao"]).filter(
+            has_text=re.compile(rf"^\s*{re.escape(nome)}(?![A-Za-zÀ-ÿ])", re.IGNORECASE)).first
+        try:
+            sugestao.wait_for(state="visible", timeout=10000)
+        except Exception as erro:
+            raise ErroSistema(f"O promotor '{nome}' não apareceu na busca de Promotores.") from erro
+        sugestao.click()
+        for _ in range(16):
+            if nome.upper() in self._promotores_gravados():
+                log.info("Promotor '%s' gravado na reserva.", nome)
+                return
+            self._pagina.wait_for_timeout(500)
+        raise ErroSistema(f"Selecionei o promotor '{nome}', mas ele não apareceu gravado na reserva.")
+
+    def _conferir_promotor(self) -> tuple[str, str, str]:
+        """Promotor na reserva aberta; se faltar, põe e relê."""
+        nome = config.PROMOTOR
+        gravados = self._promotores_gravados()
+        if nome.upper() in gravados:
+            return (nome, nome, "correto")
+        try:
+            self._adicionar_promotor()
+        except ErroSistema as erro:
+            log.warning("Promotor ausente e não consegui pôr: %s", erro)
+        depois = self._promotores_gravados()
+        if nome.upper() in depois:
+            return (nome, nome, "corrigido")
+        return (nome, " | ".join(depois) or "(sem promotor)", "divergente")
 
     def _conferir_anexo(self, reserva: Reserva) -> tuple[str, str, str]:
         """O voucher está nos Anexos da reserva? Procura o nome que o robô usa

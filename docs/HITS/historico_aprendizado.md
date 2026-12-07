@@ -155,3 +155,8 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - Voucher que vendeu Superior (ou outra categoria acima) continua bloqueado no adaptador.
 - Ao vivo, 25597312 (Executive Caxias, voucher STANDARD): a busca listou a Standard, mas a janela de apartamentos (`selectUpdateRoom`) veio vazia e o robô travou 15 s no clique do apartamento — nada gravado. Agora espera até 10 s pelo 1º `btn_selectRoom_*`; sem nenhum, fecha a janela (`#btn_cancel_selectUpdateRoom`, gravado na intervenção), refaz a busca e escolhe a próxima categoria pela regra (mesmo nível; senão Luxo, depois Superior, com o aviso de UPGRADE). Sem categoria restante, para antes de confirmar.
 - A busca do HITS esconde categorias sem vaga; elas só aparecem com a caixa "listar categorias sem disponibilidade" marcada.
+
+## 2026-12-07 — Promotor "PILOTO TESTE" em toda reserva inserida (pedido do usuário)
+- Seção "Promotores" no fim da reserva: busca `#TravelsAgency` ("Procurar por Promotores de Vendas"), sugestões em `#input_travelsAgency_commission li` ("PILOTO TESTE / 0%"). Escolher a sugestão grava na hora (`PUT Reservation/<voucher>/create-commission`), sem modal nem botão salvar; o cartão fica "PILOTO TESTE · Promotor de Vendas · 0%" e continua depois de recarregar.
+- Validado ao vivo na 765423 (Smart Caxias, inserida pelo robô): gravado e relido.
+- Robô: etapa `promotor` no fim da correção (depois do anexo), idempotente. A conferência confere o promotor e, se faltar, põe (resultado "corrigido"). Nome em `HITS_PROMOTOR` (vazio desliga).
