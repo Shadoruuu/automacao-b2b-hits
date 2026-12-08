@@ -8,6 +8,21 @@ async function api(url, options={}) {
   if(!response.ok){const error=new Error(data.detail||"Não foi possível realizar a operação.");error.status=response.status;throw error;}
   return data;
 }
+// Confirmação dentro da aplicação, no lugar do confirm() do navegador.
+// Devolve uma Promise<boolean>: true no botão de confirmar; false em Cancelar, Esc ou clique fora.
+function confirmar({titulo,texto="",ok="Confirmar",cancelar="Cancelar",perigo=false}){
+  return new Promise(resolve=>{
+    const d=document.createElement("dialog");d.className="dialogo dlg-confirmar";
+    d.innerHTML=`<h2></h2><p class="dlg-confirmar-texto"></p><div class="acoes-dialogo"><button type="button" class="btn-secundario" data-r="0"></button><button type="button" data-r="1"></button></div>`;
+    d.querySelector("h2").textContent=titulo;d.querySelector("p").textContent=texto;
+    const [bNao,bSim]=d.querySelectorAll("button");bNao.textContent=cancelar;bSim.textContent=ok;
+    if(perigo)bSim.classList.add("btn-perigo");
+    let resposta=false;
+    d.addEventListener("click",e=>{const b=e.target.closest("[data-r]");if(b){resposta=b.dataset.r==="1";d.close();}else if(e.target===d)d.close();});
+    d.addEventListener("close",()=>{d.remove();resolve(resposta);});
+    document.body.appendChild(d);d.showModal();bSim.focus();
+  });
+}
 function toast(message){const el=document.getElementById("toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3000);}
 
 // Tema igual ao da Central: data-tema="claro|escuro", guardado em localStorage "tema".
@@ -79,7 +94,7 @@ async function createAccount(event){
   catch(e){toast(e.message);}
 }
 async function deleteUser(username,name){
-  if(!confirm(`Excluir o acesso de ${name}?`))return;
+  if(!await confirmar({titulo:`Excluir o acesso de ${name}?`,texto:"A pessoa deixa de entrar na aplicação.",ok:"Excluir",perigo:true}))return;
   try{await api(`/api/admin/users/${encodeURIComponent(username)}`,{method:"DELETE"});toast("Acesso excluído.");await renderUsers();}
   catch(e){toast(e.message);}
 }
@@ -250,8 +265,8 @@ function recarregarAba(){
 async function inserir(ids){
   const qtd=ids?ids.length:coleta.reservas.filter(x=>coleta.inseriveis_em_lote.includes(x.status)).length;
   const incerta=ids&&ids.length===1&&coleta.reservas.find(x=>x.entry_id===ids[0])?.status==="incerta";
-  if(incerta&&!confirm("Repetir a inserção desta reserva incerta?\n\nA tentativa anterior parou logo depois do clique que confirma a reserva. ANTES de repetir, confira no HITS (hotel, hóspede e datas) que ela NÃO foi criada: o robô não acha uma reserva criada sem o Localizador do Canal e criaria outra igual.\n\nOK = já conferi e a reserva não existe no HITS."))return;
-  if(!confirm(`Inserir ${qtd} reserva(s) no HITS?\n\nO robô vai abrir o HITS neste computador e gravar as reservas. Acompanhe a janela: se precisar de ajuda, ele pausa e espera.`))return;
+  if(incerta&&!await confirmar({titulo:"Repetir a inserção desta reserva incerta?",texto:"A tentativa anterior parou logo depois do clique que confirma a reserva. ANTES de repetir, confira no HITS (hotel, hóspede e datas) que ela NÃO foi criada: o robô não acha uma reserva criada sem o Localizador do Canal e criaria outra igual.",ok:"Já conferi, não existe no HITS",perigo:true}))return;
+  if(!await confirmar({titulo:`Inserir ${qtd} reserva(s) no HITS?`,texto:"O robô vai abrir o HITS neste computador e gravar as reservas. Acompanhe a janela: se precisar de ajuda, ele pausa e espera.",ok:"Inserir"}))return;
   try{const r=await api("/api/coleta/inserir",{method:"POST",body:JSON.stringify({entry_ids:ids})});toast(`Inserção de ${r.quantidade} reserva(s) iniciada.`);await carregarColeta();}
   catch(e){toast(e.message);}
 }
@@ -358,7 +373,7 @@ function atualizarBotaoConferir(){
 }
 async function conferir(localizadores){
   if(!localizadores.length)return;
-  if(!confirm(`Conferir ${localizadores.length} reserva(s) no HITS?\n\nO robô vai abrir o HITS neste computador e ler cada reserva. Se o voucher não estiver anexado e houver o PDF guardado, ele anexa de novo.`))return;
+  if(!await confirmar({titulo:`Conferir ${localizadores.length} reserva(s) no HITS?`,texto:"O robô vai abrir o HITS neste computador e ler cada reserva. Se o voucher não estiver anexado e houver o PDF guardado, ele anexa de novo.",ok:"Conferir"}))return;
   try{const r=await api("/api/conferencia/iniciar",{method:"POST",body:JSON.stringify({localizadores})});selecionadas.clear();toast(`Conferência de ${r.quantidade} reserva(s) iniciada.`);await carregarConferencia();}
   catch(e){toast(e.message);}
 }
@@ -402,7 +417,7 @@ function renderCancelamento(){
 }
 async function cancelarNoHits(ids){
   const qtd=ids?ids.length:cancelamento.cancelamentos.filter(x=>cancelamento.cancelaveis_em_lote.includes(x.status)).length;
-  if(!confirm(`Cancelar ${qtd} reserva(s) no HITS?\n\nO robô vai abrir o HITS neste computador, achar cada reserva pelo localizador, conferir hotel, check-in e status e cancelar a reserva toda. Isso não tem volta.`))return;
+  if(!await confirmar({titulo:`Cancelar ${qtd} reserva(s) no HITS?`,texto:"O robô vai abrir o HITS neste computador, achar cada reserva pelo localizador, conferir hotel, check-in e status e cancelar a reserva toda. Isso não tem volta.",ok:"Cancelar no HITS",cancelar:"Voltar",perigo:true}))return;
   try{const r=await api("/api/cancelamento/iniciar",{method:"POST",body:JSON.stringify({entry_ids:ids})});toast(`Cancelamento de ${r.quantidade} reserva(s) iniciado.`);await carregarCancelamento();}
   catch(e){toast(e.message);}
 }

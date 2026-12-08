@@ -71,3 +71,52 @@ def test_pdf_com_outro_nome_e_citado_mas_nao_aceito(monkeypatch, reserva):
     sistema = _sistema(monkeypatch, PaginaFalsa("Anexos voucher_hospede.pdf 07/12/2026"))
     _esperado, gravado, status = sistema._conferir_anexo(reserva)
     assert status == "divergente" and "outro anexo: voucher_hospede.pdf" in gravado
+
+
+class PaginaAnexosAberta:
+    """Janela Anexos aberta: o botão Fechar some ao clicar (ou não, se `teimosa`)."""
+
+    def __init__(self, url, teimosa=False):
+        self.url = url
+        self.aberta = True
+        self.teimosa = teimosa
+        self.idas = []
+        self.keyboard = self
+
+    def click(self, _seletor, timeout=None):
+        if not self.teimosa:
+            self.aberta = False
+
+    def press(self, tecla):
+        if tecla == "Escape":
+            self.aberta = False
+
+    def goto(self, url):
+        self.idas.append(url)
+        self.url = url
+
+    def wait_for_load_state(self, _estado):
+        pass
+
+    def wait_for_timeout(self, _ms):
+        pass
+
+
+def _sistema_fechar(pagina):
+    sistema = object.__new__(SistemaReservas)
+    sistema._pagina = pagina
+    sistema._visivel = lambda _seletor, timeout: pagina.aberta
+    return sistema
+
+
+def test_fechar_anexos_volta_da_rota_attachment_para_a_reserva():
+    pagina = PaginaAnexosAberta("https://hits/#/reservations/765423/attachment")
+    _sistema_fechar(pagina)._fechar_janela_anexos()
+    assert not pagina.aberta
+    assert pagina.url == "https://hits/#/reservations/765423/edit"
+
+
+def test_fechar_anexos_usa_esc_se_o_botao_nao_fecha():
+    pagina = PaginaAnexosAberta("https://hits/#/reservations/765423/edit", teimosa=True)
+    _sistema_fechar(pagina)._fechar_janela_anexos()
+    assert not pagina.aberta and pagina.idas == []

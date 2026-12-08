@@ -867,10 +867,27 @@ class SistemaReservas:
         return False, outros[:3]
 
     def _fechar_janela_anexos(self) -> None:
+        """Fecha a janela Anexos e volta a tela para a reserva. Aberta, ela
+        cobre a reserva e a URL fica .../<voucher>/attachment: o passo seguinte
+        (promotor, segmento) não acha os campos (achado em 2026-12-08)."""
         botao = config.SELETORES["anexos_reserva"]["botao_fechar"]
         if self._visivel(botao, timeout=1000):
-            self._pagina.click(botao)
+            try:
+                self._pagina.click(botao, timeout=3000)
+            except Exception:
+                self._pagina.keyboard.press("Escape")
             self._pagina.wait_for_timeout(500)
+        if self._visivel(botao, timeout=300):
+            self._pagina.keyboard.press("Escape")
+            self._pagina.wait_for_timeout(500)
+        url = self._pagina.url or ""
+        if re.search(r"/attachment/?(?:[?#].*)?$", url):
+            # A janela sumiu mas a rota ficou: volta para a edição da reserva.
+            self._pagina.goto(re.sub(r"/attachment/?(?=$|[?#])", "/edit", url, count=1))
+            self._pagina.wait_for_load_state("domcontentloaded")
+            self._pagina.wait_for_timeout(800)
+        if self._visivel(botao, timeout=300):
+            raise ErroSistema("A janela Anexos do HITS não fechou depois do anexo do voucher.")
 
     def _conferir_arrumacao(self, desejadas: list[str]) -> tuple[str, str, str]:
         """Caminho indicado pelo usuário em 2026-12-03: "Observação de
@@ -2096,6 +2113,7 @@ class SistemaReservas:
         self._pagina.wait_for_timeout(300)
         corpo = self._pagina.locator("body").inner_text()
         if nome_upload in corpo and "Sem dados" not in corpo and "arquivos selecionados" not in corpo:
+            self._fechar_janela_anexos()
             return
 
         entrada = self._pagina.locator(cfg["input_arquivo"])
@@ -2118,6 +2136,8 @@ class SistemaReservas:
                 "O HITS recebeu o PDF B2B, mas não confirmou sua presença na lista de anexos. Confira antes de repetir."
             )
         log.info("PDF do voucher B2B anexado à reserva (localizador=%s).", localizador)
+        # Sai da janela Anexos antes do promotor (pedido de 2026-12-08).
+        self._fechar_janela_anexos()
 
     def _corrigir_valor_diaria(self, reserva: Reserva) -> None:
         # Reabre o valor da diária (nascido zerado — ver _selecionar_apartamento)

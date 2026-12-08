@@ -202,3 +202,7 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - A arrumação passa a contar só quem ocupa cama, como a categoria: bebê com menos de 5 anos não entra (`regras.arrumacoes_da_reserva`, usada pelo adaptador B2B depois de montar os dados). Ex.: 2 adultos + bebê de 2 anos → CASAL, não CASAL+1.
 - Achado ao conferir: o leitor do voucher B2B não extrai crianças nem idades, e nenhum dos 16 vouchers guardados em data/vouchers traz criança (formato "Hóspedes (1 ADT): (NOME)"). Na prática o desconto do bebê ainda não acontecia nem na categoria. O adaptador agora repassa `hospede.idades_criancas` para quando o leitor souber ler; falta um voucher real com criança para mapear o formato.
 - Decisão do usuário no mesmo dia: criança de **até 5 anos completos** não conta como cama (antes: menos de 5). `ocupantes_de_cama` passou a usar `idade <= IDADE_SEM_CAMA`.
+
+## 2026-12-08 — Sair da janela Anexos antes do promotor (pedido do usuário)
+- Na inserção, depois de anexar o voucher a janela Anexos ficava aberta (URL `.../<voucher>/attachment`) e o passo seguinte, o promotor, falhava por não achar os campos. `_anexar_pdf_b2b_se_disponivel` agora fecha a janela ao terminar, também quando o PDF já estava anexado (nova tentativa).
+- `_fechar_janela_anexos` ficou mais firme: clica em fechar; se a janela continuar, usa Esc; se a rota ficar em `/attachment`, volta para `/edit`; e acusa erro se a janela ainda estiver aberta.
