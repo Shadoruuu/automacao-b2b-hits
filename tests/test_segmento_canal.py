@@ -233,3 +233,38 @@ def test_todas_as_linhas_canceladas_para_antes_de_abrir():
 ])
 def test_reserva_ativa_ou_lista_ilegivel_segue(linhas):
     _sistema_com_linhas(linhas)._parar_se_cancelada("765423")
+
+
+# ------------------------------------- formulário de nova reserva (criação)
+def _criacao(pagina):
+    pagina.editando = True   # na nova reserva as listas já estão liberadas, sem lápis
+    sistema = object.__new__(SistemaReservas)
+    sistema._pagina = pagina
+    sistema._preencher_segmento_canal()
+    return pagina
+
+
+def test_criacao_escolhe_agencia_e_b2b_antes_do_quarto():
+    pagina = _criacao(PaginaFalsa(ORINTER, "Operadoras (Segmentação de Mercado)", ""))
+    assert pagina.rascunho == {"segmento": "Agência de Viagens (Segmentação de Mercado)",
+                               "canal_origem": "B2B (Canal de Origem)"}
+    assert CFG["editar"] not in pagina.cliques and CFG["salvar"] not in pagina.cliques
+
+
+def test_criacao_operadora_e_o_que_ja_esta_certo_fica():
+    pagina = _criacao(PaginaFalsa("ABC OPERADORA LTDA - CNPJ: 1", "Operadoras (Segmentação de Mercado)",
+                                  "B2B (Canal de Origem)"))
+    assert pagina.rascunho["segmento"] == "Operadoras (Segmentação de Mercado)"
+
+
+def test_criacao_com_particular_so_poe_o_canal():
+    pagina = _criacao(PaginaFalsa("Particular - Sem documento", "Particular (Segmentação de Mercado)", ""))
+    assert pagina.rascunho == {"segmento": "Particular (Segmentação de Mercado)",
+                               "canal_origem": "B2B (Canal de Origem)"}
+
+
+def test_criacao_sem_a_opcao_para_com_erro():
+    from integrations.hits.erros import ErroSistema
+    with pytest.raises(ErroSistema, match="não está entre as opções"):
+        _criacao(PaginaFalsa(ORINTER, "Particular (Segmentação de Mercado)", "",
+                             opcoes_segmento=["Particular (Segmentação de Mercado)"]))

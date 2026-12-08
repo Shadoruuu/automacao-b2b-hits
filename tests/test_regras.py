@@ -135,6 +135,19 @@ class TestCardEHotel:
         with pytest.raises(ErroValidacao):
             regras.resolver_hotel("TRI HOTEL GUAIBA", hoteis)
 
+    def test_hotel_e_comercial_vale_e(self):
+        """O voucher B2B escreve "TRI HOTEL E FLAT CAXIAS" (2026-12-08)."""
+        hoteis = [{"nome": "Tri Hotel & Flat Caxias"}, {"nome": "Tri Hotel Caxias"}]
+        assert regras.resolver_hotel("TRI HOTEL E FLAT CAXIAS", hoteis) == "Tri Hotel & Flat Caxias"
+        assert regras.resolver_hotel("TRI HOTEL&FLAT CAXIAS", hoteis) == "Tri Hotel & Flat Caxias"
+        assert regras.normalizar_nome_hotel("TRI HOTEL & FLAT CAXIAS") == regras.normalizar_nome_hotel(
+            "Tri Hotel E Flat Caxias")
+
+    def test_todos_os_hoteis_da_rede_continuam_distintos(self):
+        from integrations.hits import config
+        nomes = [regras.normalizar_nome_hotel(h["nome"]) for h in config.HOTEIS_REDE]
+        assert len(nomes) == len(set(nomes))
+
     def test_pontuacao_empresa(self):
         assert regras.pontuacao_empresa("Empresa Ficticia S/A", "EMPRESA FICTICIA S A") == 1.0
         assert regras.pontuacao_empresa("Empresa Ficticia", "EMPRESA FICTICIA S/A - 44.555.666/0001-77") == 0.96

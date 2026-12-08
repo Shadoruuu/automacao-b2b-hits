@@ -199,7 +199,7 @@ function renderColeta(){
   corpo.innerHTML=lista.map(x=>{
     const atual=r.rodando&&r.atual?.entry_id===x.entry_id;
     const pode=!r.rodando&&coleta.inseriveis.includes(x.status);
-    const rotuloBotao=x.status==="conferir"?"Reconferir":["erro","criada","correcao_pendente"].includes(x.status)?"Tentar de novo":"Inserir";
+    const rotuloBotao=x.status==="conferir"?"Reconferir":x.status==="incerta"?"Repetir inserção":["erro","criada","correcao_pendente"].includes(x.status)?"Tentar de novo":"Inserir";
     return `<tr class="${atual?"linha-atual":""}">
       <td data-rotulo="Recebido">${dataHora(x.recebido_em)}</td>
       <td data-rotulo="Localizador"><strong>${esc(x.localizador||"—")}</strong>${x.voucher?`<small>Voucher ${esc(x.voucher)}</small>`:""}${x.localizador?"":`<small>${esc(x.assunto||"")}</small>`}</td>
@@ -249,6 +249,8 @@ function recarregarAba(){
 }
 async function inserir(ids){
   const qtd=ids?ids.length:coleta.reservas.filter(x=>coleta.inseriveis_em_lote.includes(x.status)).length;
+  const incerta=ids&&ids.length===1&&coleta.reservas.find(x=>x.entry_id===ids[0])?.status==="incerta";
+  if(incerta&&!confirm("Repetir a inserção desta reserva incerta?\n\nA tentativa anterior parou logo depois do clique que confirma a reserva. ANTES de repetir, confira no HITS (hotel, hóspede e datas) que ela NÃO foi criada: o robô não acha uma reserva criada sem o Localizador do Canal e criaria outra igual.\n\nOK = já conferi e a reserva não existe no HITS."))return;
   if(!confirm(`Inserir ${qtd} reserva(s) no HITS?\n\nO robô vai abrir o HITS neste computador e gravar as reservas. Acompanhe a janela: se precisar de ajuda, ele pausa e espera.`))return;
   try{const r=await api("/api/coleta/inserir",{method:"POST",body:JSON.stringify({entry_ids:ids})});toast(`Inserção de ${r.quantidade} reserva(s) iniciada.`);await carregarColeta();}
   catch(e){toast(e.message);}

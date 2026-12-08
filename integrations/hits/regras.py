@@ -23,8 +23,11 @@ def sem_acento(texto: str | None) -> str:
 
 def normalizar_nome_hotel(nome: str | None) -> str:
     """A grafia do hotel no voucher/e-mail pode divergir da do HITS em
-    acento/espaçamento/maiúscula (o HITS muda acento sem aviso — 2026-09-12)."""
-    return sem_acento(re.sub(r"\s+", " ", nome or "").strip().casefold())
+    acento/espaçamento/maiúscula (o HITS muda acento sem aviso — 2026-09-12).
+    "&" vale "e": o voucher B2B escreve "TRI HOTEL E FLAT CAXIAS" para o
+    "Tri Hotel & Flat Caxias" do HITS (2026-12-08)."""
+    texto = (nome or "").replace("&", " e ")
+    return sem_acento(re.sub(r"\s+", " ", texto).strip().casefold())
 
 
 def normalizar_nome_empresa(nome: str | None) -> str:
@@ -87,11 +90,70 @@ NIVEIS_ACIMA = ("SUPERIOR", "SUITE", "MASTER", "FLAT", "SLIM", "EXECUTIVA", "TEM
 ORDEM_UPGRADE = ("STANDARD", "LUXO", "SUPERIOR")
 ROTULO_NIVEL = {"STANDARD": "STD", "LUXO": "LUXO", "SUPERIOR": "SUP"}
 TIPOS = {
+    "SINGLE": re.compile(r"\bSGL\b|\bSINGLE\b"),
     "CASAL": re.compile(r"\bCA(SAL)?\b(?!\s*\+\s*\d)"),
     "CASAL +1": re.compile(r"\bCA(SAL)?\s*\+\s*1\b|\bC\+1"),
+    "CASAL +2": re.compile(r"\bCA(SAL)?\s*\+\s*2\b|\bC\+2"),
     "TWIN": re.compile(r"\bTW(IN)?\b"),
     "TRIPLO": re.compile(r"\bTPL\b|\bTRIPL"),
 }
+# Reserva SINGLE no B2B (pedido de 2026-12-08), dentro de cada nível: categoria
+# SGL do hotel → CASAL ou TWIN, a que tiver mais quartos disponíveis → CASAL+1
+# e afins. Levantamento ao vivo dos 23 hotéis no mesmo dia: SGL em Smart
+# Caxias, Lajeado, Florianópolis, Xanxerê e Brusque; o Brusque é exceção
+# (pedido do usuário). SLIM nunca, em nenhum hotel (já em NIVEIS_ACIMA).
+# Todas as categorias SGL/CA/TW olhadas têm a arrumação SINGLE.
+HOTEIS_SEM_SINGLE = ("Tri Hotel Executive Brusque",)
+DEPOIS_DE_CASAL_TWIN = ("CASAL +1", "TRIPLO", "CASAL +2")
+# Categorias que servem para qualquer composição, por código do bloco (pedido
+# de 2026-12-08): a "LUXO" do Canela tem sempre 4 camas e todas as arrumações
+# (CASAL, CASAL+1, CASAL+2, QUADRUPLO SOLTEIRO, SINGLE, TRIPLO SOLTEIRO, TWIN —
+# lidas ao vivo no mesmo dia); o robô só escolhe a arrumação certa.
+CATEGORIAS_TODAS_COMPOSICOES = {"Tri Hotel Canela": ("LUXO",)}
+# Hotéis que só têm Standard (pedido de 2026-12-08): voucher de outro nível
+# vai para a Standard, com aviso na observação para conferir.
+HOTEIS_SO_STANDARD = ("Tri Hotel Smart Santa Maria",)
+
+
+def _do_hotel(hotel: str, nomes) -> bool:
+    return normalizar_nome_hotel(hotel) in {normalizar_nome_hotel(h) for h in nomes}
+
+
+def _codigo_bloco(descricao: str) -> str:
+    return next((l.strip() for l in (descricao or "").split("\n") if l.strip()), "").upper()
+
+
+def quartos_disponiveis(descricao: str) -> int:
+    """"12 Disponível" do bloco da busca; 0 se o bloco não disser."""
+    achado = re.search(r"(?i)(?<!\d)(\d+)\s+dispon", descricao or "")
+    return int(achado.group(1)) if achado else 0
+
+
+def _escolha_single(elegiveis: list[int], cabecalhos: list[str], descricoes: list[str],
+                    aceita_sgl: bool, flexiveis: frozenset[int] = frozenset()) -> tuple[int | None, str]:
+    """Categoria para 1 hóspede entre as `elegiveis` de um nível."""
+    def mais_vagas(indices: list[int]) -> int:
+        return max(indices, key=lambda i: quartos_disponiveis(descricoes[i]))   # empate: a 1ª
+
+    def do_tipo(tipo: str) -> list[int]:
+        return [i for i in elegiveis if i in flexiveis or (TIPOS[tipo].search(cabecalhos[i])
+                and (tipo == "SINGLE" or not TIPOS["SINGLE"].search(cabecalhos[i])))]
+
+    singles = do_tipo("SINGLE") if aceita_sgl else []
+    if singles:
+        return mais_vagas(singles), "SINGLE"
+    casais, twins = do_tipo("CASAL"), do_tipo("TWIN")
+    if casais or twins:
+        vagas_casal = sum(quartos_disponiveis(descricoes[i]) for i in casais)
+        vagas_twin = sum(quartos_disponiveis(descricoes[i]) for i in twins)
+        if twins and (not casais or vagas_twin > vagas_casal):
+            return mais_vagas(twins), "TWIN"
+        return mais_vagas(casais), "CASAL"
+    for tipo in DEPOIS_DE_CASAL_TWIN:
+        candidatas = do_tipo(tipo)
+        if candidatas:
+            return mais_vagas(candidatas), tipo
+    return None, ""
 
 
 def cabecalho_categoria(descricao: str) -> str:
@@ -148,6 +210,7 @@ def nivel_coobrastur(nomes_categorias: list[str]) -> str:
 def escolher_categoria(
     descricoes: list[str], qtd_hospedes: int, tipo_quarto: str = "", nivel: str | None = None,
     nivel_obrigatorio: str | None = None, indisponiveis: set[int] | frozenset[int] = frozenset(),
+    hotel: str = "", canal: str = "",
 ) -> tuple[int, str, bool, str | None]:
     """Escolhe a categoria entre os blocos devolvidos pela busca do HITS.
 
@@ -167,7 +230,15 @@ def escolher_categoria(
     busca não trouxer quarto do nível vendido (a categoria some da tela ou
     aparece com 0 disponível), sobe na ORDEM_UPGRADE (Standard → Luxo →
     Superior) e avisa na observação; nunca desce, nunca "qualquer categoria".
+
+    Só no canal B2B (`canal="B2B"`, pedido de 2026-12-08: os limites de
+    composição são do B2B; outros canais virão pelo código-mãe e aceitam mais
+    pessoas): 1 hóspede → em cada nível, SGL (menos nos HOTEIS_SEM_SINGLE) →
+    CASAL ou TWIN, o que tiver mais quartos disponíveis → CASAL+1, TRIPLO,
+    CASAL+2; 4 hóspedes → CASAL+2; exceções por hotel (Canela, Smart Santa
+    Maria). SLIM nunca, em nenhum canal.
     """
+    b2b = (canal or "").strip().upper() == "B2B"
     # Categoria esgotada pode vir na lista com "0 Disponível": não serve.
     # `indisponiveis`: blocos cuja janela de apartamentos já veio vazia.
     sem_vaga = {i for i, d in enumerate(descricoes) if re.search(r"(?i)(?<!\d)0\s+dispon", d)} | set(indisponiveis)
@@ -187,26 +258,47 @@ def escolher_categoria(
         ordem = [("TWIN", False)] if pede_twin else [("CASAL", False), ("CASAL +1", False)]
     elif qtd_hospedes == 3:
         ordem = [("CASAL +1", False), ("TRIPLO", False)]
+    elif qtd_hospedes == 4 and b2b:   # arrumação CASAL+2 (arrumacoes_da_composicao, B2B)
+        ordem = [("CASAL +2", False)]
     else:
         ordem = []
 
+    # Hotel que só tem Standard: o nível vendido não existe lá (2026-12-08).
+    aviso_hotel = None
+    if b2b and nivel_obrigatorio and nivel_obrigatorio != "STANDARD" and _do_hotel(hotel, HOTEIS_SO_STANDARD):
+        aviso_hotel = f"CONFERIR CATEGORIA - VOUCHER {nivel_obrigatorio}, O HOTEL SÓ TEM STANDARD"
+        nivel_obrigatorio = "STANDARD"
     if nivel_obrigatorio in ORDEM_UPGRADE:
         niveis = ORDEM_UPGRADE[ORDEM_UPGRADE.index(nivel_obrigatorio):]
     elif nivel_obrigatorio:
         niveis = (nivel_obrigatorio,)
     else:
         niveis = ("STANDARD", "LUXO")
+    codigos_flexiveis = {c.upper() for h, cods in CATEGORIAS_TODAS_COMPOSICOES.items()
+                         if b2b and _do_hotel(hotel, (h,)) for c in cods}
+    flexiveis = frozenset(i for i, d in enumerate(descricoes) if _codigo_bloco(d) in codigos_flexiveis)
+    regra_single = b2b and qtd_hospedes <= 1 and bool(nivel_obrigatorio)
+    aceita_sgl = not _do_hotel(hotel, HOTEIS_SEM_SINGLE)
+
+    def motivo_de(nivel_alvo: str, i: int) -> str | None:
+        upgrade = None
+        if nivel_obrigatorio and nivel_alvo != nivel_obrigatorio:
+            upgrade = (f"UPGRADE - SEM DISPONIBILIDADE EM {nivel_obrigatorio}, "
+                       f"ALOCADO EM {nivel_alvo} ({cabecalhos[i]})")
+        return "\n".join(m for m in (aviso_hotel, upgrade) if m) or None
+
     for nivel_alvo in niveis:
         elegiveis = [i for i, cab in enumerate(cabecalhos) if i not in sem_vaga and do_nivel(cab, nivel_alvo)]
+        if regra_single:
+            i, tipo = _escolha_single(elegiveis, cabecalhos, descricoes, aceita_sgl, flexiveis)
+            if i is None:
+                continue
+            return i, f"{tipo} {ROTULO_NIVEL[nivel_alvo]}", False, motivo_de(nivel_alvo, i)
         for tipo, montar_casal in ordem:
             for i in elegiveis:
-                if TIPOS[tipo].search(cabecalhos[i]):
+                if i in flexiveis or TIPOS[tipo].search(cabecalhos[i]):
                     pedido = "TWIN" if pede_twin else ("CASAL" if qtd_hospedes <= 2 else tipo)
-                    motivo = None
-                    if nivel_obrigatorio and nivel_alvo != nivel_obrigatorio:
-                        motivo = (f"UPGRADE - SEM DISPONIBILIDADE EM {nivel_obrigatorio}, "
-                                  f"ALOCADO EM {nivel_alvo} ({cabecalhos[i]})")
-                    return i, f"{pedido} {ROTULO_NIVEL[nivel_alvo]}", montar_casal, motivo
+                    return i, f"{pedido} {ROTULO_NIVEL[nivel_alvo]}", montar_casal, motivo_de(nivel_alvo, i)
 
     if nivel_obrigatorio:
         raise ErroTemporario(
@@ -214,7 +306,7 @@ def escolher_categoria(
             f"{' nem '.join(niveis)} para {qtd_hospedes} hóspede(s){' TWIN' if pede_twin else ''} "
             "nessas datas — reserva não criada, escolha a categoria manualmente."
         )
-    nao_pne = [i for i, cab in enumerate(cabecalhos) if "PNE" not in cab and i not in sem_vaga
+    nao_pne = [i for i, cab in enumerate(cabecalhos) if "PNE" not in cab and "SLIM" not in cab and i not in sem_vaga
                and (pede_twin or not TIPOS["TWIN"].search(cab))]
     if nao_pne:
         i = nao_pne[0]
@@ -234,7 +326,8 @@ def escolher_categoria(
 # ------------------------------------------------------------- arrumação
 def arrumacoes_da_composicao(qtd_hospedes: int, composicao: str = "") -> list[str]:
     """Arrumação do HITS (o <select> da categoria expandida) que corresponde
-    à composição da reserva B2B, em ordem de preferência. Pedido do usuário
+    à composição da reserva B2B, em ordem de preferência (só o canal B2B:
+    outros canais, com mais pessoas, terão a regra deles). Pedido do usuário
     em 2026-12-03: a arrumação segue a composição do voucher (1 hóspede =
     SINGLE, como o "SGL" da observação), não a 1ª opção da lista.
 

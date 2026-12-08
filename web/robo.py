@@ -43,9 +43,11 @@ from .banco import connect, now, registrar_log
 
 log = logging.getLogger(__name__)
 
-# Status que "Inserir pendentes" processa. "conferir" só por botão na linha.
+# Status que "Inserir pendentes" processa. "conferir" e "incerta" só por botão
+# na linha: "incerta" (pedido de 2026-12-08) repete a inserção depois que a
+# pessoa conferiu no HITS que a reserva não foi criada.
 INSERIVEIS_EM_LOTE = ("pendente", "erro", "criada", "correcao_pendente")
-INSERIVEIS = INSERIVEIS_EM_LOTE + ("conferir",)
+INSERIVEIS = INSERIVEIS_EM_LOTE + ("conferir", "incerta")
 ETAPAS = ("leitura", "criacao", "correcao", "conferencia")
 # E-mails de cancelamento (fila.tipo = 'cancelamento') que o robô de cancelamento processa.
 CANCELAVEIS_EM_LOTE = ("cancelamento",)
@@ -313,7 +315,10 @@ def iniciar_insercao(usuario: str, entry_ids: list[str] | None) -> int:
     ids = _ids_da_fila("reserva", INSERIVEIS_EM_LOTE, INSERIVEIS, entry_ids)
     if not ids:
         raise ValueError("Nenhuma reserva pendente para inserir.")
-    ROBOS["insercao"].disparar("insercao", usuario, len(ids), executar_insercao, usuario, ids)
+    with connect() as conn:   # só chegam aqui pelo botão da linha (não estão no lote)
+        repetir = [l["entry_id"] for l in conn.execute(
+            f"SELECT entry_id FROM fila WHERE status='incerta' AND entry_id IN ({','.join('?' * len(ids))})", ids)]
+    ROBOS["insercao"].disparar("insercao", usuario, len(ids), executar_insercao, usuario, ids, repetir)
     return len(ids)
 
 
@@ -555,12 +560,12 @@ def _registrar_resultado(usuario: str, localizador: str, hotel: str, criado: str
                       localizador=localizador, voucher=voucher, hotel=hotel, usuario=usuario)
 
 
-def executar_insercao(usuario: str, entry_ids: list[str]) -> str:
+def executar_insercao(usuario: str, entry_ids: list[str], repetir_incertas: list[str] = ()) -> str:
     with _no_robo("insercao"):
-        return _inserir_lote(usuario, entry_ids)
+        return _inserir_lote(usuario, entry_ids, repetir_incertas)
 
 
-def _inserir_lote(usuario: str, entry_ids: list[str]) -> str:
+def _inserir_lote(usuario: str, entry_ids: list[str], repetir_incertas: list[str] = ()) -> str:
     problemas = validar_configuracao()
     if problemas:
         raise RuntimeError("Configuração do HITS: " + "; ".join(problemas))
@@ -577,7 +582,8 @@ def _inserir_lote(usuario: str, entry_ids: list[str]) -> str:
                     if _parada_pedida():
                         _mensagem("Parado a pedido antes da próxima reserva.", "aviso")
                         break
-                    status = _inserir_um(usuario, entry_id, reader, cfg, sistema, registro)
+                    status = _inserir_um(usuario, entry_id, reader, cfg, sistema, registro,
+                                         repetir_incerta=entry_id in repetir_incertas)
                     finais[status] = finais.get(status, 0) + 1
                     _atualizar(feitos=indice, etapa=None)
                     if status == "interrompida":
@@ -589,7 +595,8 @@ def _inserir_lote(usuario: str, entry_ids: list[str]) -> str:
     return f"Inserção: {sum(finais.values())} de {len(entry_ids)} processada(s)" + (f" — {partes}." if partes else ".")
 
 
-def _inserir_um(usuario: str, entry_id: str, reader, cfg, sistema, registro: Registro) -> str:
+def _inserir_um(usuario: str, entry_id: str, reader, cfg, sistema, registro: Registro,
+                repetir_incerta: bool = False) -> str:
     _atualizar(etapa="leitura", atual={"entry_id": entry_id})
     _atualizar_fila(entry_id, status="inserindo", detalhe="Lendo o voucher…")
     try:
@@ -625,7 +632,10 @@ def _inserir_um(usuario: str, entry_id: str, reader, cfg, sistema, registro: Reg
     progresso = _SistemaComProgresso(sistema, entry_id)
     interrompida = False
     try:
-        status = inserir(reserva, progresso, registro)
+        if repetir_incerta:
+            registrar_log("ocorrencia", "Repetindo a inserção de uma reserva incerta, a pedido (conferida no HITS "
+                          "pela equipe).", localizador=localizador, hotel=hotel, usuario=usuario)
+        status = inserir(reserva, progresso, registro, repetir_incerta=repetir_incerta)
         erro = None
     except InterrupcaoManual as exc:
         erro, interrompida = exc, True

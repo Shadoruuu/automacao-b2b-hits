@@ -132,6 +132,9 @@ def adaptar(voucher: dict, hoteis: list[dict] | None = None) -> ResultadoAdaptac
     dados = {
         "portal": "B2B_RESERVAS",
         "numero_confirmacao": localizador or "",
+        # Canal da reserva: as regras de composição/categoria do B2B só valem
+        # para ele (2026-12-08; outros canais virão pelo código-mãe).
+        "canal": "B2B",
         "numero_reserva": localizador or "",
         "reserva": dict(reserva_portal),
         "nome_hospede": hospede.get("nome_principal") or "",

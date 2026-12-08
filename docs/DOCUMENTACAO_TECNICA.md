@@ -34,7 +34,7 @@ A aplicação lê os vouchers de reservas B2B que chegam por e-mail no Outlook, 
 | PDF | `pypdf` |
 | HTTP (portal do voucher) | `requests`, sem cookies nem sessão |
 | Persistência | Dois SQLite: `automacao.db` (web) e `data/registro_hits.sqlite` (robô) |
-| Testes | pytest (253 testes, todos com HITS e Outlook falsos), pyflakes, httpx |
+| Testes | pytest (290 testes, todos com HITS e Outlook falsos), pyflakes, httpx |
 
 ### Diagrama
 
@@ -315,7 +315,7 @@ Campos: `observacao`, `anexo_pdf`, `promotor`, `segmento`, `canal_origem`, `arru
 | `correcao_pendente` | a correção falhou | retoma a correção |
 | `conferir` | criada e corrigida; a conferência falhou ou achou divergência | refaz só a conferência |
 | `concluida` | criada, corrigida e conferida | não toca |
-| `incerta` | a confirmação da criação saiu, mas o resultado não se confirmou | não toca (pessoa verifica) |
+| `incerta` | a confirmação da criação saiu, mas o resultado não se confirmou | não toca (pessoa verifica); o botão da linha "Repetir inserção" (nunca o lote) repete depois que a equipe confere no HITS que ela não foi criada: com voucher só retoma a correção, sem voucher cria de novo |
 | `duplicada` | o HITS já tinha o localizador | não toca |
 | `bloqueada` | dúvida no voucher; nada gravado | tenta de novo se o voucher mudar |
 | `erro` | falhou antes de criar | pode tentar de novo |
@@ -369,11 +369,15 @@ Avisos (não bloqueiam): total diferente de diária × noites; total calculado; 
 
 ### 5.2 Categoria e upgrade (`regras.escolher_categoria`)
 
+> As regras de composição abaixo (quantas pessoas vão em que tipo de quarto, SINGLE, exceções por hotel) são **do canal B2B**: o adaptador grava `canal: "B2B"` e `escolher_categoria(..., canal=)` só as aplica para ele. Outros canais, que aceitam mais pessoas, virão pelo código-mãe com regras próprias; sem canal B2B, a escolha não limita a quantidade de pessoas (usa a 1ª categoria utilizável e marca CONFERIR CATEGORIA).
+
 - O nível vendido no voucher manda (`categoria_obrigatoria`).
 - Sem quarto no nível vendido, **sobe** na ordem `STANDARD → LUXO → SUPERIOR` e escreve na observação `UPGRADE - SEM DISPONIBILIDADE EM X, ALOCADO EM Y`. **Nunca desce**: Standard só quando o voucher vendeu Standard.
-- Dentro do nível, a composição escolhe: até 2 hóspedes → CASAL (ou TWIN se pedido), depois CASAL +1; 3 hóspedes → CASAL +1, depois TRIPLO. Casal nunca vai para twin.
+- Dentro do nível, a composição escolhe: 2 hóspedes → CASAL (ou TWIN se pedido), depois CASAL +1; 3 hóspedes → CASAL +1, depois TRIPLO; 4 hóspedes → CASAL +2. Casal nunca vai para twin.
+- Exceções por hotel (`regras.py`, 08/12/2026): a categoria `LUXO` do Canela serve para qualquer composição (`CATEGORIAS_TODAS_COMPOSICOES`, 4 camas); o Smart Santa Maria só tem Standard, então voucher de outro nível vai para a Standard com "CONFERIR CATEGORIA" na observação (`HOTEIS_SO_STANDARD`). O Centro Chapecó saiu de `hoteis_rede.yaml` (fora da rede).
+- **1 hóspede (SINGLE, pedido de 08/12/2026):** categoria SGL do hotel (nunca no Tri Hotel Executive Brusque, `HOTEIS_SEM_SINGLE`) → CASAL ou TWIN, o que tiver mais quartos disponíveis no bloco da busca (empate: casal) → CASAL +1, TRIPLO, CASAL +2. Só no B2B (com nível vendido). O tipo é lido pelo nome do bloco, porque os códigos variam por hotel; o levantamento dos 23 hotéis está em `docs/HITS/categorias_hoteis.md`.
 - Criança com menos de 5 anos não conta como cama (`IDADE_SEM_CAMA`).
-- Ficam fora: categorias com "0 Disponível", PNE, Suíte, Master, Flat, Slim, Executiva, Temática.
+- Ficam fora: categorias com "0 Disponível", PNE, Suíte, Master, Flat, Slim, Executiva, Temática. **SLIM nunca**, nem no fluxo sem nível vendido.
 - Se a janela de apartamentos de uma categoria abrir vazia, o robô fecha, refaz a busca e tenta a próxima categoria pela mesma regra (até 6 vezes, `MAX_CATEGORIAS_SEM_QUARTO`).
 - Se nada servir: `ErroTemporario` e a reserva não é criada.
 - A tela marca quando a categoria alocada é de nível diferente da vendida (`regras.categoria_diferente`).
@@ -393,7 +397,7 @@ Na ordem: valor da diária (com retirada da taxa de estacionamento) → observa�
 - A observação é lida com até 10 tentativas, a cada 500 ms (os cartões carregam depois do cabeçalho).
 - Sem PDF guardado (reservas inseridas antes de 07/12/2026), a falta do anexo é divergência.
 - **Reserva cancelada** (pedido de 08/12/2026): antes de abrir uma reserva para corrigir ou conferir, o robô filtra a lista pelo voucher (todos os status). Se todas as linhas estiverem Canceladas, para com `ReservaCancelada` sem mexer em nada: o registro fica `cancelada`, a conferência grava o resultado `cancelada` e o log uma ocorrência. Uma linha cancelada de troca de apartamento ao lado de uma ativa não para.
-- **Segmento e Canal de origem** (quadro da Empresa, pedido de 08/12/2026), aplicados já na correção logo depois da inserção (etapa `segmento_canal`, depois do promotor) e conferidos de novo na conferência: Canal de origem sempre `B2B`; Segmento `Operadoras` só quando o nome da empresa associada pelo CNPJ traz a palavra OPERADORA, senão `Agência de Viagens` (`regras.segmento_esperado`). O HITS preenche o segmento sozinho pelo cadastro da empresa e erra (Orinter Viagens vinha como Operadoras). Errado → lápis `#btn_edit_reservationCompany`, escolhe nas listas, Salvar (`PUT Reservation/<voucher>/update-company-and-commission`) e relê. Opção inexistente → sai pelo Cancelar, sem gravar. Reserva sem empresa → segmento divergente, sem correção.
+- **Segmento e Canal de origem** (quadro da Empresa, pedido de 08/12/2026), escolhidos já no formulário de nova reserva, logo depois da Empresa e antes de buscar o quarto (etapa `segmento_canal` de `criar_reserva`; ali as listas ficam liberadas, sem lápis), reaplicados na correção pós-inserção e conferidos de novo na conferência: Canal de origem sempre `B2B`; Segmento `Operadoras` só quando o nome da empresa associada pelo CNPJ traz a palavra OPERADORA, senão `Agência de Viagens` (`regras.segmento_esperado`). O HITS preenche o segmento sozinho pelo cadastro da empresa e erra (Orinter Viagens vinha como Operadoras). Errado → lápis `#btn_edit_reservationCompany`, escolhe nas listas, Salvar (`PUT Reservation/<voucher>/update-company-and-commission`) e relê. Opção inexistente → sai pelo Cancelar, sem gravar. Reserva sem empresa → segmento divergente, sem correção.
 
 ### 5.6 Cancelamento
 
@@ -583,7 +587,7 @@ Rode o servidor numa janela própria (`iniciar-servidor.bat`): se ele subir dent
 ### Testes
 
 ```powershell
-.venv\Scripts\python.exe -m pytest           # 253 testes, cerca de 1 min
+.venv\Scripts\python.exe -m pytest           # 290 testes, cerca de 1 min
 .venv\Scripts\python.exe -m pyflakes integrations web tests
 ```
 
@@ -650,7 +654,7 @@ Os testes trocam `robo.abrir_outlook`, `abrir_hits`, `abrir_registro` e `extrair
 
 ### 13.4 Checklist de migração
 
-- [ ] Rodar os 253 testes no novo repositório antes de mexer em qualquer coisa.
+- [ ] Rodar os 290 testes no novo repositório antes de mexer em qualquer coisa.
 - [ ] Manter o bloqueio por dúvida, a checagem de duplicidade antes de criar e o status `incerta` sem retry.
 - [ ] Garantir que exista **um só worker com navegador por conta do HITS** (duas sessões simultâneas na mesma conta não foram testadas).
 - [ ] Levar a tabela `reservas` do registro antes de ligar a inserção no ambiente novo.

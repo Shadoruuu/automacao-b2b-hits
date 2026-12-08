@@ -191,7 +191,9 @@ def _esperar_robo(cliente, rota="/api/coleta"):
     for _ in range(100):
         estado = cliente.get(rota).json()
         if not any(r["rodando"] for r in estado["robos"].values()):
-            return estado
+            # A rota lê a fila e o estado dos robôs em momentos diferentes: se o
+            # robô terminou entre as duas leituras, a fila veio de antes. Relê.
+            return cliente.get(rota).json()
         time.sleep(0.05)
     raise AssertionError("o robô não terminou")
 
@@ -241,6 +243,35 @@ def test_localizador_ja_concluido_nao_vira_alteracao(ambiente):
     tipos = [l["tipo"] for l in _log()]
     assert tipos.count("insercao") == 1 and "alteracao" not in tipos
     assert any(l["tipo"] == "ocorrencia" and l["detalhe"].startswith("Nada feito") for l in _log())
+
+
+def test_incerta_so_repete_pelo_botao_da_linha(ambiente, tmp_path):
+    """Pedido de 2026-12-08: a linha "Incerta" pode repetir a inserção pelo botão."""
+    _outlook, hits = ambiente
+    robo.executar_coleta("Arthur")
+    localizador = _fila()["email-bom"]["localizador"]
+    registro = Registro(tmp_path / "registro.sqlite")
+    registro.registrar(localizador, "incerta", "Teste cancelado na etapa 'apartamento'")
+    registro.fechar()
+    with banco.connect() as conn:
+        conn.execute("UPDATE fila SET status='incerta' WHERE entry_id='email-bom'")
+    # "Inserir pendentes" não pega a incerta; o botão da linha pega.
+    assert robo._ids_da_fila("reserva", robo.INSERIVEIS_EM_LOTE, robo.INSERIVEIS, None) == []
+    assert robo._ids_da_fila("reserva", robo.INSERIVEIS_EM_LOTE, robo.INSERIVEIS, ["email-bom"]) == ["email-bom"]
+    robo.executar_insercao("Maria", ["email-bom"], ["email-bom"])
+    assert hits.criadas == 1 and _fila()["email-bom"]["status"] == "concluida"
+    assert any(l["tipo"] == "ocorrencia" and "Repetindo a inserção" in l["detalhe"] for l in _log())
+
+
+def test_incerta_sem_o_pedido_de_repetir_nao_e_criada(ambiente, tmp_path):
+    _outlook, hits = ambiente
+    robo.executar_coleta("Arthur")
+    localizador = _fila()["email-bom"]["localizador"]
+    registro = Registro(tmp_path / "registro.sqlite")
+    registro.registrar(localizador, "incerta", "x")
+    registro.fechar()
+    robo.executar_insercao("Maria", ["email-bom"])
+    assert hits.criadas == 0 and _fila()["email-bom"]["status"] == "incerta"
 
 
 # ------------------------------------------------------------ conferência

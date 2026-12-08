@@ -246,6 +246,10 @@ class SistemaReservas:
                         orientacao="Abra o formulário de nova reserva.")
             self._etapa("contato", self._preencher_contato, reserva,
                         orientacao="Preencha contato e Empresa e clique em Seguir.")
+            # Pedido de 2026-12-08: Segmento e Canal de origem antes de escolher o quarto.
+            self._etapa("segmento_canal", self._preencher_segmento_canal,
+                        orientacao=("Ponha Canal de origem B2B e Segmento Agência de Viagens (Operadoras se a "
+                                    "empresa for operadora) e clique em Seguir."))
             self._etapa("busca_apartamento", self._preencher_busca_apartamento, reserva,
                         orientacao="Preencha datas/hóspedes, clique em buscar e depois em Seguir.")
             self._etapa("categoria", self._selecionar_categoria, reserva, pode_pular=False,
@@ -737,10 +741,7 @@ class SistemaReservas:
         nome da empresa traz OPERADORA, senão Agência de Viagens (ver
         regras.segmento_esperado). O que estiver errado é corrigido pelo
         lápis do quadro e relido."""
-        cfg = config.SELETORES["segmento_canal"]
-        empresa = nome_empresa_hits(self._pagina.locator(cfg["empresa"]).first.input_value())
-        esperados = {"segmento": segmento_esperado(empresa) if empresa else "",
-                     "canal_origem": CANAL_ORIGEM_B2B}
+        empresa, esperados = self._segmento_canal_esperados()
         lidos = {campo: self._valor_rm(campo) for campo in esperados}
         errados = {campo: alvo for campo, alvo in esperados.items()
                    if alvo and not opcao_rm_confere(lidos[campo], alvo)}
@@ -765,6 +766,49 @@ class SistemaReservas:
                 resultado[campo] = (alvo, depois[campo], "corrigido" if campo in errados else "correto")
         return resultado
 
+    def _segmento_canal_esperados(self) -> tuple[str, dict[str, str]]:
+        """(empresa, campo -> valor esperado) pelo campo Empresa da tela.
+        Sem empresa (ou "Particular"), o segmento fica sem valor esperado."""
+        cfg = config.SELETORES["segmento_canal"]
+        empresa = nome_empresa_hits(self._pagina.locator(cfg["empresa"]).first.input_value())
+        if normalizar_nome_hotel(empresa).startswith("particular"):
+            empresa = ""
+        return empresa, {"segmento": segmento_esperado(empresa) if empresa else "",
+                         "canal_origem": CANAL_ORIGEM_B2B}
+
+    def _escolher_rm(self, campo: str, alvo: str) -> None:
+        """Abre a lista `campo` (segmento/canal_origem) e escolhe `alvo`;
+        confere o que ficou escolhido."""
+        cfg = config.SELETORES["segmento_canal"]
+        caixa = self._pagina.locator(cfg[campo])
+        caixa.locator(cfg["abrir"]).first.click()
+        self._pagina.wait_for_timeout(300)
+        opcoes = caixa.locator(cfg["opcoes"])
+        textos = opcoes.all_inner_texts()
+        indice = escolher_opcao_rm(textos, alvo)
+        if indice is None:
+            raise ErroSistema(f"'{alvo}' não está entre as opções de {campo} "
+                              f"({', '.join(t.strip() for t in textos if t.strip())}).")
+        opcoes.nth(indice).click()
+        self._pagina.wait_for_timeout(300)
+        if not opcao_rm_confere(self._valor_rm(campo), alvo):
+            raise ErroSistema(f"Escolhi '{alvo}' em {campo}, mas ficou '{self._valor_rm(campo)}'.")
+
+    def _preencher_segmento_canal(self) -> None:
+        """No formulário de nova reserva, depois da Empresa (que faz o HITS
+        trocar o segmento pelo cadastro dela) e antes de buscar o quarto: as
+        listas já estão liberadas, sem lápis (mapeado ao vivo em 2026-12-08)."""
+        empresa, esperados = self._segmento_canal_esperados()
+        for campo, alvo in esperados.items():
+            if not alvo:
+                log.warning("Sem empresa associada: Segmento fica para a conferência.")
+                continue
+            atual = self._valor_rm(campo)
+            if opcao_rm_confere(atual, alvo):
+                continue
+            self._escolher_rm(campo, alvo)
+            log.info("%s: %r -> %s (empresa %s).", campo, atual, alvo, empresa or "-")
+
     def _corrigir_segmento_canal(self, alvos: dict[str, str]) -> None:
         """Lápis do quadro da Empresa → escolhe cada valor → Salvar. Se uma
         opção não existir ou não ficar escolhida, sai pelo Cancelar sem gravar."""
@@ -775,19 +819,7 @@ class SistemaReservas:
         self._pagina.locator(cfg["salvar"]).wait_for(state="visible", timeout=10000)
         try:
             for campo, alvo in alvos.items():
-                caixa = self._pagina.locator(cfg[campo])
-                caixa.locator(cfg["abrir"]).first.click()
-                self._pagina.wait_for_timeout(300)
-                opcoes = caixa.locator(cfg["opcoes"])
-                textos = opcoes.all_inner_texts()
-                indice = escolher_opcao_rm(textos, alvo)
-                if indice is None:
-                    raise ErroSistema(f"'{alvo}' não está entre as opções de {campo} "
-                                      f"({', '.join(t.strip() for t in textos if t.strip())}).")
-                opcoes.nth(indice).click()
-                self._pagina.wait_for_timeout(300)
-                if not opcao_rm_confere(self._valor_rm(campo), alvo):
-                    raise ErroSistema(f"Escolhi '{alvo}' em {campo}, mas ficou '{self._valor_rm(campo)}'.")
+                self._escolher_rm(campo, alvo)
         except Exception:
             self._pagina.click(cfg["cancelar"])
             self._pagina.wait_for_timeout(500)
@@ -1789,7 +1821,7 @@ class SistemaReservas:
         indice, rotulo, montar_casal, motivo_conferir = escolher_categoria(
             descricoes, qtd_hospedes, reserva.dados.get("tipo_quarto", ""), reserva.dados.get("categoria_nivel"),
             nivel_obrigatorio=reserva.dados.get("categoria_obrigatoria") or None,
-            indisponiveis=sem_quarto,
+            indisponiveis=sem_quarto, hotel=reserva.dados.get("hotel", ""), canal=reserva.dados.get("canal", ""),
         )
         # O aviso de idade de criança que faltou vai junto (observação + e-mail).
         self.motivo_fallback = "\n".join(m for m in (motivo_conferir, self.aviso_criancas) if m) or None

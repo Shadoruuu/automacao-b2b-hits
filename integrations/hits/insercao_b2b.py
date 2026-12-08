@@ -45,11 +45,16 @@ SAIDA_OK, SAIDA_BLOQUEADA, SAIDA_ERRO = 0, 3, 4
 
 # ------------------------------------------------------------ orquestração
 def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | None = None,
-            espera_s: float | None = None, refazer_sobre: tuple[str, ...] = ()) -> str:
+            espera_s: float | None = None, refazer_sobre: tuple[str, ...] = (),
+            repetir_incerta: bool = False) -> str:
     """Cria (se preciso) e corrige a reserva. Devolve o status final do registro.
 
     Nunca recria: se o registro já tem voucher, só retoma a correção; depois
     do clique de confirmação, erro vira "incerta" e exige conferência.
+
+    `repetir_incerta` (pedido de 2026-12-08, só pelo botão da linha, depois de
+    a equipe conferir no HITS): "incerta" com voucher retoma a correção; sem
+    voucher, cria de novo (a checagem de duplicidade pelo localizador segue).
     """
     tempos: dict[str, float] = {}
     tentativas = config.TENTATIVAS if tentativas is None else tentativas
@@ -69,6 +74,14 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
             )
         reserva.dados["refazer_sobre_canceladas"] = list(refazer_sobre)
         anterior = None
+
+    if repetir_incerta and anterior and anterior["status"] == "incerta":
+        if anterior.get("voucher"):
+            log.warning("Reserva incerta com voucher %s: retomando a correção, sem recriar.", anterior["voucher"])
+            anterior = {**anterior, "status": "correcao_pendente"}
+        else:
+            log.warning("Repetindo a inserção do localizador %s (incerta, sem voucher), a pedido.", localizador)
+            anterior = None
 
     if anterior and anterior["status"] in NAO_TOCAR:
         log.info("Localizador %s já está '%s' (voucher %s); nada a fazer.",

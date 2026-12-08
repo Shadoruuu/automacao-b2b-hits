@@ -114,11 +114,8 @@ hoteis:
     cidade: "Chapecó"
     estado: "SC"
     taxa_estacionamento_diaria: 15.00
-  - nome: "Tri Hotel Centro Chapeco"
-    codigo: ""
-    cidade: "Chapecó"
-    estado: "SC"
-    taxa_estacionamento_diaria: 10.00
+  # "Tri Hotel Centro Chapeco" saiu em 2026-12-08: não faz mais parte da rede
+  # (o HITS ainda tem o cadastro). Voucher dele fica bloqueado, não é inserido.
   - nome: "Tri Hotel Smart Chapecó"
     codigo: ""
     cidade: "Chapecó"

@@ -97,6 +97,35 @@ def test_retomar_correcao_de_reserva_cancelada_para_e_marca_cancelada(reserva, r
     assert (situacao["status"], situacao["voucher"]) == ("cancelada", "761900")
 
 
+def test_incerta_nao_e_repetida_sem_pedido(reserva, registro):
+    registro.registrar("99887766", "incerta", "navegador fechou depois de confirmar")
+    robo = RoboFalso()
+    assert inserir(reserva, robo, registro, espera_s=0) == "incerta"
+    assert robo.criadas == 0 and robo.correcoes == []
+
+
+def test_repetir_incerta_sem_voucher_cria_de_novo(reserva, registro):
+    """Pedido de 2026-12-08: depois de a equipe conferir no HITS, o botão repete."""
+    registro.registrar("99887766", "incerta", "navegador fechou depois de confirmar")
+    robo = RoboFalso()
+    assert inserir(reserva, robo, registro, espera_s=0, repetir_incerta=True) == "concluida"
+    assert robo.criadas == 1 and registro.obter("99887766")["voucher"] == "761900"
+
+
+def test_repetir_incerta_com_voucher_so_retoma_a_correcao(reserva, registro):
+    registro.registrar("99887766", "incerta", "x", voucher="761900")
+    robo = RoboFalso()
+    assert inserir(reserva, robo, registro, espera_s=0, repetir_incerta=True) == "concluida"
+    assert robo.criadas == 0 and robo.correcoes == ["761900"]
+
+
+def test_repetir_incerta_nao_libera_outros_status(reserva, registro):
+    registro.registrar("99887766", "duplicada", "x")
+    robo = RoboFalso()
+    assert inserir(reserva, robo, registro, espera_s=0, repetir_incerta=True) == "duplicada"
+    assert robo.criadas == 0
+
+
 def test_temporario_na_criacao_tenta_de_novo(reserva, registro):
     robo = RoboFalso(falhas_criar=[ErroTemporario("menu lento")])
     assert inserir(reserva, robo, registro, tentativas=2, espera_s=0) == "concluida"
