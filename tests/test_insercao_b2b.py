@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from integrations.hits.adaptador_b2b import adaptar
-from integrations.hits.erros import ErroDuplicado, ErroSistema, ErroTemporario
+from integrations.hits.erros import ErroDuplicado, ErroSistema, ErroTemporario, ReservaCancelada
 from integrations.hits.insercao_b2b import inserir, marcar_email_se_concluida, resumo_simulacao
 from integrations.hits.registro import Registro
 
@@ -84,6 +84,17 @@ def test_nova_execucao_retoma_correcao_sem_recriar(reserva, registro):
     robo = RoboFalso()
     assert inserir(reserva, robo, registro, espera_s=0) == "concluida"
     assert robo.criadas == 0 and robo.correcoes == ["761900"]
+
+
+def test_retomar_correcao_de_reserva_cancelada_para_e_marca_cancelada(reserva, registro):
+    """Pedido de 2026-12-08: reserva cancelada no HITS não é corrigida."""
+    registro.registrar("99887766", "correcao_pendente", "x", voucher="761900")
+    robo = RoboFalso(falhas_corrigir=[ReservaCancelada("A reserva 761900 está Cancelada no HITS")])
+    with pytest.raises(ReservaCancelada):
+        inserir(reserva, robo, registro, tentativas=3, espera_s=0)
+    assert robo.correcoes == ["761900"] and robo.conferidas == []   # sem nova tentativa nem conferência
+    situacao = registro.obter("99887766")
+    assert (situacao["status"], situacao["voucher"]) == ("cancelada", "761900")
 
 
 def test_temporario_na_criacao_tenta_de_novo(reserva, registro):

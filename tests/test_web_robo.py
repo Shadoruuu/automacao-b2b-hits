@@ -13,7 +13,7 @@ import web.app as webapp
 import web.banco as banco
 import web.robo as robo
 from integrations.hits.adaptador_b2b import adaptar
-from integrations.hits.erros import ErroSistema
+from integrations.hits.erros import ReservaCancelada, ErroSistema
 from integrations.hits.registro import Registro
 from integrations.outlook.message import MensagemEmail
 from integrations.outlook.outlook_classic import OutlookClassicError
@@ -314,6 +314,22 @@ def test_falha_na_conferencia_vira_ocorrencia_e_segue(ambiente, tmp_path):
     registro.fechar()
 
 
+def test_reserva_cancelada_no_hits_para_e_avisa(ambiente, tmp_path):
+    _outlook, hits = ambiente
+    localizador = _inserir_uma(hits)
+    hits.conferencia = ReservaCancelada("A reserva 761900 está Cancelada no HITS: o robô parou e não corrigiu nada.")
+    resumo = robo.executar_conferencia("Joana", [localizador])
+    assert "1 cancelada no HITS" in resumo
+    [conf] = _conferencias()
+    assert conf["resultado"] == "cancelada" and "Cancelada no HITS" in conf["detalhe"]
+    assert any(l["tipo"] == "ocorrencia" and "Cancelada" in l["detalhe"] for l in _log())
+    registro = Registro(tmp_path / "registro.sqlite")
+    assert registro.obter(localizador)["status"] == "cancelada"   # não volta para a conferência nem é reinserida
+    registro.fechar()
+    assert _fila()["email-bom"]["status"] == "cancelada"
+    assert localizador not in [r["localizador"] for r in robo.reservas_inseridas() if r["status"] in robo.CONFERIVEIS]
+
+
 def test_api_conferencia(cliente, ambiente):
     _outlook, hits = ambiente
     assert cliente.post("/api/conferencia/iniciar", json={}).status_code == 400
@@ -348,6 +364,25 @@ def test_migracao_do_log_preserva_registros(tmp_path, monkeypatch):
     banco.init_db()   # rodar de novo não migra outra vez
     banco.registrar_log("conferencia", "nova")
     assert [(l["tipo"], l["detalhe"]) for l in _log()] == [("coleta", "antiga"), ("conferencia", "nova")]
+
+
+def test_migracao_das_conferencias_aceita_cancelada(tmp_path, monkeypatch):
+    import sqlite3
+    monkeypatch.setattr(banco, "DB_PATH", tmp_path / "antigo.db")
+    antigo = sqlite3.connect(banco.DB_PATH)
+    antigo.executescript("""
+        CREATE TABLE conferencias (id INTEGER PRIMARY KEY AUTOINCREMENT, localizador TEXT NOT NULL,
+            voucher TEXT, hotel TEXT, conferido_em TEXT NOT NULL,
+            resultado TEXT NOT NULL CHECK(resultado IN ('ok', 'corrigido', 'divergente', 'erro')),
+            campos_json TEXT, detalhe TEXT, usuario TEXT);
+        INSERT INTO conferencias(localizador, conferido_em, resultado) VALUES ('111', '2026-12-07T09:00:00', 'ok');
+    """)
+    antigo.commit()
+    antigo.close()
+    banco.init_db()
+    banco.init_db()
+    robo._salvar_conferencia("Joana", "222", "765423", "", "cancelada", None, "cancelada no HITS")
+    assert [(c["localizador"], c["resultado"]) for c in _conferencias()] == [("111", "ok"), ("222", "cancelada")]
 
 
 def test_categoria_igual_a_vendida_nao_e_destacada(ambiente):

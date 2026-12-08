@@ -9,6 +9,11 @@ class ErroValidacao(Exception):
     """Dados da reserva ausentes ou inválidos. Repetir não resolve."""
 
 
+class ReservaCancelada(ErroValidacao):
+    """A reserva que o robô ia corrigir ou conferir está Cancelada no HITS
+    (pedido de 2026-12-08): para antes de mexer e avisa."""
+
+
 class ErroSistema(Exception):
     """O sistema de reservas rejeitou a operação (erro de negócio)."""
 

@@ -278,8 +278,8 @@ async function carregarLog(){
 }
 
 // ------------------------------------------------------------ conferência
-const RESULTADOS = {ok:["Sem divergência","s-concluida"],corrigido:["Corrigida","s-conferir"],divergente:["Com divergência","s-erro"],erro:["Não conferida","s-erro"]};
-const CAMPOS = {check_in:"Check-in",check_out:"Check-out",status:"Status",hospedes:"Hóspedes",valor:"Valor",categoria:"Categoria",observacao:"Observação",anexo_pdf:"Voucher anexado",arrumacao:"Arrumação",promotor:"Promotor"};
+const RESULTADOS = {ok:["Sem divergência","s-concluida"],corrigido:["Corrigida","s-conferir"],divergente:["Com divergência","s-erro"],erro:["Não conferida","s-erro"],cancelada:["Cancelada no HITS","s-neutro"]};
+const CAMPOS = {check_in:"Check-in",check_out:"Check-out",status:"Status",hospedes:"Hóspedes",valor:"Valor",categoria:"Categoria",observacao:"Observação",anexo_pdf:"Voucher anexado",arrumacao:"Arrumação",promotor:"Promotor",segmento:"Segmento",canal_origem:"Canal de origem"};
 const STATUS_CAMPO = {correto:["Correto","s-concluida"],corrigido:["Corrigido","s-conferir"],divergente:["Divergente","s-erro"],nao_aplicavel:["Não conferido","s-neutro"]};
 let conferencia = {reservas:[]};
 let conferenciaFiltro = "";

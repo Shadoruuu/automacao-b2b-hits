@@ -31,7 +31,7 @@ from integrations.outlook.privacy import mascarar_email, mascarar_nome
 
 from . import config
 from .adaptador_b2b import PedidoCancelamento, ResultadoAdaptacao, adaptar, adaptar_cancelamento, e_cancelamento
-from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao
+from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao, ReservaCancelada
 from .limpeza import limpar_capturas_antigas
 from .registro import NAO_TOCAR, RETOMAR_CONFERENCIA, RETOMAR_CORRECAO, Registro
 from .regras import texto_observacao
@@ -117,6 +117,9 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
                 voucher, reserva, sistema.usou_fallback_luxo, sistema.motivo_fallback, sistema.usou_fallback_twin,
                 fechar_aba=False,
             )
+        except ReservaCancelada as erro:
+            registro.registrar(localizador, "cancelada", str(erro), voucher=voucher)
+            raise
         except (ErroTemporario, ErroSistema, ErroValidacao) as erro:
             registro.registrar(localizador, "correcao_pendente", f"Correção falhou: {erro}", voucher=voucher)
             raise
@@ -125,6 +128,9 @@ def inserir(reserva: Reserva, sistema, registro: Registro, tentativas: int | Non
     inicio = time.perf_counter()
     try:
         conferencia = com_retry(tentativas, espera_s)(sistema.conferir_reserva)(voucher, reserva)
+    except ReservaCancelada as erro:
+        registro.registrar(localizador, "cancelada", str(erro), voucher=voucher)
+        raise
     except (ErroTemporario, ErroSistema, ErroValidacao) as erro:
         registro.registrar(localizador, "conferir", f"Criada e corrigida, mas a conferência falhou: {erro}",
                            voucher=voucher)

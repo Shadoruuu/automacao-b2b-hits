@@ -30,7 +30,7 @@ from datetime import datetime
 
 from integrations.hits import config as hits_config
 from integrations.hits.adaptador_b2b import adaptar, adaptar_cancelamento, e_cancelamento
-from integrations.hits.erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao
+from integrations.hits.erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao, ReservaCancelada
 from integrations.hits.insercao_b2b import cancelar, inserir, marcar_email_se_concluida, resumo_simulacao
 from integrations.hits.intervencao import InterrupcaoManual
 from integrations.hits.registro import Registro
@@ -788,7 +788,7 @@ def iniciar_conferencia(usuario: str, localizadores: list[str] | None) -> int:
 
 
 ROTULOS_CONFERENCIA = {"ok": "sem divergência", "corrigido": "corrigida", "divergente": "com divergência",
-                       "erro": "não conferida"}
+                       "erro": "não conferida", "cancelada": "cancelada no HITS"}
 
 
 def executar_conferencia(usuario: str, localizadores: list[str]) -> str:
@@ -847,6 +847,17 @@ def _conferir_um(usuario: str, localizador: str, sistema, registro: Registro) ->
     try:
         campos = com_retry(hits_config.TENTATIVAS, hits_config.ESPERA_INICIAL_SEGUNDOS)(sistema.conferir_reserva)(
             voucher, reserva, observacao_esperada=reserva.dados.get("observacao_hits") or None)
+    except ReservaCancelada as erro:
+        # Pedido de 2026-12-08: reserva cancelada no HITS não é corrigida; avisa e segue.
+        detalhe = str(erro)
+        _salvar_conferencia(usuario, localizador, voucher, hotel, "cancelada", None, detalhe)
+        registro.registrar(localizador, "cancelada", detalhe, voucher=voucher)
+        registrar_log("ocorrencia", detalhe, localizador=localizador, voucher=voucher, hotel=hotel, usuario=usuario)
+        with connect() as conn:
+            conn.execute("UPDATE fila SET status='cancelada', detalhe=?, atualizado_em=? "
+                         "WHERE localizador=? AND voucher=?", (detalhe, now(), localizador, voucher))
+        _mensagem(f"{localizador}: {detalhe}", "aviso")
+        return "cancelada", False
     except Exception as erro:  # noqa: BLE001 — registra e segue para a próxima
         detalhe = f"Conferência não concluída: {erro}"
         _salvar_conferencia(usuario, localizador, voucher, hotel, "erro", None, detalhe)

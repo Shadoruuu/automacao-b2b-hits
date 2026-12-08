@@ -34,7 +34,7 @@ A aplicação lê os vouchers de reservas B2B que chegam por e-mail no Outlook, 
 | PDF | `pypdf` |
 | HTTP (portal do voucher) | `requests`, sem cookies nem sessão |
 | Persistência | Dois SQLite: `automacao.db` (web) e `data/registro_hits.sqlite` (robô) |
-| Testes | pytest (234 testes, todos com HITS e Outlook falsos), pyflakes, httpx |
+| Testes | pytest (253 testes, todos com HITS e Outlook falsos), pyflakes, httpx |
 
 ### Diagrama
 
@@ -208,8 +208,8 @@ Código: `robo.executar_conferencia` → `_conferir_um` → `SistemaReservas.con
 - Conferíveis: registro com voucher, `dados_json` e status `concluida` ou `conferir`.
 - "Nunca conferida": sem nenhuma linha em `conferencias` com resultado `ok`, `corrigido` ou `divergente`. Uma conferência que terminou em `erro` não conta.
 - Recria a `Reserva` a partir do `dados_json` guardado na criação: o e-mail não é lido de novo.
-- Abre a reserva no HITS e confere a observação, o anexo do PDF, o promotor, a arrumação e a linha da lista (check-in, check-out, status, hóspedes, valor, categoria).
-- Corrige sozinha a arrumação, o anexo (se o PDF estiver guardado) e o promotor.
+- Abre a reserva no HITS e confere a observação, o anexo do PDF, o promotor, o Segmento e o Canal de origem, a arrumação e a linha da lista (check-in, check-out, status, hóspedes, valor, categoria).
+- Corrige sozinha a arrumação, o anexo (se o PDF estiver guardado), o promotor, o Segmento e o Canal de origem.
 - Resultado: `divergente` se algum campo for divergente; senão `corrigido` se algum foi corrigido; senão `ok`. Se a conferência falhar, `erro`.
 - Grava em `conferencias` (histórico; a tela mostra a última), atualiza o registro (`concluida` ou `conferir`) e a `fila`, e escreve no log.
 
@@ -305,7 +305,7 @@ dict[campo, (esperado: str, gravado: str, situacao: str)]
 # situacao: "correto" | "corrigido" | "divergente" | "nao_aplicavel"
 ```
 
-Campos: `observacao`, `anexo_pdf`, `promotor`, `arrumacao`, `check_in`, `check_out`, `status`, `hospedes`, `valor`, `categoria`. Uma coluna que não foi lida conta como `divergente`.
+Campos: `observacao`, `anexo_pdf`, `promotor`, `segmento`, `canal_origem`, `arrumacao`, `check_in`, `check_out`, `status`, `hospedes`, `valor`, `categoria`. Uma coluna que não foi lida conta como `divergente`.
 
 ### 4.5 Estados do registro do robô (`registro.reservas.status`)
 
@@ -384,7 +384,7 @@ A reserva nasce com diária R$ 0,00 no HITS (o modal da criação se autoconfirm
 
 ### 5.4 Correção depois da criação (`SistemaReservas.corrigir_reserva`)
 
-Na ordem: valor da diária (com retirada da taxa de estacionamento) → observação → Gestor de Canal (Localizador do Canal + Canal `B2B`) → anexo do PDF `B2B_<localizador>_voucher.pdf` → promotor `HITS_PROMOTOR` (padrão `PILOTO TESTE`; idempotente, confirma relendo os cartões de Promotores).
+Na ordem: valor da diária (com retirada da taxa de estacionamento) → observação → Gestor de Canal (Localizador do Canal + Canal `B2B`) → anexo do PDF `B2B_<localizador>_voucher.pdf` → promotor `HITS_PROMOTOR` (padrão `PILOTO TESTE`; idempotente, confirma relendo os cartões de Promotores) → Segmento e Canal de origem (ver 5.5).
 
 ### 5.5 Conferência
 
@@ -392,6 +392,8 @@ Na ordem: valor da diária (com retirada da taxa de estacionamento) → observa�
 - Datas: o HITS mostra `dd/mm/aa` e o voucher `dd/mm/aaaa`; as duas são normalizadas antes de comparar. Valores são comparados como número, com tolerância de R$ 0,01.
 - A observação é lida com até 10 tentativas, a cada 500 ms (os cartões carregam depois do cabeçalho).
 - Sem PDF guardado (reservas inseridas antes de 07/12/2026), a falta do anexo é divergência.
+- **Reserva cancelada** (pedido de 08/12/2026): antes de abrir uma reserva para corrigir ou conferir, o robô filtra a lista pelo voucher (todos os status). Se todas as linhas estiverem Canceladas, para com `ReservaCancelada` sem mexer em nada: o registro fica `cancelada`, a conferência grava o resultado `cancelada` e o log uma ocorrência. Uma linha cancelada de troca de apartamento ao lado de uma ativa não para.
+- **Segmento e Canal de origem** (quadro da Empresa, pedido de 08/12/2026), aplicados já na correção logo depois da inserção (etapa `segmento_canal`, depois do promotor) e conferidos de novo na conferência: Canal de origem sempre `B2B`; Segmento `Operadoras` só quando o nome da empresa associada pelo CNPJ traz a palavra OPERADORA, senão `Agência de Viagens` (`regras.segmento_esperado`). O HITS preenche o segmento sozinho pelo cadastro da empresa e erra (Orinter Viagens vinha como Operadoras). Errado → lápis `#btn_edit_reservationCompany`, escolhe nas listas, Salvar (`PUT Reservation/<voucher>/update-company-and-commission`) e relê. Opção inexistente → sai pelo Cancelar, sem gravar. Reserva sem empresa → segmento divergente, sem correção.
 
 ### 5.6 Cancelamento
 
@@ -423,7 +425,7 @@ O voucher é o número em `/reservations/<voucher>/edit`. A partir do clique de 
 
 ### 6.3 Seletores
 
-Ficam todos em `integrations/hits/config/selectors.yaml`, em blocos: `login`, `navegacao`, `contato`, `busca_apartamento`, `resultado_categoria`, `modal_apartamento`, `modal_atualizacao_diaria`, `pagamento`, `busca_localizador_canal`, `busca_voucher`, `promotores`, `observacoes`, `anexos_reserva`, `conferencia`, `taxa_estacionamento`, `contato_edicao`, `gestor_canal`, `detalhe_apartamento`. Os comentários registram quando e em que reserva cada seletor foi achado ao vivo. **Quando o HITS mudar a tela, o conserto quase sempre é só nesse YAML.**
+Ficam todos em `integrations/hits/config/selectors.yaml`, em blocos: `login`, `navegacao`, `contato`, `busca_apartamento`, `resultado_categoria`, `modal_apartamento`, `modal_atualizacao_diaria`, `pagamento`, `busca_localizador_canal`, `busca_voucher`, `promotores`, `segmento_canal`, `observacoes`, `anexos_reserva`, `conferencia`, `taxa_estacionamento`, `contato_edicao`, `gestor_canal`, `detalhe_apartamento`. Os comentários registram quando e em que reserva cada seletor foi achado ao vivo. **Quando o HITS mudar a tela, o conserto quase sempre é só nesse YAML.**
 
 ### 6.4 Modo acompanhado (`intervencao.py`)
 
@@ -557,7 +559,7 @@ Constantes que hoje estão no código e podem virar configuração: `PORTAL_HOST
 - **Links**: só HTTPS, porta 443 e o host aprovado do portal, sem cookies e sem credenciais na URL; o DNS precisa resolver para um endereço público, e cada redirect é validado de novo. Se houver mais de um candidato (links ou PDFs), nada é aberto. As URLs ficam redigidas na auditoria (`[caminho e parâmetros omitidos]`), porque podem levar tokens.
 - **Dados pessoais**: a tela, o log e a linha de comando mostram nome, e-mail e assunto mascarados (`privacy.py`). Os dados completos ficam no `dados_json` do registro e nos PDFs em `data/`. Capturas de tela e `.jsonl` de intervenção podem conter dados de hóspedes.
 - **Rede**: o servidor não tem HTTPS (`secure=False` no cookie). Use só na rede local.
-- **Escrita no HITS**: só `POST /api/coleta/inserir` ou `--criar --confirmo-escrita`. A conferência grava apenas arrumação, anexo e promotor.
+- **Escrita no HITS**: só `POST /api/coleta/inserir` ou `--criar --confirmo-escrita`. A conferência grava apenas arrumação, anexo, promotor, Segmento e Canal de origem.
 - **API interna do HITS** (`api.py`): não é uma API pública e os cabeçalhos capturados são segredos. Precisa de autorização antes de qualquer uso.
 
 ---
@@ -581,7 +583,7 @@ Rode o servidor numa janela própria (`iniciar-servidor.bat`): se ele subir dent
 ### Testes
 
 ```powershell
-.venv\Scripts\python.exe -m pytest           # 234 testes, cerca de 1 min
+.venv\Scripts\python.exe -m pytest           # 253 testes, cerca de 1 min
 .venv\Scripts\python.exe -m pyflakes integrations web tests
 ```
 
@@ -648,7 +650,7 @@ Os testes trocam `robo.abrir_outlook`, `abrir_hits`, `abrir_registro` e `extrair
 
 ### 13.4 Checklist de migração
 
-- [ ] Rodar os 234 testes no novo repositório antes de mexer em qualquer coisa.
+- [ ] Rodar os 253 testes no novo repositório antes de mexer em qualquer coisa.
 - [ ] Manter o bloqueio por dúvida, a checagem de duplicidade antes de criar e o status `incerta` sem retry.
 - [ ] Garantir que exista **um só worker com navegador por conta do HITS** (duas sessões simultâneas na mesma conta não foram testadas).
 - [ ] Levar a tabela `reservas` do registro antes de ligar a inserção no ambiente novo.

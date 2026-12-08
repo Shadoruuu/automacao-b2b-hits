@@ -66,20 +66,8 @@ def init_db() -> None:
             coletado_em TEXT NOT NULL,
             atualizado_em TEXT NOT NULL
         );
-        -- Resultado de cada conferência (a tela mostra a última por localizador).
-        CREATE TABLE IF NOT EXISTS conferencias (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            localizador TEXT NOT NULL,
-            voucher TEXT,
-            hotel TEXT,
-            conferido_em TEXT NOT NULL,
-            resultado TEXT NOT NULL CHECK(resultado IN ('ok', 'corrigido', 'divergente', 'erro')),
-            campos_json TEXT,
-            detalhe TEXT,
-            usuario TEXT
-        );
-        CREATE INDEX IF NOT EXISTS conferencias_localizador ON conferencias(localizador, id);
         """)
+        _criar_ou_migrar_conferencias(conn)
         _criar_ou_migrar_log(conn)
         existentes = {linha[1] for linha in conn.execute("PRAGMA table_info(fila)")}
         for coluna in ("categoria", "categoria_alocada"):   # filas criadas antes de 2026-12-07
@@ -88,6 +76,40 @@ def init_db() -> None:
         if "tipo" not in existentes:   # filas criadas antes de 2026-12-08
             conn.execute("ALTER TABLE fila ADD COLUMN tipo TEXT NOT NULL DEFAULT 'reserva'")
         conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now(),))
+
+
+# Resultado de cada conferência (a tela mostra a última por localizador).
+# "cancelada" desde 2026-12-08: a reserva estava Cancelada no HITS e o robô parou.
+RESULTADOS_CONFERENCIA = ("ok", "corrigido", "divergente", "erro", "cancelada")
+
+
+def _sql_conferencias() -> str:
+    return f"""CREATE TABLE conferencias (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            localizador TEXT NOT NULL,
+            voucher TEXT,
+            hotel TEXT,
+            conferido_em TEXT NOT NULL,
+            resultado TEXT NOT NULL CHECK(resultado IN ({", ".join(repr(r) for r in RESULTADOS_CONFERENCIA)})),
+            campos_json TEXT,
+            detalhe TEXT,
+            usuario TEXT
+        )"""
+
+
+def _criar_ou_migrar_conferencias(conn) -> None:
+    """Mesmo caminho do log: o CHECK de uma versão com menos resultados
+    obriga a recriar a tabela, mantendo os registros."""
+    linha = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='conferencias'").fetchone()
+    if linha is None:
+        conn.execute(_sql_conferencias())
+    elif any(repr(r) not in linha[0] for r in RESULTADOS_CONFERENCIA):
+        conn.execute("DROP INDEX IF EXISTS conferencias_localizador")
+        conn.execute("ALTER TABLE conferencias RENAME TO conferencias_antigo")
+        conn.execute(_sql_conferencias())
+        conn.execute("INSERT INTO conferencias SELECT * FROM conferencias_antigo")
+        conn.execute("DROP TABLE conferencias_antigo")
+    conn.execute("CREATE INDEX IF NOT EXISTS conferencias_localizador ON conferencias(localizador, id)")
 
 
 def _sql_log() -> str:

@@ -339,6 +339,49 @@ def conferir_linha_lista(linha: dict[str, str], dados: dict,
     return resultado
 
 
+# ------------------------------------------- segmento e canal de origem
+# Pedido de 2026-12-08: toda reserva lida da pasta B2B tem Canal de origem
+# "B2B" e Segmento "Agência de Viagens"; "Operadoras" só quando o nome da
+# empresa (o que o HITS puxou pelo CNPJ) traz a palavra OPERADORA.
+SEGMENTO_AGENCIA = "Agência de Viagens"
+SEGMENTO_OPERADORA = "Operadoras"
+CANAL_ORIGEM_B2B = "B2B"
+
+
+def nome_empresa_hits(valor_campo: str) -> str:
+    """Nome da empresa no campo Empresa da reserva, que o HITS mostra como
+    'ORINTER VIAGENS E TURISMO S/A - CNPJ: 82170291000120'."""
+    return re.split(r"\s+-\s+CNPJ\b", valor_campo or "", maxsplit=1, flags=re.IGNORECASE)[0].strip()
+
+
+def segmento_esperado(nome_empresa: str) -> str:
+    """Operadoras se o nome da empresa traz OPERADORA (ou OPERADORAS),
+    sem diferenciar acento e maiúsculas; senão Agência de Viagens."""
+    if re.search(r"\bOPERADORA", sem_acento(nome_empresa or "").upper()):
+        return SEGMENTO_OPERADORA
+    return SEGMENTO_AGENCIA
+
+
+def _chave_rm(texto: str) -> str:
+    """'Agência de Viagens (Segmentação de Mercado)' -> 'AGENCIADEVIAGENS':
+    sem o grupo entre parênteses no fim, acento, espaço e maiúsculas."""
+    sem_grupo = re.sub(r"\s*\([^()]*\)\s*$", "", texto or "")
+    return re.sub(r"\s+", "", sem_acento(sem_grupo).upper())
+
+
+def opcao_rm_confere(texto: str, desejado: str) -> bool:
+    """O valor de Segmento/Canal de origem lido no HITS é o desejado?"""
+    return bool(_chave_rm(texto)) and _chave_rm(texto) == _chave_rm(desejado)
+
+
+def escolher_opcao_rm(opcoes: list[str], desejado: str) -> int | None:
+    """Índice da opção de Segmento/Canal de origem igual a `desejado`."""
+    for indice, opcao in enumerate(opcoes):
+        if opcao_rm_confere(opcao, desejado):
+            return indice
+    return None
+
+
 # --------------------------------------------------------- cancelamento
 def conferir_antes_de_cancelar(linha: dict[str, str], check_in: str) -> list[str]:
     """Motivos para NÃO cancelar a linha da lista do HITS achada pelo

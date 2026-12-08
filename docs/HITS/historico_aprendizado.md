@@ -172,3 +172,16 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - Janela de cancelamento (mapeada só lendo e fechada sem confirmar): `#btn_optOnlyThisApartment_cancelReservation` / `#btn_optEntireReservation_cancelReservation`; o motivo NÃO é `<select>`: abre em `#btn_dropdownReason_cancelReservation` e cada opção é `li#btn_selectReason_<n>_cancelReservation` (texto do motivo); o escolhido aparece no `label` do dropdown; `#btn_confirm_cancelReservation` confirma e `#btn_cancel_cancelReservation` fecha sem cancelar.
 - Cancelado com "Toda a reserva" e motivo "CANCELOU A RESERVA"; a lista filtrada pelo voucher mostrou as duas linhas "Cancelada" em ~4 s.
 - Na 1ª tentativa (menu errado) a pessoa que acompanhava apertou "Cancelar teste"; a gravação mostrou que ela editou o Gestor de Canal dessa reserva (localizador redigitado com espaço no fim).
+
+## 2026-12-08 — Segmento e Canal de origem na conferência (pedido do usuário)
+- Regra: reserva lida da pasta B2B tem Canal de origem "B2B (Canal de Origem)" e Segmento "Agência de Viagens (Segmentação de Mercado)"; "Operadoras" só quando o nome da empresa puxada pelo CNPJ traz OPERADORA.
+- Quadro da Empresa da reserva: `#input_marketSegment_reservation` e `#input_sourceChannel_reservation` são div.custom-select (valor em `a.dropdown-toggle span`, opções em `li[role=presentation] a`), travadas (`ng-disabled="!isEditingReservationCompany"`) até o lápis `#btn_edit_reservationCompany`, que vira `#btn_save_reservationCompany` / `#btn_cancel_reservationCompany`. Abrir a edição e cancelar não grava nada (conferido sem nenhum PUT).
+- O HITS herda o segmento do cadastro da empresa: a 765423 (ORINTER VIAGENS E TURISMO S/A) estava como Operadoras.
+- Corrigido ao vivo com autorização na 765423 (Smart Caxias): Salvar fez `PUT Reservation/765423/update-company-and-commission` e `PUT .../add-bulk-routing-tags` (o HITS reenvia as marcações de lançamento do quadro), sem modal. Relido depois de recarregar: Agência de Viagens / B2B.
+- Achado no mesmo dia: com a sessão salva válida, o HITS às vezes abre direto na escolha de hotel (#/login com `.card-property`) sem passar pelo SSO; o login esperava o campo de e-mail até estourar. Agora escolhe o hotel ali mesmo.
+- Pedido seguinte: Segmento e Canal de origem passam a ser aplicados já na correção pós-inserção (etapa `segmento_canal`). Refeito ao vivo na 765423 com as DUAS caixas erradas pelo usuário (Operadoras / Omnibees): um único Salvar corrigiu as duas; relido depois de recarregar.
+
+## 2026-12-08 — Reserva cancelada: parar antes de corrigir (pedido do usuário)
+- Antes de abrir uma reserva para corrigir/conferir, `_buscar_voucher` filtra a lista pelo voucher com todos os status e lê as linhas; todas "Cancelada" → `ReservaCancelada` (sem abrir, sem gravar). Linha cancelada de troca de apartamento junto de uma ativa não para.
+- Conferido ao vivo, só leitura: 763438 (Chapecó, cancelada pelo robô) parou; 765423 (Smart Caxias) também parou — o usuário a cancelou para o teste: as duas linhas (aptos 0308 e 0322) estão "Cancelada".
+

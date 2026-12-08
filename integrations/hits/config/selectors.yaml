@@ -210,6 +210,23 @@ conferencia:
   fechar_edicao: "#cancelReservation"
   linha_lista: "#btn_more_{voucher}"
 
+segmento_canal:
+  # Quadro da Empresa na reserva aberta (mapeado ao vivo em 2026-12-08,
+  # voucher 765423). Segmento e Canal de origem são listas estilizadas
+  # (div.custom-select) travadas até clicar no lápis do quadro; o lápis troca
+  # por Salvar/Cancelar. Cancelar sai sem gravar.
+  empresa: "#Company"
+  editar: "#btn_edit_reservationCompany"
+  salvar: "#btn_save_reservationCompany"
+  cancelar: "#btn_cancel_reservationCompany"
+  segmento: "#input_marketSegment_reservation"
+  canal_origem: "#input_sourceChannel_reservation"
+  # Dentro de cada lista: o valor escolhido, o botão que abre e as opções
+  # ("Agência de Viagens (Segmentação de Mercado)", "B2B (Canal de Origem)").
+  valor: "a.dropdown-toggle span"
+  abrir: "a.dropdown-toggle"
+  opcoes: "li[role=presentation] a"
+
 taxa_estacionamento:
   # Só considerar itens cujo rótulo seja exatamente uma taxa/tarifa de
   # estacionamento. Texto de observação como “ESTACIONAMENTO COM CUSTO” não

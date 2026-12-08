@@ -20,7 +20,7 @@ import re
 from datetime import datetime
 
 from . import config, popups
-from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao
+from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao, ReservaCancelada
 from .intervencao import REPETIR, Acompanhamento, InterrupcaoManual
 from .regras import (
     acrescentar_linha,
@@ -30,8 +30,13 @@ from .regras import (
     distribuir_centavos_por_noite,
     escolher_categoria,
     escolher_linha_ativa,
+    CANAL_ORIGEM_B2B,
     arrumacao_confere,
     conferir_linha_lista,
+    escolher_opcao_rm,
+    nome_empresa_hits,
+    opcao_rm_confere,
+    segmento_esperado,
     escolher_opcao_arrumacao,
     criancas_da_reserva,
     formatar_valor_brl,
@@ -347,12 +352,20 @@ class SistemaReservas:
                 self._etapa("promotor", self._adicionar_promotor,
                             orientacao=(f"Em Promotores (fim da reserva), procure '{config.PROMOTOR}', "
                                         "selecione a sugestão e clique em Seguir."))
+            # Pedido de 2026-12-08: já na inserção, Canal de origem B2B e Segmento
+            # Agência de Viagens/Operadoras pela empresa (a conferência relê depois).
+            self._etapa("segmento_canal", self._conferir_segmento_canal,
+                        orientacao=("No quadro da Empresa (lápis), ponha Canal de origem B2B e Segmento "
+                                    "Agência de Viagens (Operadoras se a empresa for operadora), salve e "
+                                    "clique em Seguir."))
             if fechar_aba:  # False: a conferência segue na mesma reserva aberta
                 try:
                     self._fechar_aba()
                 except Exception:
                     # Fechar a aba é só arrumação — a correção já foi salva.
                     log.warning("Não consegui fechar a aba ao final da correção.")
+        except ReservaCancelada:
+            raise
         except (ErroTemporario, ErroSistema, ErroValidacao):
             self.capturar_tela(reserva)
             raise
@@ -620,11 +633,14 @@ class SistemaReservas:
             resultado["anexo_pdf"] = self._conferir_anexo(reserva)
             if config.PROMOTOR:
                 resultado["promotor"] = self._conferir_promotor()
+            resultado.update(self._conferir_segmento_canal())
             if reserva.dados.get("arrumacao"):
                 resultado["arrumacao"] = self._conferir_arrumacao(list(reserva.dados["arrumacao"]))
             resultado.update(conferir_linha_lista(
                 self._ler_linha_lista(voucher), reserva.dados, self.categoria_codigo or ""))
             self._fechar_aba_se_existir()
+        except ReservaCancelada:
+            raise
         except (ErroTemporario, ErroSistema, ErroValidacao):
             self.capturar_tela(reserva, invalidar_sessao=False)
             raise
@@ -708,6 +724,78 @@ class SistemaReservas:
         if nome.upper() in depois:
             return (nome, nome, "corrigido")
         return (nome, " | ".join(depois) or "(sem promotor)", "divergente")
+
+    # ---------------------------------------- segmento e canal de origem
+    def _valor_rm(self, campo: str) -> str:
+        cfg = config.SELETORES["segmento_canal"]
+        return normalizar_espacos(
+            self._pagina.locator(cfg[campo]).locator(cfg["valor"]).first.inner_text())
+
+    def _conferir_segmento_canal(self) -> dict[str, tuple[str, str, str]]:
+        """Segmento e Canal de origem no quadro da Empresa (pedido de
+        2026-12-08): Canal de origem sempre B2B; Segmento Operadoras quando o
+        nome da empresa traz OPERADORA, senão Agência de Viagens (ver
+        regras.segmento_esperado). O que estiver errado é corrigido pelo
+        lápis do quadro e relido."""
+        cfg = config.SELETORES["segmento_canal"]
+        empresa = nome_empresa_hits(self._pagina.locator(cfg["empresa"]).first.input_value())
+        esperados = {"segmento": segmento_esperado(empresa) if empresa else "",
+                     "canal_origem": CANAL_ORIGEM_B2B}
+        lidos = {campo: self._valor_rm(campo) for campo in esperados}
+        errados = {campo: alvo for campo, alvo in esperados.items()
+                   if alvo and not opcao_rm_confere(lidos[campo], alvo)}
+        if errados:
+            log.warning("No quadro da Empresa (%s): %s. Corrigindo.", empresa or "sem empresa", "; ".join(
+                f"{campo} gravado {lidos[campo]!r}, esperado {alvo!r}" for campo, alvo in errados.items()))
+            try:
+                self._corrigir_segmento_canal(errados)
+            except (ErroSistema, ErroTemporario) as erro:
+                log.warning("Não consegui corrigir Segmento/Canal de origem: %s", erro)
+            depois = {campo: self._valor_rm(campo) for campo in esperados}
+        else:
+            depois = lidos
+        resultado = {}
+        for campo, alvo in esperados.items():
+            if not alvo:  # sem empresa não há como decidir entre agência e operadora
+                resultado[campo] = ("Agência de Viagens ou Operadoras",
+                                    f"{depois[campo] or '(vazio)'} (reserva sem empresa)", "divergente")
+            elif not opcao_rm_confere(depois[campo], alvo):
+                resultado[campo] = (alvo, depois[campo] or "(vazio)", "divergente")
+            else:
+                resultado[campo] = (alvo, depois[campo], "corrigido" if campo in errados else "correto")
+        return resultado
+
+    def _corrigir_segmento_canal(self, alvos: dict[str, str]) -> None:
+        """Lápis do quadro da Empresa → escolhe cada valor → Salvar. Se uma
+        opção não existir ou não ficar escolhida, sai pelo Cancelar sem gravar."""
+        cfg = config.SELETORES["segmento_canal"]
+        lapis = self._pagina.locator(cfg["editar"])
+        lapis.scroll_into_view_if_needed()
+        lapis.click()
+        self._pagina.locator(cfg["salvar"]).wait_for(state="visible", timeout=10000)
+        try:
+            for campo, alvo in alvos.items():
+                caixa = self._pagina.locator(cfg[campo])
+                caixa.locator(cfg["abrir"]).first.click()
+                self._pagina.wait_for_timeout(300)
+                opcoes = caixa.locator(cfg["opcoes"])
+                textos = opcoes.all_inner_texts()
+                indice = escolher_opcao_rm(textos, alvo)
+                if indice is None:
+                    raise ErroSistema(f"'{alvo}' não está entre as opções de {campo} "
+                                      f"({', '.join(t.strip() for t in textos if t.strip())}).")
+                opcoes.nth(indice).click()
+                self._pagina.wait_for_timeout(300)
+                if not opcao_rm_confere(self._valor_rm(campo), alvo):
+                    raise ErroSistema(f"Escolhi '{alvo}' em {campo}, mas ficou '{self._valor_rm(campo)}'.")
+        except Exception:
+            self._pagina.click(cfg["cancelar"])
+            self._pagina.wait_for_timeout(500)
+            raise
+        self._pagina.click(cfg["salvar"])
+        self._pagina.locator(cfg["salvar"]).wait_for(state="hidden", timeout=15000)
+        self._pagina.wait_for_timeout(1500)
+        log.info("Segmento/Canal de origem salvos: %s.", ", ".join(f"{c}={a}" for c, a in alvos.items()))
 
     def _conferir_anexo(self, reserva: Reserva) -> tuple[str, str, str]:
         """O voucher está nos Anexos da reserva? Procura o nome que o robô usa
@@ -880,6 +968,16 @@ class SistemaReservas:
             self._sessao_confirmada = True
             self._dispensar_popup_userguiding()
             return  # a sessão salva ainda é válida
+        # Achado ao vivo em 2026-12-08: com a sessão salva ainda válida, o HITS
+        # pode abrir direto na escolha de hotel (#/login, cartões
+        # .card-property), sem passar pelo SSO. Não há usuário/senha a digitar
+        # ali: o login ficava esperando o campo de e-mail até estourar o tempo.
+        if "#/login" in (self._pagina.url or "") and self._visivel(".card-property", timeout=5000):
+            log.info("Sessão salva válida, parada na escolha de hotel: escolhendo o hotel.")
+            if self._pos_login_confirmado(cfg):
+                self._sessao_confirmada = True
+                self._dispensar_popup_userguiding()
+                return
         self._submeter_login(cfg)
         if not self._pos_login_confirmado(cfg):
             # Achado ao vivo em 2026-09-10 (ver SistemaOcupacao.garantir_login):
@@ -1783,9 +1881,25 @@ class SistemaReservas:
     # -------------------------- etapas de correção -----------------------
     def _buscar_voucher(self, voucher: str) -> None:
         self._filtrar_lista_por_voucher(voucher)
+        self._parar_se_cancelada(voucher)
         cfg = config.SELETORES["busca_voucher"]
         self._pagina.click(cfg["botao_editar_template"].format(voucher=voucher))
         self._pagina.wait_for_timeout(1000)
+
+    def _parar_se_cancelada(self, voucher: str) -> None:
+        """Com a lista filtrada pelo voucher (todos os status): se todas as
+        linhas estiverem Canceladas, para antes de abrir a reserva (pedido de
+        2026-12-08: nada de corrigir reserva cancelada). Se a lista não puder
+        ser lida, segue: abrir a reserva já falharia do mesmo jeito."""
+        try:
+            linhas = self._linhas_da_lista(voucher, timeout=10000)
+        except Exception as erro:  # noqa: BLE001
+            log.info("Não li a linha do voucher %s antes de abrir (%s); seguindo.", voucher, erro)
+            return
+        status = [(l.get("Status") or "").strip() for l in linhas]
+        if status and all(s.casefold() == "cancelada" for s in status):
+            log.warning("Voucher %s está Cancelado no HITS: parando sem corrigir nada.", voucher)
+            raise ReservaCancelada(f"A reserva {voucher} está Cancelada no HITS: o robô parou e não corrigiu nada.")
 
     def _filtrar_lista_por_voucher(self, voucher: str) -> None:
         """Lista de reservas com todos os status (inclusive Cancelada) e só
