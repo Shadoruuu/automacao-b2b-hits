@@ -1,204 +1,80 @@
-# Automação B2B: Tri Hotéis
+# Automação B2B: o que ela faz
 
-Automação da entrada de reservas B2B no HITS PMS. Os vouchers do portal B2B Reservas chegam por e-mail. A aplicação lê esses e-mails no Outlook, extrai cada voucher, cria a reserva no HITS com um robô de navegador e depois confere o que ficou gravado. A operação é feita por uma interface web interna, com login.
+## Em uma frase
 
-> **Estado:** piloto em uso na rede Tri Hotéis. A leitura dos e-mails e a conferência rodam sozinhas. A gravação no HITS só acontece quando alguém aperta o botão.
+Ela pega as reservas B2B que chegam por e-mail e as lança sozinha no HITS, conferindo depois se tudo ficou certo. Antes, a equipe fazia esse trabalho à mão.
 
-## Sumário
+## O problema que resolve
 
-- [Como funciona](#como-funciona)
-- [Requisitos](#requisitos)
-- [Instalação](#instalação)
-- [Configuração](#configuração)
-- [Como rodar](#como-rodar)
-- [Usando a interface](#usando-a-interface)
-- [Linha de comando](#linha-de-comando)
-- [Estrutura do projeto](#estrutura-do-projeto)
-- [Dados gerados](#dados-gerados)
-- [Testes](#testes)
-- [Segurança](#segurança)
-- [Problemas comuns](#problemas-comuns)
-- [Documentação](#documentação)
+As agências fecham reservas no portal **B2B Reservas**, e o portal manda um e-mail com o voucher de cada uma. Antes, alguém da equipe precisava:
 
-## Como funciona
+1. abrir cada e-mail e ler o voucher;
+2. ver se a reserva já não estava no HITS;
+3. criar a reserva no HITS, escolhendo hotel, datas, hóspedes, categoria e quarto;
+4. acertar o valor, a observação, o canal de vendas e o anexo do voucher;
+5. conferir se tudo ficou certo.
 
-```
-Outlook (pasta B2B) ─▶ Coleta ─▶ Voucher extraído ─▶ Inserção no HITS ─▶ Conferência
-   e-mails não lidos     só lê     link do portal       duplicidade → criação   relê o que ficou
-                                   ou PDF anexado        → correção             gravado e compara
-```
+A automação faz esses cinco passos. A equipe só entra quando há uma dúvida que a máquina não deve resolver sozinha.
 
-1. **Coleta**: lê os e-mails não lidos da pasta do Outlook e extrai o voucher de cada um, pelo link do portal ou pelo PDF anexado. Depois mostra a situação: pendente, bloqueada (com o motivo), não reconhecido, ou onde o robô parou antes. Não grava nada.
-2. **Inserção**: abre o HITS neste computador. Para cada reserva, verifica se o localizador já existe, cria a reserva e corrige o que nasce errado: valor da diária, observação, Gestor de Canal, anexo do voucher e promotor. Depois confere o resultado. Quando a reserva fica concluída, o e-mail é marcado como lido.
-3. **Conferência**: reabre no HITS as reservas que o robô inseriu e compara campo a campo com o voucher. Corrige sozinha o que tem caminho seguro (arrumação, anexo, promotor) e marca o resto como divergência para alguém ajustar.
+## Como funciona, passo a passo
 
-As regras principais:
-- **Na dúvida, bloqueia.** Um voucher com campo ausente ou ambíguo, hotel desconhecido, mais de um quarto, moeda que não é BRL ou categoria fora de Luxo e Standard não vai para o HITS.
-- **Nunca cria duas vezes.** O voucher do HITS é guardado assim que a reserva existe. Uma nova execução do mesmo localizador só retoma de onde parou.
-- **Categoria:** a reserva vai para a categoria vendida. Se não houver quarto nela, sobe na ordem Standard → Luxo → Superior, e a observação registra o upgrade. Nunca desce de categoria.
+**1. Leitura dos e-mails (a cada 10 minutos, sozinha)**
+O sistema olha a pasta B2B do Outlook e lê os e-mails não lidos. De cada um, tira os dados do voucher: hóspede, hotel, datas, categoria, valor e localizador. Mostra tudo numa lista, com a situação de cada reserva. Nessa etapa, nada é gravado em lugar nenhum.
 
-## Requisitos
+**2. Lançamento no HITS (quando alguém aperta o botão)**
+Com um clique em "Inserir pendentes no HITS", o robô abre o HITS na tela do computador e, para cada reserva:
+- confere se o localizador já existe no HITS. Se existir, não cria outra;
+- cria a reserva no hotel certo, na categoria vendida;
+- acerta o valor das diárias, a observação, o canal B2B, o promotor e anexa o PDF do voucher;
+- confere o resultado.
 
-- Windows, com o **Outlook Classic** aberto e o perfil da caixa centralizadora carregado. O Outlook novo não serve, porque não tem a interface COM.
-- Python 3.10 ou mais novo.
-- Acesso ao HITS PMS com uma conta de rede, que enxerga todos os hotéis.
-- Navegador Chromium do Playwright. É instalado no passo abaixo.
+Quando a reserva fica certa, o e-mail é marcado como lido e sai da lista.
 
-## Instalação
+**3. Conferência (a cada 1 hora, sozinha)**
+O robô reabre no HITS as reservas que lançou e ainda não tinham sido conferidas. Compara campo a campo com o voucher: datas, status, hóspedes, valor, categoria, observação, promotor e anexo. O que dá para corrigir com segurança, ele corrige. O resto fica marcado como "Conferir no HITS" para alguém ajustar.
 
-```powershell
-git clone <url-do-repositorio>
-cd automacao-b2b
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.venv\Scripts\python.exe -m playwright install chromium
-copy .env.example .env
-```
+## As regras que protegem a operação
 
-Depois, preencha o `.env` (ver abaixo).
+- **Na dúvida, não grava.** Se o voucher tiver um dado faltando ou confuso, o sistema não lança a reserva. Ela fica como "Bloqueada" e mostra o motivo. Exemplos: hotel desconhecido, mais de um quarto, moeda estrangeira, categoria diferente de Luxo ou Standard.
+- **Nunca lança duas vezes.** O sistema guarda cada reserva que já lançou. Se algo falhar no meio, ele continua de onde parou, sem criar outra.
+- **Categoria: só sobe.** A reserva vai para a categoria vendida. Se ela estiver lotada, o sistema sobe para a próxima (Standard → Luxo → Superior) e registra o upgrade na observação. Nunca coloca o hóspede numa categoria abaixo da que ele comprou.
+- **Lançar exige uma pessoa.** Ler e conferir são automáticos. Gravar reservas novas no HITS só acontece quando alguém aperta o botão.
+- **Quando trava, pede ajuda.** Se uma tela do HITS não responder como esperado, o robô pausa e mostra um aviso na própria janela do HITS. A pessoa resolve e manda o robô seguir. O que ela fez fica registrado para ensinar o robô depois.
 
-## Configuração
+## A tela
 
-O `.env` fica na raiz do projeto e não vai para o git. O modelo é o [.env.example](.env.example).
+O acesso é por navegador, na rede interna, com usuário e senha.
 
-| Variável | Obrigatória | Padrão | Para que serve |
-|---|---|---|---|
-| `HITS_BASE_URL` | sim | | Endereço de login do HITS |
-| `HITS_USERNAME`, `HITS_PASSWORD` | sim | | Conta de rede do HITS |
-| `OUTLOOK_MAILBOX_NAME` | | `Caixa centralizadora` | Caixa como aparece em Arquivo > Configurações de Conta |
-| `OUTLOOK_FOLDER_NAME` | | `B2B` | Pasta lida |
-| `OUTLOOK_FOLDER_PARENT` | | `Inbox` | Pasta onde a pasta lida fica |
-| `HITS_PROMOTOR` | | `PILOTO TESTE` | Promotor de Vendas posto em toda reserva (vazio desliga) |
-| `AUTOMACAO_COLETA_MIN` | | `10` | Leitura automática dos e-mails, em minutos (0 desliga) |
-| `AUTOMACAO_CONFERENCIA_MIN` | | `60` | Conferência automática das reservas nunca conferidas (0 desliga) |
-| `HITS_HEADLESS` | | `false` | Navegador invisível (exige `HITS_MODO_ACOMPANHADO=false`) |
-| `HITS_MODO_ACOMPANHADO` | | `true` | Se uma etapa falhar, pausa e pede ajuda na própria tela do HITS |
-| `HITS_DIAS_CAPTURAS` | | `30` | Dias que as capturas de tela de erro ficam guardadas |
-| `HITS_TENTATIVAS`, `HITS_ESPERA_INICIAL_SEGUNDOS` | | `3`, `10` | Novas tentativas em falhas temporárias |
-
-Os hotéis da rede, os seletores de tela do HITS e os campos da reserva ficam em [integrations/hits/config/](integrations/hits/config/). Um hotel novo precisa entrar em `hoteis_rede.yaml` com o nome exato do cartão na tela "Select brand" do HITS.
-
-## Como rodar
-
-Dê dois cliques em **`iniciar-servidor.bat`**. A janela mostra o endereço de acesso pela rede, por exemplo `http://<ip-do-computador>:8000`. Deixe essa janela aberta: fechá-la desliga o servidor.
-
-O comando equivalente é:
-
-```powershell
-.venv\Scripts\python.exe -m uvicorn web.app:app --host 0.0.0.0 --port 8000
-```
-
-Neste computador, acesse <http://127.0.0.1:8000>. O servidor precisa rodar no computador que tem o Outlook aberto, porque o robô abre o HITS na tela desse computador.
-
-## Usando a interface
-
-No **primeiro acesso**, a tela pede para criar a conta ADMIN. O ADMIN cadastra os operadores na aba Equipe. As sessões expiram em 8 horas.
-
-| Aba | O que faz |
+| Aba | Para que serve |
 |---|---|
-| **Coleta** | "Coletar e-mails não lidos" atualiza a lista. "Inserir pendentes no HITS" insere todas as pendentes; o botão de cada linha insere só aquela. O painel mostra a etapa atual (leitura → criação → correção → conferência) e as mensagens do robô. "Parar" interrompe depois da reserva atual. A tela avisa quando a categoria alocada difere da vendida. |
-| **Conferência** | Lista as reservas que o robô inseriu, com o resultado da última conferência e filtros (todas, nunca conferidas, com e sem divergência). Confere uma reserva, as selecionadas ou todas. "Ver campos" abre a tabela Campo / Voucher / Sistema / Resultado. |
-| **Log** | Inserções, alterações, conferências, ocorrências e coletas, com data, reserva e quem acionou. O que a agenda roda aparece como "Automático". |
-| **Equipe** | Só para o ADMIN: cadastra e exclui operadores. |
+| **Coleta** | Lista os e-mails recebidos e a situação de cada reserva. Daqui se lançam as reservas no HITS. |
+| **Conferência** | Mostra o resultado da conferência de cada reserva lançada. "Ver campos" mostra, campo a campo, o que diz o voucher e o que está no HITS. |
+| **Log** | Histórico de tudo o que foi feito: lançamentos, correções, conferências e problemas, com data e quem acionou. |
+| **Equipe** | O administrador cadastra quem pode usar. |
 
-**Trabalhos automáticos:** com o servidor no ar, a leitura dos e-mails roda a cada 10 min (só lê, não insere). A cada 1 h roda a conferência das reservas que nunca tiveram uma conferência concluída; quem já foi conferida não é repassada. Se o robô estiver ocupado, o trabalho espera e roda em seguida.
+## O que cada situação quer dizer
 
-**Modo acompanhado:** se uma etapa falhar, o robô pausa e mostra um painel na janela do HITS. A pessoa resolve na tela e escolhe "Seguir", "Repetir" ou "Cancelar teste". O que ela fizer fica gravado para virar automação depois.
+| Situação | Significado | O que fazer |
+|---|---|---|
+| Pendente | Pronta para lançar | Inserir no HITS |
+| Concluída | Lançada e conferida, tudo certo | Nada |
+| Conferir no HITS | Lançada, mas algum dado está diferente do voucher | Ver os campos e ajustar no HITS |
+| Bloqueada | O voucher tem uma dúvida | Ler o motivo e lançar à mão, se for o caso |
+| Já existe no HITS | A reserva já estava lá | Nada (o robô não cria outra) |
+| Incerta | O lançamento foi enviado, mas não deu para confirmar | Procurar a reserva no HITS antes de qualquer coisa |
+| Erro | Falhou antes de lançar | Tentar de novo |
 
-## Linha de comando
+## O que ela ainda não faz
 
-Também é possível rodar sem a interface, uma reserva por vez:
+- Não cancela reservas.
+- Não muda datas, hóspedes ou categoria de uma reserva já lançada: só aponta a diferença.
+- Não lança vouchers com mais de um quarto.
+- Precisa de um computador com Windows, o Outlook aberto e o servidor ligado. Se esse computador desligar, a automação para.
 
-```powershell
-# Só mostra o que seria gravado e o que bloqueia (não abre o HITS)
-.venv\Scripts\python.exe -m integrations.hits.insercao_b2b --simular --arquivo voucher.pdf
+## Onde ela roda hoje
 
-# Abre o HITS e só pesquisa se o localizador já existe
-.venv\Scripts\python.exe -m integrations.hits.insercao_b2b --verificar-duplicidade --nao-lido
+Num computador da rede interna que tem o Outlook da caixa centralizadora aberto. O robô usa a tela desse computador para operar o HITS. O código está sendo preparado para ser levado a um sistema maior.
 
-# Grava no HITS (exige a confirmação explícita)
-.venv\Scripts\python.exe -m integrations.hits.insercao_b2b --criar --confirmo-escrita --id-email <EntryID>
+## Para quem vai mexer no código
 
-# Só leitura do Outlook
-.venv\Scripts\python.exe -m integrations.outlook.main --listar-emails
-.venv\Scripts\python.exe -m integrations.outlook.main --extrair-nao-lido
-```
-
-O voucher pode vir de `--arquivo`, `--id-email`, `--nao-lido` ou `--pasta`. Códigos de saída: `0` ok, `3` bloqueada, `4` erro. Mais opções em [docs/HITS/robo_hits.md](docs/HITS/robo_hits.md).
-
-## Estrutura do projeto
-
-```
-automacao-b2b/
-├── web/                      Interface web (FastAPI)
-│   ├── app.py                Login, endpoints, tarefas de fundo
-│   ├── robo.py               Coleta, inserção e conferência (um trabalho por vez)
-│   ├── agenda.py             Trabalhos automáticos
-│   ├── banco.py              SQLite da interface (automacao.db)
-│   └── static/               Tela (HTML, CSS, JS, marca)
-├── integrations/
-│   ├── outlook/              Leitura do Outlook Classic (COM) e escolha do voucher
-│   ├── vouchers/             Download, leitura de PDF e extração do voucher B2B
-│   └── hits/                 Robô do HITS (Playwright)
-│       ├── insercao_b2b.py   Orquestração e linha de comando
-│       ├── adaptador_b2b.py  Voucher → reserva + bloqueios
-│       ├── sistema_reservas.py  Telas do HITS: criar, corrigir, conferir
-│       ├── regras.py         Regras puras (categoria, valores, observação)
-│       ├── registro.py       O que já foi feito por localizador
-│       └── config/           Seletores, hotéis e campos (YAML)
-├── tests/                    Testes (HITS e Outlook falsos)
-├── docs/                     Documentação técnica e do HITS
-└── iniciar-servidor.bat      Sobe a interface na rede local
-```
-
-## Dados gerados
-
-Nada disto vai para o git:
-
-| Caminho | Conteúdo |
-|---|---|
-| `automacao.db` | Usuários, sessões, lista da coleta, conferências e log |
-| `data/registro_hits.sqlite` | Estado de cada localizador no HITS. **Não apague:** é o que impede o robô de criar reservas de novo |
-| `data/vouchers/` | PDFs dos vouchers, usados para anexar e reanexar na reserva |
-| `data/screenshots/` | Capturas de tela de erro, apagadas depois de 30 dias |
-| `data/intervencoes/` | O que foi feito à mão em cada pausa do modo acompanhado |
-| `storage_state_rede.json` | Sessão salva do HITS, para não refazer o login a cada reserva |
-
-## Testes
-
-```powershell
-.venv\Scripts\python.exe -m pytest
-.venv\Scripts\python.exe -m pyflakes integrations web tests
-```
-
-São 211 testes. Nenhum deles abre o HITS ou o Outlook de verdade: os dois são substituídos por versões falsas.
-
-## Segurança
-
-- Credenciais só no `.env`. A sessão salva do HITS (`storage_state*.json`) também dá acesso e fica fora do git.
-- O robô só abre links HTTPS do domínio aprovado do portal B2B Reservas, sem cookies. Se um e-mail tiver mais de um link ou PDF candidato, nada é aberto.
-- A tela e o log mostram nomes e e-mails de hóspedes mascarados. Os dados completos ficam só em `data/`. As capturas de tela também podem ter dados de hóspedes.
-- O servidor não tem HTTPS: use só na rede interna.
-- Senhas da interface guardadas com PBKDF2-SHA256; o cookie de sessão é httponly.
-
-## Problemas comuns
-
-| Sintoma | O que fazer |
-|---|---|
-| A interface parou de responder | Veja se a janela do `iniciar-servidor.bat` continua aberta. Se o servidor foi iniciado por um terminal do editor, ele cai junto com esse terminal |
-| "Configuração do HITS" ao inserir | Preencha `HITS_BASE_URL`, `HITS_USERNAME` e `HITS_PASSWORD` no `.env` |
-| A coleta falha ao abrir o Outlook | Abra o Outlook Classic no mesmo usuário do Windows e confira `OUTLOOK_MAILBOX_NAME` |
-| Reserva "Bloqueada" | Leia o motivo na linha. O voucher tem dúvida que só uma pessoa resolve; nada foi gravado |
-| Reserva "Incerta — verificar no HITS" | A criação foi enviada, mas o resultado não se confirmou. Procure o localizador no HITS antes de qualquer nova tentativa |
-| Reserva "Já existe no HITS" | O localizador já estava no HITS; o robô não cria outra |
-| "Conferir no HITS" | Abra "Ver campos" na aba Conferência e ajuste no HITS o que estiver divergente |
-| O robô travou numa tela que mudou | Veja a captura em `data/screenshots/` e ajuste o seletor em `integrations/hits/config/selectors.yaml` |
-
-## Documentação
-
-- [Documentação técnica completa](docs/DOCUMENTACAO_TECNICA.md): arquitetura, contratos de dados, regras de negócio, bancos e guia de migração.
-- [Robô do HITS](docs/HITS/robo_hits.md): como rodar, modo acompanhado e garantias.
-- [Conhecimento do HITS](docs/HITS/README.md): navegação, campos, seletores, histórico e pendências.
-- [Configuração do Outlook](docs/outlook/configuracao.md)
-- [Extração do voucher B2B Reservas](docs/vouchers/b2b_reservas.md)
-- [Conferência de reservas (para reaproveitar em outro projeto)](docs/compartilhar/conferencia_reservas.md)
+Instalação, configuração, estrutura do código, regras em detalhe e guia de migração estão na [documentação técnica](docs/DOCUMENTACAO_TECNICA.md).
