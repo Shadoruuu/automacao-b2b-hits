@@ -1810,7 +1810,7 @@ class SistemaReservas:
         # Categorias cuja janela de apartamentos já veio vazia nesta criação
         # (ver _selecionar_apartamento): a busca ainda as lista, mas não servem.
         sem_quarto = {i for i, d in enumerate(descricoes) if _codigo_do_bloco(d) in self._codigos_sem_quarto}
-        # Pela composição de camas: criança < 5 anos não conta (2026-11-26).
+        # Pela composição de camas: criança de até 5 anos completos não conta.
         qtd_hospedes = ocupantes_de_cama(reserva.dados, int(reserva.dados["qtd_hospedes"]))
         # Regra de 2026-11-23: sempre Standard (ou a Luxo básica de hotel sem
         # Standard) — ver _escolher_categoria. O nível é decidido pelos blocos

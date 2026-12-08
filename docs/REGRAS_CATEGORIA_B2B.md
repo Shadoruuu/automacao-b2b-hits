@@ -10,7 +10,7 @@ Este documento diz como uma reserva lida do voucher B2B vira uma categoria e uma
 | Categoria vendida | Define o nível de partida (Standard ou Luxo) |
 | Quantidade de hóspedes | Define a composição (quantas camas) |
 | Composição (por exemplo "TWIN", "SOLTEIRO") | Pede quarto de camas separadas |
-| Idade das crianças | Criança com menos de 5 anos não ocupa cama |
+| Idade das crianças | Criança de até 5 anos completos não ocupa cama |
 
 ## 1. Hotel
 
@@ -30,7 +30,9 @@ Este documento diz como uma reserva lida do voucher B2B vira uma categoria e uma
 
 ## 3. Quantas pessoas ocupam cama
 
-Para escolher a categoria, valem os hóspedes do voucher menos as crianças com menos de 5 anos. Uma criança sem idade informada conta como cama.
+Para escolher a categoria **e a arrumação**, valem os hóspedes do voucher menos as crianças de até 5 anos completos. Uma criança sem idade informada conta como cama.
+
+**Limitação hoje:** os vouchers B2B recebidos até agora mostram só adultos ("Hóspedes (1 ADT)"), e o leitor do voucher ainda não extrai crianças nem idades. A conta já está pronta e passa a valer quando a idade vier nos dados da reserva (`idades_criancas`).
 
 Exemplo: 2 adultos e um bebê de 2 anos procuram um quarto de casal.
 
@@ -101,9 +103,9 @@ A categoria chamada só "LUXO" tem sempre 4 camas e serve para **qualquer compos
 
 ## 7. Arrumação
 
-Depois de escolher a categoria, a arrumação segue a composição do voucher. Ela usa o **total de hóspedes do voucher**, sem descontar o bebê como no item 3:
+Depois de escolher a categoria, a arrumação segue a composição do voucher, contando só quem ocupa cama (item 3): a criança de até 5 anos completos não entra.
 
-| Hóspedes no voucher | Arrumação |
+| Pessoas que ocupam cama | Arrumação |
 |---|---|
 | 1 | SINGLE |
 | 2 | CASAL; TWIN se a composição for twin |

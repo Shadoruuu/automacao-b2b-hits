@@ -170,3 +170,36 @@ def test_adaptador_marca_o_canal_b2b(voucher_extraido):
     from integrations.hits.adaptador_b2b import adaptar
     assert adaptar(voucher_extraido, [{"nome": "Tri Hotel Smart Chapecó"}]).reserva.dados["canal"] == "B2B"
 
+
+
+# ------------------------------ bebê não conta na arrumação (2026-12-08)
+@pytest.mark.parametrize("qtd, idades, composicao, esperado", [
+    ("3", [2], "CASAL", ["CASAL"]),                 # 2 adultos + bebê de 2 anos: casal, não casal+1
+    ("2", [0], "", ["SINGLE"]),                     # 1 adulto + bebê
+    ("3", [7], "CASAL", ["CASAL+1", "TRIPLO SOLTEIRO"]),   # criança de 7 ocupa cama
+    ("3", [], "CASAL", ["CASAL+1", "TRIPLO SOLTEIRO"]),    # sem idade: na dúvida, cama
+    ("4", [1, 3], "TWIN", ["TWIN"]),
+])
+def test_arrumacao_desconta_o_bebe(qtd, idades, composicao, esperado):
+    dados = {"qtd_hospedes": qtd, "idades_criancas": idades, "tipo_quarto": composicao}
+    assert regras.arrumacoes_da_reserva(dados) == esperado
+
+
+def test_categoria_e_arrumacao_usam_a_mesma_conta():
+    dados = {"qtd_hospedes": "3", "idades_criancas": [2], "tipo_quarto": "CASAL"}
+    camas = regras.ocupantes_de_cama(dados, 3)
+    assert camas == 2 and regras.arrumacoes_da_reserva(dados) == regras.arrumacoes_da_composicao(camas, "CASAL")
+
+
+def test_adaptador_leva_as_idades_e_monta_a_arrumacao(voucher_extraido):
+    from integrations.hits.adaptador_b2b import adaptar
+    voucher = dict(voucher_extraido)
+    voucher["hospede"] = {**voucher["hospede"], "quantidade_hospedes": 2, "idades_criancas": [1]}
+    dados = adaptar(voucher, [{"nome": "Tri Hotel Smart Chapecó"}]).reserva.dados
+    assert dados["idades_criancas"] == [1] and dados["arrumacao"] == ["SINGLE"]
+
+
+@pytest.mark.parametrize("idade, camas", [(0, 2), (4, 2), (5, 2), (6, 3)])
+def test_ate_5_anos_completos_nao_conta_como_cama(idade, camas):
+    """Pedido de 2026-12-08: até 5 anos completos não conta; 6 conta."""
+    assert regras.ocupantes_de_cama({"idades_criancas": [idade]}, 3) == camas

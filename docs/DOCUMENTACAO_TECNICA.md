@@ -34,7 +34,7 @@ A aplicação lê os vouchers de reservas B2B que chegam por e-mail no Outlook, 
 | PDF | `pypdf` |
 | HTTP (portal do voucher) | `requests`, sem cookies nem sessão |
 | Persistência | Dois SQLite: `automacao.db` (web) e `data/registro_hits.sqlite` (robô) |
-| Testes | pytest (290 testes, todos com HITS e Outlook falsos), pyflakes, httpx |
+| Testes | pytest (301 testes, todos com HITS e Outlook falsos), pyflakes, httpx |
 
 ### Diagrama
 
@@ -376,7 +376,7 @@ Avisos (não bloqueiam): total diferente de diária × noites; total calculado; 
 - Dentro do nível, a composição escolhe: 2 hóspedes → CASAL (ou TWIN se pedido), depois CASAL +1; 3 hóspedes → CASAL +1, depois TRIPLO; 4 hóspedes → CASAL +2. Casal nunca vai para twin.
 - Exceções por hotel (`regras.py`, 08/12/2026): a categoria `LUXO` do Canela serve para qualquer composição (`CATEGORIAS_TODAS_COMPOSICOES`, 4 camas); o Smart Santa Maria só tem Standard, então voucher de outro nível vai para a Standard com "CONFERIR CATEGORIA" na observação (`HOTEIS_SO_STANDARD`). O Centro Chapecó saiu de `hoteis_rede.yaml` (fora da rede).
 - **1 hóspede (SINGLE, pedido de 08/12/2026):** categoria SGL do hotel (nunca no Tri Hotel Executive Brusque, `HOTEIS_SEM_SINGLE`) → CASAL ou TWIN, o que tiver mais quartos disponíveis no bloco da busca (empate: casal) → CASAL +1, TRIPLO, CASAL +2. Só no B2B (com nível vendido). O tipo é lido pelo nome do bloco, porque os códigos variam por hotel; o levantamento dos 23 hotéis está em `docs/HITS/categorias_hoteis.md`.
-- Criança com menos de 5 anos não conta como cama (`IDADE_SEM_CAMA`).
+- Criança de até 5 anos completos não conta como cama (`IDADE_SEM_CAMA`), nem na categoria nem na arrumação (`arrumacoes_da_reserva`, 08/12/2026). O leitor do voucher B2B ainda não extrai idades: o adaptador repassa `hospede.idades_criancas` quando existir.
 - Ficam fora: categorias com "0 Disponível", PNE, Suíte, Master, Flat, Slim, Executiva, Temática. **SLIM nunca**, nem no fluxo sem nível vendido.
 - Se a janela de apartamentos de uma categoria abrir vazia, o robô fecha, refaz a busca e tenta a próxima categoria pela mesma regra (até 6 vezes, `MAX_CATEGORIAS_SEM_QUARTO`).
 - Se nada servir: `ErroTemporario` e a reserva não é criada.
@@ -587,7 +587,7 @@ Rode o servidor numa janela própria (`iniciar-servidor.bat`): se ele subir dent
 ### Testes
 
 ```powershell
-.venv\Scripts\python.exe -m pytest           # 290 testes, cerca de 1 min
+.venv\Scripts\python.exe -m pytest           # 301 testes, cerca de 1 min
 .venv\Scripts\python.exe -m pyflakes integrations web tests
 ```
 
@@ -654,7 +654,7 @@ Os testes trocam `robo.abrir_outlook`, `abrir_hits`, `abrir_registro` e `extrair
 
 ### 13.4 Checklist de migração
 
-- [ ] Rodar os 290 testes no novo repositório antes de mexer em qualquer coisa.
+- [ ] Rodar os 301 testes no novo repositório antes de mexer em qualquer coisa.
 - [ ] Manter o bloqueio por dúvida, a checagem de duplicidade antes de criar e o status `incerta` sem retry.
 - [ ] Garantir que exista **um só worker com navegador por conta do HITS** (duas sessões simultâneas na mesma conta não foram testadas).
 - [ ] Levar a tabela `reservas` do registro antes de ligar a inserção no ambiente novo.

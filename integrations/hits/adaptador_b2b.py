@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 
 from . import config
 from .erros import ErroValidacao
-from .regras import arrumacoes_da_composicao, formatar_valor_brl, nivel_da_categoria_vendida, resolver_hotel
+from .regras import arrumacoes_da_reserva, formatar_valor_brl, nivel_da_categoria_vendida, resolver_hotel
 from .reserva import Reserva
 
 
@@ -146,8 +146,10 @@ def adaptar(voucher: dict, hoteis: list[dict] | None = None) -> ResultadoAdaptac
         "data_saida": _data_br(periodo.get("checkout")),
         "qtd_hospedes": str(quantidade or ""),
         "tipo_quarto": composicao or "",
-        # Arrumação segue a composição do voucher (pedido de 2026-12-03).
-        "arrumacao": arrumacoes_da_composicao(quantidade or 0, composicao or ""),
+        # Idades das crianças, quando o voucher trouxer (o leitor B2B ainda não
+        # as extrai): criança de até 5 anos completos não ocupa cama na categoria
+        # nem na arrumação (2026-12-08).
+        "idades_criancas": list(hospede.get("idades_criancas") or []),
         "categoria_voucher": acomodacao.get("categoria") or "",
         "categoria_obrigatoria": nivel_da_categoria_vendida(acomodacao.get("categoria")) or "",
         "valor": formatar_valor_brl(float(total)) if total is not None else "",
@@ -159,6 +161,8 @@ def adaptar(voucher: dict, hoteis: list[dict] | None = None) -> ResultadoAdaptac
         "observacao_hits": hits.get("observacao_hits") or "",
         "auditoria": voucher.get("auditoria") or {},
     }
+    # Arrumação segue a composição do voucher (2026-12-03), sem o bebê (2026-12-08).
+    dados["arrumacao"] = arrumacoes_da_reserva(dados)
     reserva = Reserva(dados=dados)
     faltantes = reserva.campos_faltantes()
     if faltantes:

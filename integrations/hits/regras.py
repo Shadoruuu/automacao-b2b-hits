@@ -345,6 +345,17 @@ def arrumacoes_da_composicao(qtd_hospedes: int, composicao: str = "") -> list[st
     return []
 
 
+def arrumacoes_da_reserva(dados: dict) -> list[str]:
+    """Arrumação pelas pessoas que ocupam cama (pedido de 2026-12-08): o bebê
+    de até IDADE_SEM_CAMA anos completos não conta, igual à escolha da categoria
+    (ocupantes_de_cama). Sem as idades das crianças, conta todo mundo."""
+    try:
+        total = int(dados.get("qtd_hospedes") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    return arrumacoes_da_composicao(ocupantes_de_cama(dados, total) if total else 0, dados.get("tipo_quarto") or "")
+
+
 def escolher_opcao_arrumacao(opcoes: list[str], desejadas: list[str]) -> int:
     """Índice da 1ª opção de `opcoes` que bate com `desejadas` (na ordem de
     preferência; ignora maiúsculas, acentos e espaços). Sem nenhuma, levanta
@@ -506,7 +517,7 @@ def escolher_motivo_cancelamento(opcoes: list[str], motivo: str) -> int | None:
 
 # ------------------------------------------------------------- ocupação
 
-IDADE_SEM_CAMA = 5   # criança abaixo disso não conta como cama (2026-11-26)
+IDADE_SEM_CAMA = 5   # criança até 5 anos completos não conta como cama (2026-11-26; "até 5 completos" em 2026-12-08)
 
 
 def criancas_da_reserva(dados: dict, total: int) -> tuple[int, list[int]]:
@@ -521,10 +532,10 @@ def criancas_da_reserva(dados: dict, total: int) -> tuple[int, list[int]]:
 
 
 def ocupantes_de_cama(dados: dict, total: int) -> int:
-    """Criança < 5 anos entra no HITS com a idade mas não conta como cama
+    """Criança de até 5 anos completos entra no HITS com a idade mas não conta como cama
     (2 adultos + bebê = CASAL). Criança sem idade conta (na dúvida, cama)."""
     _, idades = criancas_da_reserva(dados, total)
-    return total - sum(1 for i in idades if i < IDADE_SEM_CAMA)
+    return total - sum(1 for i in idades if i <= IDADE_SEM_CAMA)
 
 
 def calcular_noites(data_entrada: str, data_saida: str, formato: str = "%d/%m/%Y") -> int:
