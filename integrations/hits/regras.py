@@ -339,6 +339,35 @@ def conferir_linha_lista(linha: dict[str, str], dados: dict,
     return resultado
 
 
+# --------------------------------------------------------- cancelamento
+def conferir_antes_de_cancelar(linha: dict[str, str], check_in: str) -> list[str]:
+    """Motivos para NÃO cancelar a linha da lista do HITS achada pelo
+    localizador do e-mail de cancelamento (lista vazia = pode cancelar).
+    Coluna que não foi lida impede: cancelar não tem volta."""
+    problemas = []
+    lido = linha.get("Check-in")
+    if lido is None:
+        problemas.append("a coluna Check-in não foi lida")
+    elif _data_curta(lido) != _data_curta(check_in):
+        problemas.append(f"check-in no HITS {_data_curta(lido)} difere do e-mail ({_data_curta(check_in)})")
+    status = (linha.get("Status") or "").strip()
+    if not status:
+        problemas.append("a coluna Status não foi lida")
+    elif status.casefold() != "confirmada":
+        problemas.append(f"a reserva está '{status}' no HITS (o robô só cancela reserva Confirmada)")
+    return problemas
+
+
+def escolher_motivo_cancelamento(opcoes: list[str], motivo: str) -> int | None:
+    """Índice da opção do "Motivo do cancelamento" com o texto pedido,
+    sem diferenciar acento e maiúsculas; None se não houver."""
+    alvo = normalizar_espacos(sem_acento(motivo)).casefold()
+    for indice, opcao in enumerate(opcoes):
+        if normalizar_espacos(sem_acento(opcao)).casefold() == alvo:
+            return indice
+    return None
+
+
 # ------------------------------------------------------------- ocupação
 
 IDADE_SEM_CAMA = 5   # criança abaixo disso não conta como cama (2026-11-26)

@@ -1,20 +1,27 @@
-"""Coleta de e-mails e inserção no HITS acionadas pela interface web.
+"""Robôs da interface web: três robôs independentes e a leitura dos e-mails.
 
-Um trabalho por vez, numa thread própria (Outlook COM e Playwright síncrono
-precisam ficar na mesma thread em que foram abertos). O andamento fica em
-`ESTADO`, que a tela consulta a cada poucos segundos; o resultado de cada
-e-mail fica na tabela `fila` e as operações no HITS em `log_operacoes`.
+- leitura (coleta): lista os não lidos da pasta do Outlook, extrai cada
+  voucher e classifica — reserva nova (vai para o robô de inserção) ou aviso
+  de cancelamento do portal (vai para o robô de cancelamento). Só lê.
+- inserção: insere no HITS e confere o que ficou gravado (mesmo `inserir()`
+  da linha de comando, numa única sessão do navegador).
+- conferência: só confere reservas já inseridas (registro do robô),
+  comparando com os dados do voucher guardados na criação.
+- cancelamento: cancela no HITS as reservas dos e-mails de cancelamento
+  (acha pelo localizador e confere hotel, check-in e status antes).
 
-A coleta só lê: lista os não lidos, extrai cada voucher e diz se ele pode ser
-gravado. A inserção relê o e-mail, extrai de novo e chama o mesmo
-`inserir()` da linha de comando, numa única sessão do navegador. A
-conferência reabre no HITS reservas já inseridas (registro do robô) e
-compara com os dados do voucher guardados na criação.
+Cada robô tem estado, fila de trabalho (uma thread própria: Outlook COM e
+Playwright síncrono ficam na thread em que foram abertos) e botão de parar
+próprios; a tela consulta o estado de todos. No HITS eles se revezam (um
+navegador por vez na mesma conta), a não ser que AUTOMACAO_ROBOS_EM_PARALELO
+esteja ligado. O resultado de cada e-mail fica na tabela `fila` e as
+operações no HITS em `log_operacoes`.
 """
 from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -22,9 +29,9 @@ from contextlib import contextmanager
 from datetime import datetime
 
 from integrations.hits import config as hits_config
-from integrations.hits.adaptador_b2b import adaptar
+from integrations.hits.adaptador_b2b import adaptar, adaptar_cancelamento, e_cancelamento
 from integrations.hits.erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao
-from integrations.hits.insercao_b2b import inserir, marcar_email_se_concluida, resumo_simulacao
+from integrations.hits.insercao_b2b import cancelar, inserir, marcar_email_se_concluida, resumo_simulacao
 from integrations.hits.intervencao import InterrupcaoManual
 from integrations.hits.registro import Registro
 from integrations.hits.regras import categoria_diferente
@@ -40,13 +47,11 @@ log = logging.getLogger(__name__)
 INSERIVEIS_EM_LOTE = ("pendente", "erro", "criada", "correcao_pendente")
 INSERIVEIS = INSERIVEIS_EM_LOTE + ("conferir",)
 ETAPAS = ("leitura", "criacao", "correcao", "conferencia")
+# E-mails de cancelamento (fila.tipo = 'cancelamento') que o robô de cancelamento processa.
+CANCELAVEIS_EM_LOTE = ("cancelamento",)
+CANCELAVEIS = CANCELAVEIS_EM_LOTE + ("erro",)
 # Status do registro do robô que a aba Conferência oferece.
 CONFERIVEIS = ("concluida", "conferir")
-
-_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="robo-b2b")
-_LOCK = threading.Lock()
-ESTADO: dict = {}
-
 
 def _estado_inicial() -> dict:
     return {
@@ -56,46 +61,157 @@ def _estado_inicial() -> dict:
     }
 
 
-ESTADO.update(_estado_inicial())
+class RoboOcupado(RuntimeError):
+    pass
 
 
-def instantaneo() -> dict:
-    with _LOCK:
-        copia = dict(ESTADO)
-        copia["mensagens"] = list(ESTADO["mensagens"])
-    return copia
+class RoboParado(RuntimeError):
+    """Parada pedida enquanto o robô esperava a vez no HITS."""
+
+
+# Linhas da fila marcadas durante o trabalho e para onde voltam se ele parar no meio.
+_FILA_EM_ANDAMENTO = {
+    "insercao": (("aguardando", "inserindo"), "pendente"),
+    "cancelamento": (("cancelando",), "cancelamento"),
+}
+
+
+class Robo:
+    """Um robô da tela: estado próprio, um trabalho por vez numa thread própria."""
+
+    def __init__(self, nome: str, titulo: str) -> None:
+        self.nome, self.titulo = nome, titulo
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"robo-{nome}")
+        self._trava = threading.Lock()
+        self.estado = _estado_inicial()
+
+    def instantaneo(self) -> dict:
+        with self._trava:
+            copia = dict(self.estado)
+            copia["mensagens"] = list(self.estado["mensagens"])
+        return {**copia, "nome": self.nome, "titulo": self.titulo}
+
+    def atualizar(self, **campos) -> None:
+        with self._trava:
+            self.estado.update(campos)
+
+    def mensagem(self, texto: str, nivel: str = "info") -> None:
+        with self._trava:
+            self.estado["mensagens"].append(
+                {"hora": datetime.now().strftime("%H:%M:%S"), "texto": texto, "nivel": nivel})
+
+    def disparar(self, tipo: str, usuario: str, total: int, funcao, *args) -> None:
+        with self._trava:
+            if self.estado["rodando"]:
+                raise RoboOcupado(f"O robô de {self.titulo} já está trabalhando.")
+            self.estado = _estado_inicial()
+            self.estado.update(rodando=True, tipo=tipo, usuario=usuario, iniciado_em=now(), total=total)
+        self._executor.submit(self._executar, funcao, *args)
+
+    def _executar(self, funcao, *args) -> None:
+        _ATUAL.robo = self
+        try:
+            with _capturando_log(self):
+                resultado = funcao(*args)
+            self.atualizar(resultado=resultado)
+            self.mensagem(resultado)
+        except RoboParado as erro:
+            self.atualizar(resultado=str(erro))
+            self.mensagem(str(erro), "aviso")
+        except Exception as erro:  # noqa: BLE001 — vai para a tela, não derruba o servidor
+            log.exception("Trabalho do robô de %s falhou", self.titulo)
+            self.atualizar(erro=str(erro) or erro.__class__.__name__)
+            self.mensagem(f"Interrompido: {erro}", "erro")
+        finally:
+            _ATUAL.robo = None
+            self.liberar_fila()
+            self.atualizar(rodando=False, atual=None, etapa=None, intervencao=None, concluido_em=now())
+
+    def liberar_fila(self) -> None:
+        """Nada fica preso como "na fila" se o trabalho parou no meio."""
+        if self.nome not in _FILA_EM_ANDAMENTO:
+            return
+        presos, volta = _FILA_EM_ANDAMENTO[self.nome]
+        with connect() as conn:
+            conn.execute(f"UPDATE fila SET status=?, atualizado_em=? WHERE status IN ({','.join('?' * len(presos))})",
+                         (volta, now(), *presos))
+
+    def pedir_parada(self) -> None:
+        self.atualizar(parar=True)
+        self.mensagem("Parada pedida: o robô para depois da reserva atual.", "aviso")
+
+
+ROBOS: dict[str, Robo] = {
+    "leitura": Robo("leitura", "leitura dos e-mails"),
+    "insercao": Robo("insercao", "inserção e conferência"),
+    "conferencia": Robo("conferencia", "conferência"),
+    "cancelamento": Robo("cancelamento", "cancelamento"),
+}
+_ATUAL = threading.local()
+
+
+def _robo() -> Robo:
+    return getattr(_ATUAL, "robo", None) or ROBOS["insercao"]
+
+
+@contextmanager
+def _no_robo(nome: str):
+    """Chamadas diretas (linha de comando, testes) andam no estado do robô certo."""
+    anterior = getattr(_ATUAL, "robo", None)
+    if anterior is None:
+        _ATUAL.robo = ROBOS[nome]
+    try:
+        yield
+    finally:
+        _ATUAL.robo = anterior
+
+
+def instantaneo(nome: str = "insercao") -> dict:
+    return ROBOS[nome].instantaneo()
+
+
+def instantaneos() -> dict[str, dict]:
+    return {nome: robo.instantaneo() for nome, robo in ROBOS.items()}
 
 
 def _atualizar(**campos) -> None:
-    with _LOCK:
-        ESTADO.update(campos)
+    _robo().atualizar(**campos)
 
 
 def _mensagem(texto: str, nivel: str = "info") -> None:
-    with _LOCK:
-        ESTADO["mensagens"].append({"hora": datetime.now().strftime("%H:%M:%S"), "texto": texto, "nivel": nivel})
+    _robo().mensagem(texto, nivel)
+
+
+def _parada_pedida() -> bool:
+    return bool(_robo().estado["parar"])
 
 
 class _CapturaLog(logging.Handler):
-    """Leva as mensagens do robô para o painel de progresso."""
+    """Leva as mensagens do robô para o painel dele: só as da thread dele."""
+
+    def __init__(self, robo: Robo) -> None:
+        super().__init__(level=logging.INFO)
+        self._robo = robo
+        self._thread = threading.get_ident()
 
     def emit(self, record: logging.LogRecord) -> None:
+        if record.thread != self._thread:
+            return
         try:
             texto = record.getMessage()
         except Exception:  # noqa: BLE001
             return
         if "Intervenção manual pedida" in texto:
-            _atualizar(intervencao=texto)
-        elif ESTADO.get("intervencao"):
-            _atualizar(intervencao=None)
-        _mensagem(texto, "aviso" if record.levelno >= logging.WARNING else "info")
+            self._robo.atualizar(intervencao=texto)
+        elif self._robo.estado.get("intervencao"):
+            self._robo.atualizar(intervencao=None)
+        self._robo.mensagem(texto, "aviso" if record.levelno >= logging.WARNING else "info")
 
 
 @contextmanager
-def _capturando_log():
+def _capturando_log(robo: Robo):
     raiz = logging.getLogger("integrations")
-    handler = _CapturaLog(level=logging.INFO)
-    nivel_anterior = raiz.level
+    handler = _CapturaLog(robo)
     raiz.addHandler(handler)
     if raiz.level == logging.NOTSET or raiz.level > logging.INFO:
         raiz.setLevel(logging.INFO)
@@ -103,7 +219,40 @@ def _capturando_log():
         yield
     finally:
         raiz.removeHandler(handler)
-        raiz.setLevel(nivel_anterior)
+
+
+# ---------------------------------------------------------- vez no HITS
+_HITS = threading.Lock()
+_DONO_HITS: dict = {"robo": None}
+
+
+def _em_paralelo() -> bool:
+    return os.environ.get("AUTOMACAO_ROBOS_EM_PARALELO", "").strip().casefold() in {"1", "true", "sim", "s", "on"}
+
+
+@contextmanager
+def _vez_no_hits():
+    """Um navegador por vez no HITS (mesma conta): se outro robô está usando,
+    espera ele terminar. Parada pedida durante a espera desiste sem abrir."""
+    if _em_paralelo():
+        yield
+        return
+    robo = _robo()
+    if not _HITS.acquire(blocking=False):
+        dono = _DONO_HITS["robo"]
+        robo.mensagem(f"Esperando a vez no HITS: o robô de {dono.titulo if dono else 'outro trabalho'} "
+                      "está usando.", "aviso")
+        robo.atualizar(etapa="aguardando_hits")
+        while not _HITS.acquire(timeout=1):
+            if robo.estado["parar"]:
+                raise RoboParado("Parado a pedido antes de abrir o HITS.")
+        robo.atualizar(etapa=None)
+    _DONO_HITS["robo"] = robo
+    try:
+        yield
+    finally:
+        _DONO_HITS["robo"] = None
+        _HITS.release()
 
 
 # ----------------------------------------------------- acesso a Outlook/HITS
@@ -142,61 +291,46 @@ def validar_configuracao() -> list[str]:
 
 
 # ------------------------------------------------------------ disparo
-class RoboOcupado(RuntimeError):
-    pass
-
-
-def _disparar(tipo: str, usuario: str, total: int, funcao, *args) -> None:
-    with _LOCK:
-        if ESTADO["rodando"]:
-            raise RoboOcupado("Já existe uma coleta ou inserção em andamento.")
-        ESTADO.update(_estado_inicial())
-        ESTADO.update(rodando=True, tipo=tipo, usuario=usuario, iniciado_em=now(), total=total)
-    _EXECUTOR.submit(_executar, funcao, *args)
-
-
-def _executar(funcao, *args) -> None:
-    try:
-        with _capturando_log():
-            resultado = funcao(*args)
-        _atualizar(resultado=resultado)
-        _mensagem(resultado)
-    except Exception as erro:  # noqa: BLE001 — vai para a tela, não derruba o servidor
-        log.exception("Trabalho do robô falhou")
-        _atualizar(erro=str(erro) or erro.__class__.__name__)
-        _mensagem(f"Interrompido: {erro}", "erro")
-    finally:
-        with connect() as conn:   # nada fica preso como "na fila" se o trabalho parou no meio
-            conn.execute("UPDATE fila SET status='pendente', atualizado_em=? WHERE status IN ('aguardando', 'inserindo')",
-                         (now(),))
-        _atualizar(rodando=False, atual=None, etapa=None, intervencao=None, concluido_em=now())
-
-
 def iniciar_coleta(usuario: str, automatico: bool = False) -> None:
-    _disparar("coleta", usuario, 0, executar_coleta, usuario, automatico)
+    ROBOS["leitura"].disparar("coleta", usuario, 0, executar_coleta, usuario, automatico)
 
 
-def iniciar_insercao(usuario: str, entry_ids: list[str] | None) -> int:
+def _ids_da_fila(tipo: str, em_lote: tuple, por_botao: tuple, entry_ids: list[str] | None) -> list[str]:
     with connect() as conn:
         if entry_ids is None:
             linhas = conn.execute(
-                f"SELECT entry_id FROM fila WHERE status IN ({','.join('?' * len(INSERIVEIS_EM_LOTE))}) "
-                "ORDER BY recebido_em", INSERIVEIS_EM_LOTE).fetchall()
+                f"SELECT entry_id FROM fila WHERE tipo=? AND status IN ({','.join('?' * len(em_lote))}) "
+                "ORDER BY recebido_em", (tipo, *em_lote)).fetchall()
         else:
             linhas = conn.execute(
-                f"SELECT entry_id FROM fila WHERE status IN ({','.join('?' * len(INSERIVEIS))}) "
+                f"SELECT entry_id FROM fila WHERE tipo=? AND status IN ({','.join('?' * len(por_botao))}) "
                 f"AND entry_id IN ({','.join('?' * len(entry_ids))}) ORDER BY recebido_em",
-                (*INSERIVEIS, *entry_ids)).fetchall()
-    ids = [linha["entry_id"] for linha in linhas]
+                (tipo, *por_botao, *entry_ids)).fetchall()
+    return [linha["entry_id"] for linha in linhas]
+
+
+def iniciar_insercao(usuario: str, entry_ids: list[str] | None) -> int:
+    ids = _ids_da_fila("reserva", INSERIVEIS_EM_LOTE, INSERIVEIS, entry_ids)
     if not ids:
         raise ValueError("Nenhuma reserva pendente para inserir.")
-    _disparar("insercao", usuario, len(ids), executar_insercao, usuario, ids)
+    ROBOS["insercao"].disparar("insercao", usuario, len(ids), executar_insercao, usuario, ids)
     return len(ids)
 
 
-def pedir_parada() -> None:
-    _atualizar(parar=True)
-    _mensagem("Parada pedida: o robô para depois da reserva atual.", "aviso")
+def pendentes_de_cancelamento() -> list[str]:
+    return _ids_da_fila("cancelamento", CANCELAVEIS_EM_LOTE, CANCELAVEIS, None)
+
+
+def iniciar_cancelamento(usuario: str, entry_ids: list[str] | None) -> int:
+    ids = _ids_da_fila("cancelamento", CANCELAVEIS_EM_LOTE, CANCELAVEIS, entry_ids)
+    if not ids:
+        raise ValueError("Nenhum cancelamento pendente.")
+    ROBOS["cancelamento"].disparar("cancelamento", usuario, len(ids), executar_cancelamento, usuario, ids)
+    return len(ids)
+
+
+def pedir_parada(nome: str = "insercao") -> None:
+    ROBOS[nome].pedir_parada()
 
 
 # ------------------------------------------------------------ coleta
@@ -205,6 +339,7 @@ def _linha_da_fila(mensagem, resumo: dict | None, status: str, detalhe: str, vou
     hits = (resumo or {}).get("hits") or {}
     return {
         "entry_id": mensagem.id,
+        "tipo": "reserva",
         "recebido_em": mensagem.recebido_em.isoformat(timespec="minutes") if mensagem.recebido_em else None,
         "assunto": redigir_assunto(mensagem.assunto),
         "localizador": hits.get("localizador_canal"),
@@ -219,6 +354,30 @@ def _linha_da_fila(mensagem, resumo: dict | None, status: str, detalhe: str, vou
         "status": status,
         "detalhe": detalhe,
         "voucher": voucher,
+    }
+
+
+def _linha_de_cancelamento(mensagem, pedido, registro: Registro) -> dict:
+    """Linha da fila para um e-mail de cancelamento do portal."""
+    anterior = registro.obter(pedido.localizador) if pedido.localizador else None
+    if anterior and anterior["status"] == "cancelada":
+        status, detalhe = "cancelada", anterior.get("detalhe") or ""
+    elif not pedido.pode_cancelar:
+        status, detalhe = "bloqueada", "Cancelamento: " + "; ".join(pedido.bloqueios)
+    else:
+        status = "cancelamento"
+        detalhe = "O portal avisou o cancelamento: o robô de cancelamento cancela no HITS depois de conferir hotel e check-in."
+        if anterior and anterior.get("voucher"):
+            detalhe += f" Reserva inserida pelo robô: voucher {anterior['voucher']}."
+    return {
+        "entry_id": mensagem.id,
+        "tipo": "cancelamento",
+        "recebido_em": mensagem.recebido_em.isoformat(timespec="minutes") if mensagem.recebido_em else None,
+        "assunto": redigir_assunto(mensagem.assunto),
+        "localizador": pedido.localizador or None, "hotel": pedido.hotel or pedido.hotel_voucher or None,
+        "check_in": pedido.check_in or None, "check_out": pedido.check_out or None,
+        "hospede": None, "composicao": None, "categoria": None, "categoria_alocada": None, "valor": None,
+        "status": status, "detalhe": detalhe, "voucher": (anterior or {}).get("voucher"),
     }
 
 
@@ -241,12 +400,12 @@ def _salvar_na_fila(linha: dict) -> None:
     agora = now()
     with connect() as conn:
         conn.execute("""
-            INSERT INTO fila(entry_id, recebido_em, assunto, localizador, hotel, check_in, check_out, hospede,
+            INSERT INTO fila(entry_id, tipo, recebido_em, assunto, localizador, hotel, check_in, check_out, hospede,
                              composicao, categoria, categoria_alocada, valor, status, detalhe, voucher,
                              coletado_em, atualizado_em)
-            VALUES (:entry_id, :recebido_em, :assunto, :localizador, :hotel, :check_in, :check_out, :hospede,
+            VALUES (:entry_id, :tipo, :recebido_em, :assunto, :localizador, :hotel, :check_in, :check_out, :hospede,
                     :composicao, :categoria, :categoria_alocada, :valor, :status, :detalhe, :voucher, :agora, :agora)
-            ON CONFLICT(entry_id) DO UPDATE SET recebido_em=excluded.recebido_em, assunto=excluded.assunto,
+            ON CONFLICT(entry_id) DO UPDATE SET tipo=excluded.tipo, recebido_em=excluded.recebido_em, assunto=excluded.assunto,
                 localizador=excluded.localizador, hotel=excluded.hotel, check_in=excluded.check_in,
                 check_out=excluded.check_out, hospede=excluded.hospede, composicao=excluded.composicao,
                 categoria=excluded.categoria, categoria_alocada=excluded.categoria_alocada,
@@ -263,7 +422,12 @@ def _atualizar_fila(entry_id: str, **campos) -> None:
 
 
 def executar_coleta(usuario: str, automatico: bool = False) -> str:
-    contagem = {"pendente": 0, "bloqueada": 0, "nao_reconhecido": 0, "outros": 0}
+    with _no_robo("leitura"):
+        return _coletar(usuario, automatico)
+
+
+def _coletar(usuario: str, automatico: bool) -> str:
+    contagem = {"pendente": 0, "cancelamento": 0, "bloqueada": 0, "nao_reconhecido": 0, "outros": 0}
     registro = abrir_registro()
     try:
         with abrir_outlook() as (reader, cfg):
@@ -275,7 +439,15 @@ def executar_coleta(usuario: str, automatico: bool = False) -> str:
                 _atualizar(atual={"assunto": redigir_assunto(mensagem.assunto)}, etapa="leitura")
                 resumo, voucher, alocada = None, None, None
                 try:
-                    resultado = adaptar(extrair_voucher(reader, cfg, mensagem))
+                    dados = extrair_voucher(reader, cfg, mensagem)
+                    if e_cancelamento(dados):
+                        linha = _linha_de_cancelamento(mensagem, adaptar_cancelamento(dados), registro)
+                        _salvar_na_fila(linha)
+                        contagem["cancelamento" if linha["status"] == "cancelamento" else "outros"] += 1
+                        _mensagem(f"{linha['localizador'] or linha['assunto']}: {ROTULOS.get(linha['status'], linha['status'])}.")
+                        _atualizar(feitos=indice)
+                        continue
+                    resultado = adaptar(dados)
                     resumo = resumo_simulacao(resultado)
                     localizador = (resumo.get("hits") or {}).get("localizador_canal")
                     anterior = registro.obter(localizador) if localizador else None
@@ -305,6 +477,7 @@ def executar_coleta(usuario: str, automatico: bool = False) -> str:
             conn.execute("DELETE FROM fila")
     resumo_coleta = (f"Coleta: {len(ids)} e-mail(s) não lido(s) — {contagem['pendente']} pendente(s), "
                      f"{contagem['bloqueada']} bloqueada(s), {contagem['nao_reconhecido']} não reconhecido(s)"
+                     + (f", {contagem['cancelamento']} cancelamento(s) pendente(s)" if contagem["cancelamento"] else "")
                      + (f", {contagem['outros']} já processada(s) pelo robô" if contagem["outros"] else "") + ".")
     # A leitura automática (a cada 10 min) só entra no log quando muda algo:
     # sem isso o log ganhava 144 linhas iguais por dia.
@@ -357,6 +530,7 @@ ROTULOS = {
     "concluida": "Concluída", "conferir": "Conferir no HITS", "correcao_pendente": "Correção pendente",
     "criada": "Criada sem correção", "incerta": "Incerta — verificar no HITS", "duplicada": "Já existe no HITS",
     "bloqueada": "Bloqueada", "erro": "Erro", "nao_reconhecido": "Voucher não reconhecido",
+    "cancelamento": "Cancelamento pendente", "cancelada": "Cancelada no HITS", "cancelando": "Cancelando…",
 }
 
 
@@ -382,6 +556,11 @@ def _registrar_resultado(usuario: str, localizador: str, hotel: str, criado: str
 
 
 def executar_insercao(usuario: str, entry_ids: list[str]) -> str:
+    with _no_robo("insercao"):
+        return _inserir_lote(usuario, entry_ids)
+
+
+def _inserir_lote(usuario: str, entry_ids: list[str]) -> str:
     problemas = validar_configuracao()
     if problemas:
         raise RuntimeError("Configuração do HITS: " + "; ".join(problemas))
@@ -391,11 +570,11 @@ def executar_insercao(usuario: str, entry_ids: list[str]) -> str:
     finais: dict[str, int] = {}
     registro = abrir_registro()
     try:
-        with abrir_outlook() as (reader, cfg):
+        with abrir_outlook() as (reader, cfg), _vez_no_hits():
             _mensagem("Abrindo o HITS…")
             with abrir_hits() as sistema:
                 for indice, entry_id in enumerate(entry_ids, start=1):
-                    if ESTADO["parar"]:
+                    if _parada_pedida():
                         _mensagem("Parado a pedido antes da próxima reserva.", "aviso")
                         break
                     status = _inserir_um(usuario, entry_id, reader, cfg, sistema, registro)
@@ -415,7 +594,15 @@ def _inserir_um(usuario: str, entry_id: str, reader, cfg, sistema, registro: Reg
     _atualizar_fila(entry_id, status="inserindo", detalhe="Lendo o voucher…")
     try:
         mensagem = reader.obter_mensagem(entry_id)
-        resultado = adaptar(extrair_voucher(reader, cfg, mensagem))
+        dados = extrair_voucher(reader, cfg, mensagem)
+        if e_cancelamento(dados):
+            # Aviso de cancelamento: não é com este robô. Passa para o de cancelamento.
+            linha = _linha_de_cancelamento(mensagem, adaptar_cancelamento(dados), registro)
+            _salvar_na_fila(linha)
+            _mensagem(f"{linha['localizador'] or entry_id}: é um cancelamento — fica com o robô de cancelamento.",
+                      "aviso")
+            return "cancelamento"
+        resultado = adaptar(dados)
     except Exception as erro:  # noqa: BLE001
         detalhe = str(erro) or erro.__class__.__name__
         _atualizar_fila(entry_id, status="nao_reconhecido", detalhe=detalhe)
@@ -462,6 +649,99 @@ def _inserir_um(usuario: str, entry_id: str, reader, cfg, sistema, registro: Reg
     return "interrompida" if interrompida else status
 
 
+ROTULOS_CANCELAMENTO = {"cancelada": "cancelada(s)", "bloqueada": "bloqueada(s)", "erro": "com erro",
+                        "incerta": "incerta(s)", "nao_reconhecido": "não reconhecido(s)", "interrompida": "interrompida(s)"}
+
+
+def executar_cancelamento(usuario: str, entry_ids: list[str]) -> str:
+    with _no_robo("cancelamento"):
+        return _cancelar_lote(usuario, entry_ids)
+
+
+def _cancelar_lote(usuario: str, entry_ids: list[str]) -> str:
+    problemas = validar_configuracao()
+    if problemas:
+        raise RuntimeError("Configuração do HITS: " + "; ".join(problemas))
+    with connect() as conn:
+        conn.executemany("UPDATE fila SET status='cancelando', atualizado_em=? WHERE entry_id=?",
+                         [(now(), i) for i in entry_ids])
+    finais: dict[str, int] = {}
+    registro = abrir_registro()
+    try:
+        with abrir_outlook() as (reader, cfg), _vez_no_hits():
+            _mensagem("Abrindo o HITS…")
+            with abrir_hits() as sistema:
+                for indice, entry_id in enumerate(entry_ids, start=1):
+                    if _parada_pedida():
+                        _mensagem("Parado a pedido antes do próximo cancelamento.", "aviso")
+                        break
+                    status = _cancelar_da_fila(usuario, entry_id, reader, cfg, sistema, registro)
+                    finais[status] = finais.get(status, 0) + 1
+                    _atualizar(feitos=indice, etapa=None)
+                    if status == "interrompida":
+                        _mensagem("Cancelamento interrompido pelo painel do HITS.", "aviso")
+                        break
+    finally:
+        registro.fechar()
+    partes = ", ".join(f"{n} {ROTULOS_CANCELAMENTO.get(s, s)}" for s, n in finais.items())
+    return (f"Cancelamento: {sum(finais.values())} de {len(entry_ids)} e-mail(s)"
+            + (f" — {partes}." if partes else "."))
+
+
+def _cancelar_da_fila(usuario: str, entry_id: str, reader, cfg, sistema, registro: Registro) -> str:
+    _atualizar(etapa="leitura", atual={"entry_id": entry_id})
+    try:
+        mensagem = reader.obter_mensagem(entry_id)
+        dados = extrair_voucher(reader, cfg, mensagem)
+    except Exception as erro:  # noqa: BLE001
+        detalhe = str(erro) or erro.__class__.__name__
+        _atualizar_fila(entry_id, status="nao_reconhecido", detalhe=detalhe)
+        registrar_log("ocorrencia", f"E-mail de cancelamento não reconhecido: {detalhe}", usuario=usuario)
+        return "nao_reconhecido"
+    if not e_cancelamento(dados):
+        _atualizar_fila(entry_id, status="nao_reconhecido",
+                        detalhe="Ao reler, o e-mail não indica mais cancelamento: nada foi feito no HITS.")
+        return "nao_reconhecido"
+    return _cancelar_um(usuario, entry_id, adaptar_cancelamento(dados), reader, sistema, registro)
+
+
+def _cancelar_um(usuario: str, entry_id: str, pedido, reader, sistema, registro: Registro) -> str:
+    """E-mail de cancelamento do portal: cancela no HITS e marca o e-mail como lido."""
+    localizador, hotel = pedido.localizador, pedido.hotel
+    _atualizar(etapa="cancelamento", atual={"entry_id": entry_id, "localizador": localizador, "hotel": hotel})
+    _mensagem(f"Cancelamento {localizador or '(sem localizador)'} — {hotel or 'hotel não resolvido'}.")
+    if not pedido.pode_cancelar:
+        detalhe = "Cancelamento: " + "; ".join(pedido.bloqueios)
+        _atualizar_fila(entry_id, status="bloqueada", detalhe=detalhe)
+        registrar_log("ocorrencia", f"Bloqueada: {detalhe}", localizador=localizador or None, hotel=hotel,
+                      usuario=usuario)
+        return "bloqueada"
+    _atualizar_fila(entry_id, detalhe="Procurando a reserva no HITS para cancelar…")
+    try:
+        resultado = cancelar(pedido, sistema, registro)
+    except InterrupcaoManual as erro:
+        _atualizar_fila(entry_id, status="cancelamento", detalhe=f"Cancelamento interrompido: {erro}")
+        registrar_log("ocorrencia", f"Cancelamento interrompido: {erro}", localizador=localizador, hotel=hotel,
+                      usuario=usuario)
+        return "interrompida"
+    except Exception as erro:  # noqa: BLE001 — registra e segue para a próxima
+        final = registro.obter(localizador) or {}
+        status = "incerta" if final.get("status") == "incerta" else "erro"
+        detalhe = f"Cancelamento não concluído: {erro}"
+        _atualizar_fila(entry_id, status=status, detalhe=detalhe, voucher=final.get("voucher"))
+        registrar_log("ocorrencia", detalhe, localizador=localizador, voucher=final.get("voucher"), hotel=hotel,
+                      usuario=usuario)
+        _mensagem(f"{localizador}: {detalhe}", "erro")
+        return status
+    voucher, detalhe = resultado.get("voucher"), resultado["detalhe"]
+    _atualizar_fila(entry_id, status="cancelada", detalhe=detalhe, voucher=voucher)
+    if resultado["trabalhou"]:
+        registrar_log("cancelamento", detalhe, localizador=localizador, voucher=voucher, hotel=hotel, usuario=usuario)
+    _mensagem(f"{localizador}: {detalhe}" + (f" Voucher {voucher}." if voucher else ""))
+    marcar_email_se_concluida("concluida", entry_id, marcar=reader.marcar_como_lido)
+    return "cancelada"
+
+
 # ------------------------------------------------------------ conferência
 def reservas_inseridas() -> list[dict]:
     """Reservas do registro do robô com voucher (sem os dados do voucher)."""
@@ -503,7 +783,7 @@ def iniciar_conferencia(usuario: str, localizadores: list[str] | None) -> int:
             and (localizadores is None or r["localizador"] in localizadores)]
     if not alvo:
         raise ValueError("Nenhuma reserva inserida para conferir.")
-    _disparar("conferencia", usuario, len(alvo), executar_conferencia, usuario, alvo)
+    ROBOS["conferencia"].disparar("conferencia", usuario, len(alvo), executar_conferencia, usuario, alvo)
     return len(alvo)
 
 
@@ -512,24 +792,30 @@ ROTULOS_CONFERENCIA = {"ok": "sem divergência", "corrigido": "corrigida", "dive
 
 
 def executar_conferencia(usuario: str, localizadores: list[str]) -> str:
+    with _no_robo("conferencia"):
+        return _conferir_lote(usuario, localizadores)
+
+
+def _conferir_lote(usuario: str, localizadores: list[str]) -> str:
     problemas = validar_configuracao()
     if problemas:
         raise RuntimeError("Configuração do HITS: " + "; ".join(problemas))
     finais: dict[str, int] = {}
     registro = abrir_registro()
     try:
-        _mensagem("Abrindo o HITS…")
-        with abrir_hits() as sistema:
-            for indice, localizador in enumerate(localizadores, start=1):
-                if ESTADO["parar"]:
-                    _mensagem("Parado a pedido antes da próxima reserva.", "aviso")
-                    break
-                resultado, interrompida = _conferir_um(usuario, localizador, sistema, registro)
-                finais[resultado] = finais.get(resultado, 0) + 1
-                _atualizar(feitos=indice)
-                if interrompida:
-                    _mensagem("Conferência cancelada pelo painel do HITS.", "aviso")
-                    break
+        with _vez_no_hits():
+            _mensagem("Abrindo o HITS…")
+            with abrir_hits() as sistema:
+                for indice, localizador in enumerate(localizadores, start=1):
+                    if _parada_pedida():
+                        _mensagem("Parado a pedido antes da próxima reserva.", "aviso")
+                        break
+                    resultado, interrompida = _conferir_um(usuario, localizador, sistema, registro)
+                    finais[resultado] = finais.get(resultado, 0) + 1
+                    _atualizar(feitos=indice)
+                    if interrompida:
+                        _mensagem("Conferência cancelada pelo painel do HITS.", "aviso")
+                        break
     finally:
         registro.fechar()
     partes = ", ".join(f"{n} {ROTULOS_CONFERENCIA[r]}" for r, n in finais.items())

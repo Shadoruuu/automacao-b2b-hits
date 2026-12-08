@@ -165,8 +165,9 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
             campos.setdefault("diaria", []).append((diaria_inline.group(1).strip(), linha, indice))
 
         # O número após "Reserva" é preservado como candidato, sem presumir se
-        # o portal o utiliza como localizador ou número de confirmação.
-        numero_reserva = re.match(r"(?i)^\s*reserva\s*:\s*(\d{6,})\s+confirmada\b", linha)
+        # o portal o utiliza como localizador ou número de confirmação. O
+        # voucher de cancelamento traz "Reserva: N Cancelada" (2026-12-08).
+        numero_reserva = re.match(r"(?i)^\s*reserva\s*:\s*(\d{6,})\s+(?:confirmada|cancelada)\b", linha)
         if numero_reserva:
             campos.setdefault("numero_confirmacao", []).append((numero_reserva.group(1), linha, indice))
 

@@ -1,11 +1,13 @@
-"""Trabalhos automáticos do robô (pedido de 2026-12-07): leitura dos e-mails
-a cada 10 min e conferência a cada 1 h das reservas nunca conferidas.
+"""Trabalhos automáticos dos robôs (pedido de 2026-12-07): leitura dos
+e-mails a cada 10 min e conferência a cada 1 h das reservas nunca
+conferidas; cancelamento dos avisos do portal (2026-12-08), desligado por
+padrão.
 
-Só dispara quando o robô está livre; se estiver ocupado na hora, tenta de
-novo no próximo giro (a cada 30 s) e roda assim que liberar. Inserir no HITS
-continua sendo só pelo botão. Intervalos em minutos no .env:
-AUTOMACAO_COLETA_MIN (padrão 10) e AUTOMACAO_CONFERENCIA_MIN (padrão 60);
-0 desliga o respectivo trabalho.
+Cada trabalho só dispara quando o robô dele está livre; se estiver ocupado,
+tenta de novo no próximo giro (a cada 30 s). Inserir no HITS continua sendo
+só pelo botão. Intervalos em minutos no .env: AUTOMACAO_COLETA_MIN (padrão
+10), AUTOMACAO_CONFERENCIA_MIN (padrão 60) e AUTOMACAO_CANCELAMENTO_MIN
+(padrão 0); 0 desliga o respectivo trabalho.
 """
 from __future__ import annotations
 
@@ -34,21 +36,26 @@ class Agenda:
     inteiro; a leitura dos e-mails começa logo)."""
 
     def __init__(self, coleta_min: int | None = None, conferencia_min: int | None = None,
-                 agora: datetime | None = None) -> None:
+                 agora: datetime | None = None, cancelamento_min: int | None = None) -> None:
         agora = agora or datetime.now()
         coleta_min = _minutos("AUTOMACAO_COLETA_MIN", 10) if coleta_min is None else coleta_min
         conferencia_min = _minutos("AUTOMACAO_CONFERENCIA_MIN", 60) if conferencia_min is None else conferencia_min
+        cancelamento_min = (_minutos("AUTOMACAO_CANCELAMENTO_MIN", 0) if cancelamento_min is None
+                            else cancelamento_min)
         self._trava = threading.Lock()
         self.trabalhos = {
             "coleta": {"intervalo_min": coleta_min, "ultima": None, "resultado": None,
                        "proxima": agora + timedelta(minutes=1) if coleta_min else None},
             "conferencia": {"intervalo_min": conferencia_min, "ultima": None, "resultado": None,
                             "proxima": agora + timedelta(minutes=conferencia_min) if conferencia_min else None},
+            # Depois da leitura (que acha os e-mails de cancelamento).
+            "cancelamento": {"intervalo_min": cancelamento_min, "ultima": None, "resultado": None,
+                             "proxima": agora + timedelta(minutes=2) if cancelamento_min else None},
         }
 
     def giro(self, agora: datetime | None = None) -> list[str]:
-        """Dispara o primeiro trabalho vencido (o outro espera o próximo giro).
-        Devolve o que de fato disparou."""
+        """Dispara os trabalhos vencidos cujo robô está livre (cada robô é
+        independente). Devolve o que de fato disparou."""
         agora = agora or datetime.now()
         disparados = []
         for nome, t in self.trabalhos.items():
@@ -62,7 +69,6 @@ class Agenda:
                          proxima=agora + timedelta(minutes=t["intervalo_min"]))
             if resultado == "disparado":
                 disparados.append(nome)
-                break                         # um trabalho por giro: o robô roda um de cada vez
         return disparados
 
     @staticmethod
@@ -70,6 +76,11 @@ class Agenda:
         try:
             if nome == "coleta":
                 robo.iniciar_coleta(USUARIO, automatico=True)
+                return "disparado"
+            if nome == "cancelamento":
+                if not robo.pendentes_de_cancelamento():
+                    return "nada a cancelar"
+                robo.iniciar_cancelamento(USUARIO, None)
                 return "disparado"
             pendentes = robo.nunca_conferidas()
             if not pendentes:

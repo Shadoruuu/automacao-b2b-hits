@@ -161,3 +161,54 @@ def adaptar(voucher: dict, hoteis: list[dict] | None = None) -> ResultadoAdaptac
     if faltantes:
         bloqueios.append(f"Campos obrigatórios do HITS vazios: {', '.join(faltantes)}.")
     return ResultadoAdaptacao(reserva, list(dict.fromkeys(bloqueios)), avisos)
+
+
+# ------------------------------------------------------------ cancelamento
+@dataclass
+class PedidoCancelamento:
+    """E-mail do portal avisando que a reserva foi cancelada (2026-12-08).
+    O robô acha a reserva no HITS pelo Localizador do Canal e confere hotel
+    e check-in antes de cancelar."""
+    localizador: str
+    hotel: str
+    hotel_voucher: str
+    check_in: str           # dd/mm/aaaa
+    check_out: str
+    bloqueios: list[str] = field(default_factory=list)
+
+    @property
+    def pode_cancelar(self) -> bool:
+        return not self.bloqueios
+
+
+def e_cancelamento(voucher: dict) -> bool:
+    return (voucher.get("reserva") or {}).get("status_portal") == "CANCELADA"
+
+
+def adaptar_cancelamento(voucher: dict, hoteis: list[dict] | None = None) -> PedidoCancelamento:
+    """Só o que o cancelamento precisa: localizador, hotel e período. Sem
+    qualquer um deles, bloqueia: cancelar a reserva errada não tem volta."""
+    hoteis = config.HOTEIS_REDE if hoteis is None else hoteis
+    bloqueios: list[str] = []
+    if voucher.get("portal") != "B2B_RESERVAS":
+        bloqueios.append(f"Portal não suportado: {voucher.get('portal')!r}.")
+    if not e_cancelamento(voucher):
+        bloqueios.append("O e-mail não indica cancelamento.")
+    reserva_portal = voucher.get("reserva") or {}
+    localizador = str(reserva_portal.get("numero_confirmacao") or reserva_portal.get("localizador") or "").strip()
+    if not localizador:
+        bloqueios.append("Sem número da reserva no e-mail de cancelamento: não há como achá-la no HITS.")
+    hotel_lido = (voucher.get("hotel") or {}).get("nome") or ""
+    hotel = ""
+    if not hotel_lido:
+        bloqueios.append("Hotel não identificado no e-mail de cancelamento.")
+    else:
+        try:
+            hotel = resolver_hotel(hotel_lido, hoteis)
+        except ErroValidacao:
+            bloqueios.append(f"Hotel '{hotel_lido}' não está em hoteis_rede.yaml.")
+    periodo = voucher.get("periodo") or {}
+    check_in, check_out = _data_br(periodo.get("checkin")), _data_br(periodo.get("checkout"))
+    if not check_in:
+        bloqueios.append("Check-in não identificado: o robô confere a data antes de cancelar.")
+    return PedidoCancelamento(localizador, hotel, hotel_lido, check_in, check_out, list(dict.fromkeys(bloqueios)))

@@ -252,3 +252,25 @@ detalhe_apartamento:
   # o código lê inner_text() do card inteiro e extrai por regex. Achado ao
   # vivo em 2026-08-01 (voucher 680346, TRI HOTEL SMART CAXIAS).
   card: "[id^='cardRoomType']"
+
+cancelamento:
+  # Caminho confirmado ao vivo em 2026-12-03 (lista filtrada, reserva de teste
+  # no Xanxerê): ⋮ "Mais opções" da linha → "Cancelar" → modal → "Toda a
+  # reserva" → Motivo do cancelamento → confirmar. Aviso verde "Reserva de
+  # apartamento cancelada" e a linha passa a "Cancelada".
+  # CUIDADO: #cancelReservation (dentro da reserva aberta) só fecha a edição.
+  # O ⋮ tem o mesmo id em cada linha do voucher (uma por apartamento; depois
+  # de troca de quarto a antiga fica "Cancelada" e o menu dela não tem
+  # Cancelar, 2026-12-08): o robô clica no ⋮ da linha ativa (n-ésimo).
+  mais_opcoes: "#btn_more_{voucher}"
+  botao_cancelar: "#btn_cancel_{voucher}:visible"
+  modal: ".modal-cancel-reservation:visible"
+  toda_reserva: "#btn_optEntireReservation_cancelReservation"
+  # Motivo: lista estilizada, não <select> (mapeado ao vivo em 2026-12-08,
+  # voucher 763438). Abre no dropdown; cada opção é um <li> com o texto.
+  abrir_motivo: "#btn_dropdownReason_cancelReservation"
+  opcoes_motivo: "li[id^='btn_selectReason_'][id$='_cancelReservation']"
+  motivo_escolhido: "#btn_dropdownReason_cancelReservation label"
+  confirmar: "#btn_confirm_cancelReservation"
+  # Fecha a janela SEM cancelar.
+  fechar: "#btn_cancel_cancelReservation"

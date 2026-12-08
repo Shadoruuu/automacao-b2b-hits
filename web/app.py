@@ -1,8 +1,9 @@
 """Interface web da automação B2B.
 
 Login no mesmo modelo da aplicação de governança da TRI Hotéis (o primeiro
-acesso cria a conta ADMIN, que cadastra os operadores), tela de coleta que
-aciona o robô (ver robo.py) e log das operações feitas no HITS.
+acesso cria a conta ADMIN, que cadastra os operadores), uma tela para cada
+robô — inserção e conferência, só conferência, cancelamento (ver robo.py) —
+e log das operações feitas no HITS.
 """
 from __future__ import annotations
 
@@ -236,20 +237,26 @@ class PedidoInsercao(BaseModel):
 
 @app.get("/api/coleta")
 def estado_coleta(user=Depends(require_user)):
+    reservas, ultima = _fila("reserva")
+    for reserva in reservas:
+        reserva["categoria_diferente"] = robo.categoria_diferente(reserva["categoria"], reserva["categoria_alocada"])
+    return {"robo": robo.instantaneo("insercao"), "robos": robo.instantaneos(), "agenda": _estado_agenda(),
+            "reservas": reservas, "ultima_coleta": ultima,
+            "inseriveis": list(robo.INSERIVEIS), "inseriveis_em_lote": list(robo.INSERIVEIS_EM_LOTE)}
+
+
+def _fila(tipo: str) -> tuple[list[dict], dict | None]:
+    """Linhas da fila de um tipo ('reserva' ou 'cancelamento') e a última coleta."""
     with connect() as conn:
-        reservas = [dict(linha) for linha in conn.execute("""
+        linhas = [dict(linha) for linha in conn.execute("""
             SELECT entry_id, recebido_em, assunto, localizador, hotel, check_in, check_out, hospede,
                    composicao, categoria, categoria_alocada, valor, status, detalhe, voucher, atualizado_em
-            FROM fila ORDER BY recebido_em
-        """).fetchall()]
+            FROM fila WHERE tipo = ? ORDER BY recebido_em
+        """, (tipo,)).fetchall()]
         ultima = conn.execute(
             "SELECT criado_em, detalhe, usuario FROM log_operacoes WHERE tipo='coleta' ORDER BY id DESC LIMIT 1"
         ).fetchone()
-    for reserva in reservas:
-        reserva["categoria_diferente"] = robo.categoria_diferente(reserva["categoria"], reserva["categoria_alocada"])
-    return {"robo": robo.instantaneo(), "agenda": _estado_agenda(), "reservas": reservas,
-            "ultima_coleta": dict(ultima) if ultima else None,
-            "inseriveis": list(robo.INSERIVEIS), "inseriveis_em_lote": list(robo.INSERIVEIS_EM_LOTE)}
+    return linhas, dict(ultima) if ultima else None
 
 
 @app.post("/api/coleta/iniciar", status_code=202)
@@ -272,12 +279,43 @@ def iniciar_insercao(data: PedidoInsercao, user=Depends(require_user)):
     return {"ok": True, "quantidade": quantidade}
 
 
-@app.post("/api/coleta/parar")
-def parar(user=Depends(require_user)):
-    if not robo.instantaneo()["rodando"]:
-        raise HTTPException(409, "Nada em andamento.")
-    robo.pedir_parada()
+@app.get("/api/robos")
+def estado_robos(user=Depends(require_user)):
+    return {"robos": robo.instantaneos(), "agenda": _estado_agenda()}
+
+
+@app.post("/api/robos/{nome}/parar")
+def parar(nome: str, user=Depends(require_user)):
+    if nome not in robo.ROBOS:
+        raise HTTPException(404, "Robô desconhecido.")
+    if not robo.instantaneo(nome)["rodando"]:
+        raise HTTPException(409, "Nada em andamento neste robô.")
+    robo.pedir_parada(nome)
     return {"ok": True}
+
+
+# ------------------------------------------------------------- cancelamento
+class PedidoCancelamento(BaseModel):
+    entry_ids: list[str] | None = None   # None = todos os pendentes
+
+
+@app.get("/api/cancelamento")
+def estado_cancelamento(user=Depends(require_user)):
+    cancelamentos, ultima = _fila("cancelamento")
+    return {"robo": robo.instantaneo("cancelamento"), "robos": robo.instantaneos(), "agenda": _estado_agenda(),
+            "cancelamentos": cancelamentos, "ultima_coleta": ultima,
+            "cancelaveis": list(robo.CANCELAVEIS), "cancelaveis_em_lote": list(robo.CANCELAVEIS_EM_LOTE)}
+
+
+@app.post("/api/cancelamento/iniciar", status_code=202)
+def iniciar_cancelamento(data: PedidoCancelamento, user=Depends(require_user)):
+    try:
+        quantidade = robo.iniciar_cancelamento(user["display_name"], data.entry_ids)
+    except robo.RoboOcupado as erro:
+        raise HTTPException(409, str(erro))
+    except ValueError as erro:
+        raise HTTPException(400, str(erro))
+    return {"ok": True, "quantidade": quantidade}
 
 
 # ------------------------------------------------------------- log
@@ -323,7 +361,8 @@ def estado_conferencia(user=Depends(require_user)):
             ultima["campos"] = json.loads(ultima.pop("campos_json") or "null")
         reserva["ultima_conferencia"] = ultima
         reserva["conferivel"] = reserva["status"] in robo.CONFERIVEIS and reserva["tem_dados"]
-    return {"robo": robo.instantaneo(), "agenda": _estado_agenda(), "reservas": reservas}
+    return {"robo": robo.instantaneo("conferencia"), "robos": robo.instantaneos(), "agenda": _estado_agenda(),
+            "reservas": reservas}
 
 
 @app.post("/api/conferencia/iniciar", status_code=202)

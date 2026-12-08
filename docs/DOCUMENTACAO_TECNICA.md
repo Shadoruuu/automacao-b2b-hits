@@ -2,7 +2,7 @@
 
 Retrato do projeto *automacao-b2b* (Tri Hotéis) em 08/12/2026, na branch `robo-hits-insercao-b2b`. Este documento serve de base para migrar o código para um sistema maior.
 
-A aplicação lê os vouchers de reservas B2B que chegam por e-mail no Outlook, cria cada reserva no HITS PMS com um robô de navegador (Playwright) e depois confere o que ficou gravado. Tudo é operado por uma interface web interna (FastAPI) com login.
+A aplicação lê os vouchers de reservas B2B que chegam por e-mail no Outlook, cria cada reserva no HITS PMS com um robô de navegador (Playwright), confere o que ficou gravado e cancela no HITS as reservas que o portal avisa por e-mail que foram canceladas. Tudo é operado por uma interface web interna (FastAPI) com login, onde há três robôs independentes: inserção e conferência, só conferência, e cancelamento.
 
 **Índice**
 1. [Visão geral e arquitetura](#1-visão-geral-e-arquitetura)
@@ -34,7 +34,7 @@ A aplicação lê os vouchers de reservas B2B que chegam por e-mail no Outlook, 
 | PDF | `pypdf` |
 | HTTP (portal do voucher) | `requests`, sem cookies nem sessão |
 | Persistência | Dois SQLite: `automacao.db` (web) e `data/registro_hits.sqlite` (robô) |
-| Testes | pytest (211 testes, todos com HITS e Outlook falsos), pyflakes, httpx |
+| Testes | pytest (234 testes, todos com HITS e Outlook falsos), pyflakes, httpx |
 
 ### Diagrama
 
@@ -43,10 +43,11 @@ A aplicação lê os vouchers de reservas B2B que chegam por e-mail no Outlook, 
  navegador  ──HTTP──▶ app.py: login, /api/coleta, /api/conferencia, /api/log          │
  (operador)         │    │                                                            │
                     │    ▼                                                            │
-                    │ robo.py: 1 trabalho por vez (ThreadPoolExecutor max_workers=1)  │
-                    │    ▲  ESTADO (progresso em memória) → tela consulta a cada 1,5 s│
-                    │ agenda.py: giro de 30 s → coleta a cada 10 min,                 │
-                    │            conferência a cada 60 min                            │
+                    │ robo.py: ROBOS = leitura + inserção + conferência + cancelamento│
+                    │   cada um: 1 thread, estado e botão de parar próprios;          │
+                    │   no HITS se revezam (_vez_no_hits); tela consulta a cada 1,5 s │
+                    │ agenda.py: giro de 30 s → coleta a cada 10 min, conferência a   │
+                    │            cada 60 min, cancelamento (desligado por padrão)     │
                     │ banco.py: automacao.db (users, sessions, fila, conferencias,    │
                     │           log_operacoes)                                        │
                     └────┬──────────────────────────┬──────────────────────────────────┘
@@ -68,7 +69,8 @@ A aplicação lê os vouchers de reservas B2B que chegam por e-mail no Outlook, 
 - **Nunca recria.** O voucher do HITS é gravado no registro local assim que a reserva existe. Uma nova execução do mesmo localizador só retoma a correção ou a conferência.
 - **Resultado incerto não se repete.** Depois do clique que confirma a criação, uma falha vira status `incerta`, e só uma pessoa decide o que fazer.
 - **Ler é automático, gravar é sob comando.** A coleta e a conferência rodam sozinhas. A inserção no HITS só acontece quando alguém aperta o botão.
-- **Um trabalho por vez.** Outlook COM e Playwright síncrono precisam ficar na mesma thread em que foram abertos, e o HITS é uma sessão única de navegador.
+- **Robôs independentes, um navegador por vez.** Cada robô roda na sua própria thread (Outlook COM e Playwright síncrono precisam ficar na thread em que foram abertos), com estado e fila próprios. Como todos usam a mesma conta do HITS, eles se revezam no navegador: duas sessões simultâneas nunca foram testadas. `AUTOMACAO_ROBOS_EM_PARALELO=true` desliga o revezamento.
+- **Cancelar só com certeza.** O robô só cancela quando acha uma única reserva ativa com o localizador do e-mail, no mesmo hotel, com o mesmo check-in e status Confirmada.
 
 ---
 
@@ -81,10 +83,10 @@ Situação: **núcleo** = usado em produção; **apoio** = usado só pela linha 
 | Arquivo | Situação | Responsabilidade |
 |---|---|---|
 | `app.py` | núcleo | App FastAPI: autenticação (PBKDF2 + cookie de sessão), endpoints, tarefas de fundo (limpeza diária, agenda) |
-| `robo.py` | núcleo | Disparo e execução da coleta, da inserção e da conferência; estado de progresso; gravação em `fila`, `conferencias` e `log_operacoes` |
+| `robo.py` | núcleo | Classe `Robo` e `ROBOS` (leitura, inserção, conferência, cancelamento): disparo, execução, estado de progresso e parada de cada robô; revezamento no HITS; gravação em `fila`, `conferencias` e `log_operacoes` |
 | `agenda.py` | núcleo | Trabalhos automáticos (coleta e conferência) com intervalos do `.env` |
 | `banco.py` | núcleo | Conexão SQLite, criação e migração do esquema, `registrar_log` |
-| `static/index.html`, `app.js`, `style.css`, `base.css` | núcleo | Tela: abas Coleta, Conferência, Log e Equipe; visual da TRI Central de Automações |
+| `static/index.html`, `app.js`, `style.css`, `base.css` | núcleo | Tela: faixa dos três robôs; abas Inserção, Conferência, Cancelamento, Log e Equipe; visual da TRI Central de Automações |
 
 ### `integrations/outlook/`: leitura dos e-mails
 
@@ -153,9 +155,11 @@ Situação: **núcleo** = usado em produção; **apoio** = usado só pela linha 
 Disparo: botão "Coletar e-mails não lidos" ou a agenda, a cada 10 min.
 Código: `robo.executar_coleta`.
 
+Roda no robô `leitura`, um trabalho à parte que alimenta o robô de inserção e o de cancelamento.
+
 1. Abre o Outlook e lista os **não lidos** da pasta configurada (até 20, `exigir_unico=False`).
-2. Para cada e-mail: `selecao.extrair_voucher_da_mensagem` → `adaptador_b2b.adaptar` → `insercao_b2b.resumo_simulacao`.
-3. Decide o status da linha:
+2. Para cada e-mail: `selecao.extrair_voucher_da_mensagem`. Se o voucher indica cancelamento (`adaptador_b2b.e_cancelamento`), a linha entra na `fila` com `tipo='cancelamento'` (ver 3.5). Senão: `adaptador_b2b.adaptar` → `insercao_b2b.resumo_simulacao`, com `tipo='reserva'`.
+3. Decide o status da linha de reserva:
    - o localizador já está no registro do robô (com status diferente de `bloqueada`): mostra onde o robô parou (`concluida`, `conferir`…);
    - o adaptador bloqueou: `bloqueada`, com os motivos;
    - pode gravar: `pendente`, com os avisos;
@@ -215,9 +219,30 @@ Código: `robo.executar_conferencia` → `_conferir_um` → `SistemaReservas.con
 
 - Coleta: a primeira roda 1 min depois de o servidor subir, depois a cada `AUTOMACAO_COLETA_MIN` (padrão 10).
 - Conferência: a primeira roda depois de um intervalo inteiro, depois a cada `AUTOMACAO_CONFERENCIA_MIN` (padrão 60).
-- No máximo um disparo por giro. Se o robô estiver ocupado (`RoboOcupado`), tenta no próximo giro sem perder a vez.
+- Cancelamento: desligado por padrão (`AUTOMACAO_CANCELAMENTO_MIN=0`). Ligado, a primeira roda 2 min depois de o servidor subir e só abre o HITS se houver aviso pendente (`robo.pendentes_de_cancelamento`).
+- Cada trabalho só olha o próprio robô: vários podem disparar no mesmo giro. Se o robô dele estiver ocupado (`RoboOcupado`), tenta no próximo giro sem perder a vez.
 - O usuário registrado no log é `"Automático"`. Valor `0` desliga o trabalho.
-- O estado da agenda (`ultima`, `proxima`, `resultado`) vai junto nas respostas de `/api/coleta` e `/api/conferencia`.
+- O estado da agenda (`ultima`, `proxima`, `resultado`) vai junto nas respostas de `/api/coleta`, `/api/conferencia`, `/api/cancelamento` e `/api/robos`.
+
+### 3.5 Cancelamento (grava no HITS)
+
+Disparo: aba Cancelamento ("Cancelar pendentes no HITS" ou o botão da linha) ou a agenda, se ligada.
+Código: `robo.executar_cancelamento` → `_cancelar_da_fila` → `_cancelar_um` → `insercao_b2b.cancelar` → `SistemaReservas.cancelar_reserva`.
+
+1. **E-mail**: o portal manda "Cancelamento da Reserva: <localizador> …"; o PDF anexo traz "Reserva: <localizador> Cancelada". O extrator marca `reserva.status_portal = "CANCELADA"` e lê o número.
+2. **Pedido**: `adaptador_b2b.adaptar_cancelamento` → `PedidoCancelamento(localizador, hotel, hotel_voucher, check_in, check_out, bloqueios)`. Bloqueia sem localizador, sem hotel da rede ou sem check-in.
+3. **Releitura**: o robô relê o e-mail antes de agir. Se ele não indicar mais cancelamento, nada é feito.
+4. **No HITS** (`cancelar_reserva`):
+   - login → hotel → lista → pesquisa pelo Localizador do Canal (a mesma da duplicidade);
+   - nenhuma reserva ativa → `nao_encontrada` (já cancelada ou nunca lançada); mais de uma → `ErroValidacao`, nada é feito;
+   - filtra a lista pelo voucher (todos os status) e lê as linhas. Todas Canceladas → `ja_cancelada`;
+   - `regras.conferir_antes_de_cancelar`: o check-in da linha precisa ser o do e-mail e o status precisa ser Confirmada; qualquer diferença → `ErroValidacao`;
+   - ⋮ **da linha ativa** (o voucher tem uma linha por apartamento, com o mesmo id) → Cancelar → "Toda a reserva" → motivo `HITS_MOTIVO_CANCELAMENTO` (padrão "CANCELOU A RESERVA"; confere o motivo escolhido antes de confirmar) → confirmar;
+   - relê a lista até todas as linhas estarem Canceladas. Depois do clique de confirmação, uma falha vira `incerta`.
+5. **Registro**: o localizador fica `cancelada` no registro do robô (está em `NAO_TOCAR`): nunca é inserido de novo, mesmo que um e-mail antigo de confirmação ainda esteja na pasta. Uma falha antes da confirmação não cria nem muda entrada no registro.
+6. **Tela, log e e-mail**: a linha da fila vai para `cancelada`; o log ganha um registro `cancelamento`; o e-mail é marcado como lido.
+
+O robô de inserção não cancela: se um aviso de cancelamento chegar até ele, a linha passa para `tipo='cancelamento'` e fica com o robô de cancelamento.
 
 ---
 
@@ -294,10 +319,20 @@ Campos: `observacao`, `anexo_pdf`, `promotor`, `arrumacao`, `check_in`, `check_o
 | `duplicada` | o HITS já tinha o localizador | não toca |
 | `bloqueada` | dúvida no voucher; nada gravado | tenta de novo se o voucher mudar |
 | `erro` | falhou antes de criar | pode tentar de novo |
+| `cancelada` | o portal avisou o cancelamento e o robô cancelou no HITS (ou não havia reserva ativa) | não toca: nunca é inserida de novo |
 
-### 4.6 Status da `fila` (tela de coleta)
+### 4.6 Status da `fila`
 
-Além dos estados do registro: `pendente`, `nao_reconhecido`, `aguardando` (na fila do lote) e `inserindo`. Se o trabalho parar no meio, `aguardando` e `inserindo` voltam para `pendente` (`robo._executar`, bloco `finally`).
+`fila.tipo` separa as linhas de cada robô: `reserva` (aba Inserção) ou `cancelamento` (aba Cancelamento).
+
+- Reserva: além dos estados do registro, `pendente`, `nao_reconhecido`, `aguardando` (na fila do lote) e `inserindo`.
+- Cancelamento: `cancelamento` (pendente), `cancelando`, `cancelada`, `bloqueada`, `erro`, `incerta`, `nao_reconhecido`.
+
+Se um trabalho parar no meio, `Robo.liberar_fila` devolve as linhas presas: `aguardando`/`inserindo` → `pendente`, `cancelando` → `cancelamento`.
+
+### 4.6.1 Estado de cada robô
+
+`robo.ROBOS[nome].instantaneo()`: `nome, titulo, rodando, tipo, usuario, iniciado_em, concluido_em, total, feitos, atual, etapa, intervencao, parar, resultado, erro, mensagens[60]`. `etapa = "aguardando_hits"` enquanto o robô espera a vez no HITS. As mensagens de log de cada robô são filtradas pela thread dele (`_CapturaLog`).
 
 ### 4.7 Exceções de domínio (`integrations/hits/erros.py`)
 
@@ -358,7 +393,14 @@ Na ordem: valor da diária (com retirada da taxa de estacionamento) → observa�
 - A observação é lida com até 10 tentativas, a cada 500 ms (os cartões carregam depois do cabeçalho).
 - Sem PDF guardado (reservas inseridas antes de 07/12/2026), a falta do anexo é divergência.
 
-### 5.6 Duplicidade
+### 5.6 Cancelamento
+
+- Só cancela uma reserva ativa achada pelo Localizador do Canal, no hotel do e-mail, com o mesmo check-in e status Confirmada (ver 3.5).
+- Cancela "Toda a reserva", nunca um apartamento só.
+- Motivo padrão "CANCELOU A RESERVA" (`HITS_MOTIVO_CANCELAMENTO`). Se o motivo não estiver na lista do HITS, fecha a janela sem cancelar.
+- Cancelamento não volta: por padrão só roda pelo botão.
+
+### 5.7 Duplicidade
 
 Antes de criar, o robô pesquisa o Localizador do Canal na lista do HITS (todos os status). Se achar qualquer voucher, não cria (`ErroDuplicado`). Mais de 5 vouchers para um localizador indica que o filtro da lista não foi aplicado: o robô repete a pesquisa (`ErroTemporario`) e nunca declara duplicidade nem cria nessa situação. Exceção, só pela linha de comando: `--refazer-sobre-cancelada VOUCHER`, quando todos os vouchers achados estão Cancelados e foram autorizados um a um.
 
@@ -404,7 +446,10 @@ O navegador do robô bloqueia `userguiding.com` e `movidesk.com` e esconde os ho
 python -m integrations.hits.insercao_b2b --simular --arquivo voucher.pdf
 python -m integrations.hits.insercao_b2b --verificar-duplicidade --nao-lido
 python -m integrations.hits.insercao_b2b --criar --confirmo-escrita --id-email <EntryID>
+python -m integrations.hits.insercao_b2b --cancelar --confirmo-escrita --nao-lido [--motivo "CANCELOU A RESERVA"] [--manter-nao-lido]
 ```
+
+Com um e-mail de cancelamento, `--simular` (e também `--criar`) só mostra o pedido de cancelamento: cancelar exige `--cancelar --confirmo-escrita`.
 
 Códigos de saída: 0 ok, 3 bloqueada, 4 erro.
 
@@ -427,19 +472,22 @@ Códigos de saída: 0 ok, 3 bloqueada, 4 erro.
 | `POST /api/auth/setup` | público, uma vez | Cria o ADMIN |
 | `POST /api/auth/login` / `logout` | público | Sessão |
 | `GET/POST /api/admin/users`, `DELETE /api/admin/users/{u}` | admin | Equipe (só exclui operador) |
-| `GET /api/coleta` | usuário | `{robo, agenda, reservas (fila), ultima_coleta, inseriveis, inseriveis_em_lote}` |
-| `POST /api/coleta/iniciar` | usuário | Dispara a coleta (202; 409 se ocupado) |
+| `GET /api/robos` | usuário | `{robos: {leitura, insercao, conferencia, cancelamento}, agenda}` |
+| `POST /api/robos/{nome}/parar` | usuário | Para o robô depois do item atual (404 nome desconhecido; 409 parado) |
+| `GET /api/coleta` | usuário | Robô de inserção: `{robo, robos, agenda, reservas (fila tipo reserva), ultima_coleta, inseriveis, inseriveis_em_lote}` |
+| `POST /api/coleta/iniciar` | usuário | Dispara a leitura dos e-mails (202; 409 se já lendo) |
 | `POST /api/coleta/inserir` | usuário | `{entry_ids: [...] \| null}`; null = todas as pendentes (202; 400 se vazio; 409 se ocupado) |
-| `POST /api/coleta/parar` | usuário | Para depois da reserva atual |
+| `GET /api/cancelamento` | usuário | Robô de cancelamento: `{robo, robos, agenda, cancelamentos (fila tipo cancelamento), ultima_coleta, cancelaveis, cancelaveis_em_lote}` |
+| `POST /api/cancelamento/iniciar` | usuário | `{entry_ids: [...] \| null}`; null = todos os pendentes (202; 400 se vazio; 409 se ocupado) |
 | `GET /api/log` | usuário | `?tipo=&busca=&limite=` (até 1.000) → `{registros, totais}` |
 | `GET /api/conferencia` | usuário | Reservas do registro + última conferência de cada uma + `conferivel` |
 | `POST /api/conferencia/iniciar` | usuário | `{localizadores: [...] \| null}` |
 
-`robo` em cada resposta é o instantâneo do `ESTADO`: `rodando, tipo, usuario, iniciado_em, concluido_em, total, feitos, atual, etapa, intervencao, parar, resultado, erro, mensagens[60]`.
+`robo` em cada resposta é o instantâneo do robô da aba (ver 4.6.1); `robos` traz os quatro.
 
 ### 7.3 Tela (`web/static/`)
 
-Página única. As abas são `Coleta`, `Conferência`, `Log` e `Equipe` (esta só para o ADMIN). A tela consulta `/api/coleta` ou `/api/conferencia` enquanto a aba está aberta: a cada 1,5 s com o robô rodando, a cada 10 s parado. O painel de progresso mostra as etapas `leitura → criação → correção → conferência` e as últimas mensagens do robô. Tema claro e escuro (salvo no `localStorage`), fonte Montserrat local e a marca TRI em `static/marca/`.
+Página única. No topo, uma faixa com os três robôs mostra a situação de cada um (livre, trabalhando, esperando a vez no HITS, pausado, parou com erro) e leva à aba dele. As abas são `Inserção`, `Conferência`, `Cancelamento`, `Log` e `Equipe` (esta só para o ADMIN). A tela consulta a rota da aba aberta: a cada 1,5 s com algum robô rodando, a cada 10 s com todos parados. O botão de parar do painel para o robô da aba. O painel de progresso mostra as etapas `leitura → criação → correção → conferência` e as últimas mensagens do robô. Tema claro e escuro (salvo no `localStorage`), fonte Montserrat local e a marca TRI em `static/marca/`.
 
 ---
 
@@ -451,7 +499,7 @@ Página única. As abas são `Coleta`, `Conferência`, `Log` e `Equipe` (esta s�
 |---|---|---|
 | `users` | `username` (NOCASE) | `display_name`, `role` (`admin`/`operador`), `password_hash`, `created_at` |
 | `sessions` | `token_hash` | `username` (FK, cascade), `expires_at` |
-| `fila` | `entry_id` (EntryID do Outlook) | Uma linha por e-mail não lido da última coleta: localizador, hotel, datas, hóspede (mascarado), composição, categoria e categoria alocada, valor, status, detalhe, voucher |
+| `fila` | `entry_id` (EntryID do Outlook) | Uma linha por e-mail não lido da última coleta, com `tipo` (`reserva` ou `cancelamento`): localizador, hotel, datas, hóspede (mascarado), composição, categoria e categoria alocada, valor, status, detalhe, voucher |
 | `conferencias` | `id` | Histórico: localizador, voucher, hotel, `conferido_em`, `resultado` (`ok`/`corrigido`/`divergente`/`erro`), `campos_json`, detalhe, usuário |
 | `log_operacoes` | `id` | `criado_em`, `tipo` (`coleta`, `insercao`, `alteracao`, `cancelamento`, `conferencia`, `ocorrencia`), localizador, voucher, hotel, detalhe, usuário |
 
@@ -494,6 +542,9 @@ Tudo no `.env` da raiz (modelo em `.env.example`).
 | `HITS_PROMOTOR` | `PILOTO TESTE` | Promotor posto em toda reserva (vazio desliga) |
 | `OUTLOOK_MAILBOX_NAME`, `OUTLOOK_FOLDER_NAME`, `OUTLOOK_FOLDER_PARENT` | `Caixa centralizadora`, `B2B`, `Inbox` | Caixa e pasta lidas |
 | `AUTOMACAO_COLETA_MIN`, `AUTOMACAO_CONFERENCIA_MIN` | `10`, `60` | Agenda (0 desliga) |
+| `AUTOMACAO_CANCELAMENTO_MIN` | `0` | Cancelamento automático dos avisos (0 = só pelo botão) |
+| `HITS_MOTIVO_CANCELAMENTO` | `CANCELOU A RESERVA` | Motivo escolhido no HITS ao cancelar |
+| `AUTOMACAO_ROBOS_EM_PARALELO` | `false` | `true` deixa os robôs usarem o HITS ao mesmo tempo (não testado) |
 | `AUTOMACAO_WEB_DB` | `./automacao.db` | Banco da interface |
 
 Constantes que hoje estão no código e podem virar configuração: `PORTAL_HOST` (`portal.b2breservas.com.br`), `email_limit = 20`, `SESSION_HOURS = 8`, `GIRO_S = 30`, `MAX_CATEGORIAS_SEM_QUARTO = 6`, `IDADE_SEM_CAMA = 5`, `ORDEM_UPGRADE`.
@@ -530,7 +581,7 @@ Rode o servidor numa janela própria (`iniciar-servidor.bat`): se ele subir dent
 ### Testes
 
 ```powershell
-.venv\Scripts\python.exe -m pytest           # 211 testes, cerca de 1 min
+.venv\Scripts\python.exe -m pytest           # 234 testes, cerca de 1 min
 .venv\Scripts\python.exe -m pyflakes integrations web tests
 ```
 
@@ -554,10 +605,10 @@ Os testes trocam `robo.abrir_outlook`, `abrir_hits`, `abrir_registro` e `extrair
 - **Só Luxo e Standard vendidos**: outras categorias vendidas são bloqueadas para escolha manual.
 - **Edição pós-criação limitada**: datas, hóspedes e categoria não têm fluxo de edição mapeado. Divergência nesses campos vira "Conferir no HITS".
 - **Voltar para a categoria vendida** quando abrir vaga ("Atualizar/realizar upgrade → Alterar categoria"): ainda não mapeado; depende de uma reserva de teste e de autorização para gravar.
-- **Cancelamento**: o tipo `cancelamento` existe no log, mas o robô não cancela reservas.
+- **Cancelamento parcial**: o robô cancela a reserva inteira; cancelar só um apartamento não está mapeado.
 - **Integração pela API do HITS**: adiada. `api.py` está pronto para leitura, mas nada o usa.
 - **Dependência do Windows**: Outlook COM obriga o servidor a rodar em Windows, com o Outlook aberto e um usuário logado.
-- **Robô único**: um trabalho por vez, num único navegador. Não escala horizontalmente.
+- **Um navegador por vez**: os três robôs são independentes, mas se revezam no HITS. Duas sessões simultâneas na mesma conta não foram testadas.
 - **Sem HTTPS** e sem trilha de quem viu o quê; o log só registra as ações.
 - Mais itens em aberto em `docs/HITS/pendencias.md`.
 
@@ -576,7 +627,7 @@ Os testes trocam `robo.abrir_outlook`, `abrir_hits`, `abrir_registro` e `extrair
 | `adaptador_b2b.py`, `reserva.py` | `config.HOTEIS_REDE`, `config.CAMPOS` | Levar; o cadastro de hotéis pode vir do banco do sistema maior |
 | `integrations/vouchers/` | nenhum externo | Levar; é a parte mais fácil de virar um serviço isolado |
 | `integrations/outlook/` | Windows + COM | Avaliar a troca por Microsoft Graph (o contrato a manter é `MensagemEmail` + `listar_emails`, `obter_mensagem`, `ler_anexos_pdf_da_mensagem`, `marcar_como_lido`) |
-| `web/robo.py` | `ESTADO` em memória + thread única | Reescrever como fila de trabalhos (worker) do sistema maior, mantendo "um navegador por worker" |
+| `web/robo.py` | `ROBOS` em memória, uma thread por robô, trava `_HITS` | Reescrever como filas de trabalho (workers) do sistema maior, um por robô, mantendo "um navegador por vez na mesma conta" até testar sessões simultâneas |
 | `web/agenda.py` | loop asyncio | Trocar pelo agendador do sistema maior |
 | `web/app.py` (auth) | próprio | Trocar pelo login do sistema maior |
 | `web/static/` | API desta app | Reaproveitar o layout; ligar nos endpoints novos |
@@ -597,7 +648,7 @@ Os testes trocam `robo.abrir_outlook`, `abrir_hits`, `abrir_registro` e `extrair
 
 ### 13.4 Checklist de migração
 
-- [ ] Rodar os 211 testes no novo repositório antes de mexer em qualquer coisa.
+- [ ] Rodar os 234 testes no novo repositório antes de mexer em qualquer coisa.
 - [ ] Manter o bloqueio por dúvida, a checagem de duplicidade antes de criar e o status `incerta` sem retry.
 - [ ] Garantir que exista **um só worker com navegador por conta do HITS** (duas sessões simultâneas na mesma conta não foram testadas).
 - [ ] Levar a tabela `reservas` do registro antes de ligar a inserção no ambiente novo.

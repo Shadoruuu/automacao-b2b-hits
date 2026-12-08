@@ -13,6 +13,8 @@ correção. Estados:
   duplicada          o HITS já tinha o localizador
   bloqueada          o voucher tinha dúvida; nada foi gravado
   erro               falhou antes de criar; pode tentar de novo
+  cancelada          o portal avisou o cancelamento e o robô cancelou no HITS
+                     (ou não havia reserva ativa); nunca é inserida de novo
 """
 from __future__ import annotations
 
@@ -25,7 +27,7 @@ from . import config
 
 RETOMAR_CORRECAO = ("criada", "correcao_pendente")
 RETOMAR_CONFERENCIA = ("conferir",)
-NAO_TOCAR = ("concluida", "incerta", "duplicada")
+NAO_TOCAR = ("concluida", "incerta", "duplicada", "cancelada")
 
 
 class Registro:

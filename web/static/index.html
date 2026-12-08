@@ -11,8 +11,8 @@
   <script>
     (function(){var t=localStorage.getItem("tema")||(matchMedia("(prefers-color-scheme: dark)").matches?"escuro":"claro");document.documentElement.setAttribute("data-tema",t);})();
   </script>
-  <link rel="stylesheet" href="/static/base.css?v=8">
-  <link rel="stylesheet" href="/static/style.css?v=8">
+  <link rel="stylesheet" href="/static/base.css?v=9">
+  <link rel="stylesheet" href="/static/style.css?v=9">
 </head>
 <body>
 <section id="authScreen" class="tela-login">
@@ -56,8 +56,9 @@
     <nav class="nav-lateral" id="menu-principal">
       <details class="grupo-menu" open data-ativo>
         <summary>Reservas B2B</summary>
-        <a href="#coleta" class="tab" data-tab="coleta" onclick="showTab('coleta');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span>Coleta</span></a>
+        <a href="#coleta" class="tab" data-tab="coleta" onclick="showTab('coleta');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span>Inser&ccedil;&atilde;o</span></a>
         <a href="#conferencia" class="tab" data-tab="conferencia" onclick="showTab('conferencia');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4.5H6.5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-14a1 1 0 0 0-1-1H15"/><rect x="9" y="3" width="6" height="3" rx="1"/><path d="m9 13 2 2 4-4.5"/></svg><span>Confer&ecirc;ncia</span></a>
+        <a href="#cancelamento" class="tab" data-tab="cancelamento" onclick="showTab('cancelamento');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/></svg><span>Cancelamento</span></a>
         <a href="#log" class="tab" data-tab="log" onclick="showTab('log');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Log</span></a>
       </details>
       <details class="grupo-menu" open data-admin-only>
@@ -77,17 +78,21 @@
   <div class="area-principal">
     <main class="conteudo-pagina">
       <nav class="subnav" aria-label="Telas">
-        <a href="#coleta" class="tab" data-tab="coleta" onclick="showTab('coleta');return false;">Coleta</a>
+        <a href="#coleta" class="tab" data-tab="coleta" onclick="showTab('coleta');return false;">Inser&ccedil;&atilde;o</a>
         <a href="#conferencia" class="tab" data-tab="conferencia" onclick="showTab('conferencia');return false;">Confer&ecirc;ncia</a>
+        <a href="#cancelamento" class="tab" data-tab="cancelamento" onclick="showTab('cancelamento');return false;">Cancelamento</a>
         <a href="#log" class="tab" data-tab="log" onclick="showTab('log');return false;">Log</a>
         <a href="#users" class="tab" data-tab="users" data-admin-only onclick="showTab('users');return false;">Equipe</a>
       </nav>
 
+      <!-- Os três robôs, independentes: cada um com o seu trabalho e o seu botão de parar. -->
+      <div id="robosStatus" class="robos-status" aria-live="polite"></div>
+
       <section id="coleta" class="panel" aria-labelledby="coletaTitulo">
         <div class="cabecalho-pagina">
           <div>
-            <h1 id="coletaTitulo">Coleta de reservas</h1>
-            <p class="resumo">L&ecirc; os e-mails n&atilde;o lidos da pasta B2B, extrai cada voucher e insere no HITS. <span id="ultimaColeta">Nenhuma coleta feita ainda.</span></p>
+            <h1 id="coletaTitulo">Rob&ocirc; de inser&ccedil;&atilde;o e confer&ecirc;ncia</h1>
+            <p class="resumo">L&ecirc; os e-mails n&atilde;o lidos da pasta B2B, extrai cada voucher, insere a reserva no HITS e confere o que ficou gravado. Os avisos de cancelamento v&atilde;o para o rob&ocirc; de cancelamento. <span id="ultimaColeta">Nenhuma coleta feita ainda.</span></p>
             <p id="agendaColeta" class="agenda-linha"></p>
           </div>
           <div class="acoes-cabecalho">
@@ -114,7 +119,7 @@
       <section id="conferencia" class="panel hidden" aria-labelledby="conferenciaTitulo">
         <div class="cabecalho-pagina">
           <div>
-            <h1 id="conferenciaTitulo">Confer&ecirc;ncia das reservas inseridas</h1>
+            <h1 id="conferenciaTitulo">Rob&ocirc; de confer&ecirc;ncia</h1>
             <p class="resumo">Reabre no HITS as reservas que o rob&ocirc; inseriu e compara com o voucher: check-in, check-out, status, h&oacute;spedes, valor, observa&ccedil;&atilde;o, promotor e se o voucher est&aacute; anexado.</p>
             <p id="agendaConferencia" class="agenda-linha"></p>
           </div>
@@ -148,6 +153,33 @@
           <table class="tabela-movel tabela-texto tabela-reservas tabela-conferencia">
             <thead><tr><th class="col-check"><input id="conferenciaTodas" type="checkbox" aria-label="Selecionar todas as reservas confer&iacute;veis"></th><th>Localizador</th><th>Hotel</th><th>Situa&ccedil;&atilde;o no rob&ocirc;</th><th>&Uacute;ltima confer&ecirc;ncia</th><th></th></tr></thead>
             <tbody id="conferenciaCorpo"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="cancelamento" class="panel hidden" aria-labelledby="cancelamentoTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="cancelamentoTitulo">Rob&ocirc; de cancelamento</h1>
+            <p class="resumo">Quando o portal avisa por e-mail que uma reserva foi cancelada, o rob&ocirc; acha a reserva no HITS pelo localizador, confere hotel, check-in e status e cancela a reserva toda. <span id="ultimaColetaCancelamento"></span></p>
+            <p id="agendaCancelamento" class="agenda-linha"></p>
+          </div>
+          <div class="acoes-cabecalho">
+            <button id="btnColetarCancelamento" class="btn-secundario" type="button" onclick="coletar()">&#8635; Coletar e-mails n&atilde;o lidos</button>
+            <button id="btnCancelarTodos" type="button" onclick="cancelarNoHits(null)">Cancelar pendentes no HITS</button>
+          </div>
+        </div>
+        <div class="cartoes">
+          <div class="cartao parcial"><div class="rotulo">Pendentes</div><div class="valor" id="qtdCancelPendentes">&mdash;</div></div>
+          <div class="cartao falha"><div class="rotulo">Bloqueados ou com erro</div><div class="valor" id="qtdCancelProblemas">&mdash;</div></div>
+          <div class="cartao ok"><div class="rotulo">Cancelados no HITS</div><div class="valor" id="qtdCancelFeitos">&mdash;</div></div>
+        </div>
+        <div class="progresso-slot"></div>
+        <h2 class="titulo-tabela">Avisos de cancelamento dos e-mails n&atilde;o lidos</h2>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-reservas">
+            <thead><tr><th>Recebido</th><th>Localizador</th><th>Hotel</th><th>Per&iacute;odo</th><th>Situa&ccedil;&atilde;o</th><th></th></tr></thead>
+            <tbody id="cancelamentoCorpo"><tr><td colspan="6" class="vazio">Nenhum aviso de cancelamento nos e-mails n&atilde;o lidos.</td></tr></tbody>
           </table>
         </div>
       </section>
@@ -201,7 +233,7 @@
         <div id="userList" class="lista-usuarios"></div>
       </section>
 
-      <!-- Painel do robô: o JS move para dentro da tela aberta (Coleta ou Conferência). -->
+      <!-- Painel do robô: o JS move para dentro da tela aberta e mostra o robô dela. -->
       <div id="progresso" class="secao progresso hidden" aria-live="polite">
         <div class="progresso-topo">
           <div><h2 id="progressoTitulo"></h2><p id="progressoAtual" class="peq"></p></div>
@@ -222,6 +254,6 @@
     </main>
   </div>
 </div>
-<script src="/static/app.js?v=8"></script>
+<script src="/static/app.js?v=9"></script>
 </body>
 </html>

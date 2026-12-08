@@ -48,6 +48,7 @@ def init_db() -> None:
         -- Uma linha por e-mail não lido encontrado na última coleta.
         CREATE TABLE IF NOT EXISTS fila (
             entry_id TEXT PRIMARY KEY,
+            tipo TEXT NOT NULL DEFAULT 'reserva',   -- 'reserva' ou 'cancelamento' (aviso do portal)
             recebido_em TEXT,
             assunto TEXT,
             localizador TEXT,
@@ -84,6 +85,8 @@ def init_db() -> None:
         for coluna in ("categoria", "categoria_alocada"):   # filas criadas antes de 2026-12-07
             if coluna not in existentes:
                 conn.execute(f"ALTER TABLE fila ADD COLUMN {coluna} TEXT")
+        if "tipo" not in existentes:   # filas criadas antes de 2026-12-08
+            conn.execute("ALTER TABLE fila ADD COLUMN tipo TEXT NOT NULL DEFAULT 'reserva'")
         conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now(),))
 
 

@@ -88,6 +88,8 @@ PASTA_VOUCHERS = PASTA_DADOS / "vouchers"
 # Promotor de Vendas que o robô põe em toda reserva que insere (pedido de
 # 2026-12-07); vazio desliga.
 PROMOTOR = _env("HITS_PROMOTOR", padrao="PILOTO TESTE").strip()
+# Motivo escolhido no HITS ao cancelar pelo e-mail de cancelamento do portal.
+MOTIVO_CANCELAMENTO = _env("HITS_MOTIVO_CANCELAMENTO", padrao="CANCELOU A RESERVA").strip()
 
 # --- YAMLs ------------------------------------------------------------------
 SELETORES: dict = _yaml("selectors.yaml")

@@ -25,6 +25,8 @@ from .intervencao import REPETIR, Acompanhamento, InterrupcaoManual
 from .regras import (
     acrescentar_linha,
     calcular_noites,
+    conferir_antes_de_cancelar,
+    escolher_motivo_cancelamento,
     distribuir_centavos_por_noite,
     escolher_categoria,
     escolher_linha_ativa,
@@ -91,6 +93,7 @@ class SistemaReservas:
         self._acompanhamento = Acompanhamento(ativo=acompanhado and not config.HEADLESS,
                                               pasta=config.INTERVENCOES_DIR)
         self._confirmacao_criacao_disparada = False
+        self._cancelamento_disparado = False
         self._playwright = None
         self._browser = None
         self._contexto = None
@@ -463,6 +466,128 @@ class SistemaReservas:
         """Resultado da conferência acumulada durante criar_reserva/
         corrigir_reserva: campo -> (valor_email, valor_sistema, status)."""
         return dict(self._verificacao)
+
+    # ---------------------------- cancelamento ---------------------------
+    def cancelar_reserva(self, localizador: str, hotel_bruto: str, check_in: str,
+                         motivo: str | None = None) -> dict:
+        """Cancela no HITS a reserva do Localizador do Canal (e-mail de
+        cancelamento do portal, 2026-12-08). Antes de cancelar confere que há
+        UMA reserva ativa com esse localizador, no hotel do e-mail, com o
+        mesmo check-in; qualquer dúvida vira ErroValidacao e nada é tocado.
+
+        Devolve {"resultado": "cancelada" | "ja_cancelada" | "nao_encontrada",
+        "voucher": str | None, "status": texto lido na lista}."""
+        from playwright.sync_api import Error as ErroPlaywright
+
+        motivo = motivo or config.MOTIVO_CANCELAMENTO
+        self._cancelamento_disparado = False
+        hotel = self._hotel_hits(hotel_bruto) if self._multi_propriedade else ""
+        try:
+            self._entrar_na_lista(hotel)
+            vouchers = self._etapa(
+                "localizar", self._pesquisar_localizador_canal, localizador, pode_pular=False,
+                orientacao="Volte a tela para a lista de reservas sem filtros e clique em Repetir.") or []
+            vouchers = sorted(set(vouchers))
+            if not vouchers:
+                # A pesquisa por localizador não mostra reservas Canceladas
+                # (pendência 13): já cancelada ou nunca lançada no HITS.
+                log.info("Localizador %s sem reserva ativa no HITS (%s): nada a cancelar.", localizador, hotel)
+                return {"resultado": "nao_encontrada", "voucher": None, "status": ""}
+            if len(vouchers) > 1:
+                raise ErroValidacao(
+                    f"O localizador {localizador} tem {len(vouchers)} reservas ativas no HITS "
+                    f"({', '.join(vouchers)}): cancelamento não feito, escolha a reserva manualmente.")
+            voucher = vouchers[0]
+            self._etapa("filtrar_voucher", self._filtrar_lista_por_voucher, voucher, pode_pular=False,
+                        orientacao=f"Filtre a lista pelo voucher {voucher} (todos os status) e clique em Repetir.")
+            linhas = self._linhas_da_lista(voucher)
+            ativas = [i for i, l in enumerate(linhas) if (l.get("Status") or "").strip().casefold() != "cancelada"]
+            if not ativas:
+                return {"resultado": "ja_cancelada", "voucher": voucher, "status": "Cancelada"}
+            problemas = []
+            for i in ativas:
+                problemas += conferir_antes_de_cancelar(linhas[i], check_in)
+            if problemas:
+                raise ErroValidacao(f"Voucher {voucher} não cancelado: {'; '.join(problemas)}")
+            log.info("Cancelando o voucher %s (localizador %s, %s, check-in %s, motivo %s).",
+                     voucher, localizador, hotel, check_in, motivo)
+            # Sem repetir: depois do clique de confirmação o cancelamento pode
+            # já ter sido gravado. A leitura seguinte decide.
+            self._etapa("cancelar", self._executar_cancelamento, voucher, motivo, ativas[0], pode_repetir=False,
+                        orientacao=(f"Cancele o voucher {voucher} (⋮ → Cancelar → Toda a reserva → motivo "
+                                    f"'{motivo}' → confirmar) e clique em Seguir; ou Cancele o teste."))
+            status = self._etapa("conferir_cancelamento", self._esperar_cancelada, voucher, pode_pular=False,
+                                 orientacao=f"Deixe a lista filtrada pelo voucher {voucher} e clique em Repetir.")
+            return {"resultado": "cancelada", "voucher": voucher, "status": status or "Cancelada"}
+        except (ErroTemporario, ErroSistema, ErroValidacao):
+            self.capturar_tela(invalidar_sessao=False)
+            raise
+        except ErroPlaywright as erro:
+            self.capturar_tela(invalidar_sessao=False)
+            if self._cancelamento_disparado:
+                raise ErroSistema(f"O cancelamento foi enviado, mas o resultado não se confirmou: {erro}") from erro
+            raise ErroTemporario(f"Falha do navegador no cancelamento: {erro}") from erro
+
+    def _linhas_da_lista(self, voucher: str, timeout: int = 15000) -> list[dict[str, str]]:
+        """Linhas do voucher na lista de reservas já aberta: cabeçalho -> célula."""
+        linhas = self._pagina.locator(config.SELETORES["conferencia"]["linha_lista"].format(voucher=voucher)).locator(
+            "xpath=ancestor::div[contains(@class,'ui-grid-row')]")
+        linhas.first.wait_for(state="visible", timeout=timeout)
+        cabecalhos = [c.strip() for c in self._pagina.locator(".ui-grid-header-cell").all_inner_texts()]
+        lidas = []
+        for i in range(linhas.count()):
+            celulas = [c.strip() for c in linhas.nth(i).locator(".ui-grid-cell").all_inner_texts()]
+            if len(cabecalhos) != len(celulas):
+                raise ErroSistema(f"A lista do HITS mudou: {len(cabecalhos)} colunas e {len(celulas)} células.")
+            lidas.append(dict(zip(cabecalhos, celulas)))
+        return lidas
+
+    def _executar_cancelamento(self, voucher: str, motivo: str, indice_linha: int = 0) -> None:
+        """⋮ da linha ativa → Cancelar → Toda a reserva → motivo → confirmar.
+        Se o motivo não estiver na lista, fecha a janela sem cancelar."""
+        cfg = config.SELETORES["cancelamento"]
+        self._pagina.locator(cfg["mais_opcoes"].format(voucher=voucher)).nth(indice_linha).click()
+        self._pagina.wait_for_timeout(500)
+        self._pagina.locator(cfg["botao_cancelar"].format(voucher=voucher)).first.click()
+        self._pagina.locator(cfg["modal"]).first.wait_for(state="visible", timeout=10000)
+        self._pagina.click(cfg["toda_reserva"])
+        self._pagina.wait_for_timeout(500)
+        self._pagina.click(cfg["abrir_motivo"])
+        opcoes = self._pagina.locator(cfg["opcoes_motivo"])
+        opcoes.first.wait_for(state="visible", timeout=5000)
+        textos = opcoes.all_inner_texts()
+        indice = escolher_motivo_cancelamento(textos, motivo)
+        if indice is None:
+            self._pagina.click(cfg["fechar"])
+            raise ErroSistema(f"Motivo '{motivo}' não está na lista do HITS "
+                              f"({', '.join(t.strip() for t in textos if t.strip())}); nada foi cancelado.")
+        opcoes.nth(indice).click()
+        self._pagina.wait_for_timeout(300)
+        escolhido = self._pagina.locator(cfg["motivo_escolhido"]).first.inner_text()
+        if escolher_motivo_cancelamento([escolhido], motivo) is None:
+            self._pagina.click(cfg["fechar"])
+            raise ErroSistema(f"O motivo escolhido ficou '{escolhido.strip()}', não '{motivo}'; nada foi cancelado.")
+        self._cancelamento_disparado = True
+        self._pagina.click(cfg["confirmar"])
+        self._pagina.wait_for_timeout(1500)
+
+    def _esperar_cancelada(self, voucher: str, tentativas: int = 10) -> str:
+        """Relê a linha até TODAS as linhas do voucher estarem Canceladas."""
+        status = ""
+        for tentativa in range(tentativas):
+            if tentativa == 4:   # a grade pode não se atualizar sozinha
+                self._filtrar_lista_por_voucher(voucher)
+            try:
+                linhas = self._linhas_da_lista(voucher, timeout=5000)
+            except Exception:  # noqa: BLE001 — a grade está recarregando
+                linhas = []
+            status = ", ".join((l.get("Status") or "").strip() for l in linhas)
+            if linhas and all((l.get("Status") or "").strip().casefold() == "cancelada" for l in linhas):
+                log.info("Voucher %s Cancelado no HITS.", voucher)
+                return "Cancelada"
+            self._pagina.wait_for_timeout(1000)
+        raise ErroSistema(f"Depois de confirmar o cancelamento, a lista ainda mostra o voucher {voucher} como "
+                          f"'{status or 'sem linha'}'. Confira no HITS.")
 
     # ------------------------- conferência final ------------------------
     def conferir_reserva(self, voucher: str, reserva: Reserva,
@@ -1657,6 +1782,14 @@ class SistemaReservas:
 
     # -------------------------- etapas de correção -----------------------
     def _buscar_voucher(self, voucher: str) -> None:
+        self._filtrar_lista_por_voucher(voucher)
+        cfg = config.SELETORES["busca_voucher"]
+        self._pagina.click(cfg["botao_editar_template"].format(voucher=voucher))
+        self._pagina.wait_for_timeout(1000)
+
+    def _filtrar_lista_por_voucher(self, voucher: str) -> None:
+        """Lista de reservas com todos os status (inclusive Cancelada) e só
+        as linhas deste voucher; não abre a reserva."""
         self._ir_para_lista_reservas()
         cfg = config.SELETORES["busca_voucher"]
 
@@ -1680,9 +1813,6 @@ class SistemaReservas:
         if not self._clicar_texto_visivel(cfg["texto_confirmar_busca_voucher"]):
             self._pagina.keyboard.press("Enter")
         self._pagina.wait_for_timeout(1500)
-
-        self._pagina.click(cfg["botao_editar_template"].format(voucher=voucher))
-        self._pagina.wait_for_timeout(1000)
 
     def _fechar_aba(self) -> None:
         cfg = config.SELETORES["busca_voucher"]

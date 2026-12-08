@@ -33,10 +33,11 @@ function showTab(id){
   const slot=document.querySelector(`#${id} .progresso-slot`);
   if(slot)slot.appendChild(document.getElementById("progresso"));
   if(id==="users"&&currentUser?.role==="admin")renderUsers().catch(e=>toast(e.message));
-  const comRobo=id==="coleta"||id==="conferencia";
+  const comRobo=ABAS_ROBO.includes(id);
   if(!comRobo){document.getElementById("progresso").classList.add("hidden");pararAtualizacao();}
   if(id==="coleta")carregarColeta().catch(e=>toast(e.message));
   if(id==="conferencia")carregarConferencia().catch(e=>toast(e.message));
+  if(id==="cancelamento")carregarCancelamento().catch(e=>toast(e.message));
   if(id==="log")carregarLog().catch(e=>toast(e.message));
 }
 
@@ -116,14 +117,21 @@ const STATUS = {
   concluida:["Concluída","s-concluida"], conferir:["Conferir no HITS","s-conferir"], criada:["Criada sem correção","s-erro"],
   correcao_pendente:["Correção pendente","s-erro"], incerta:["Incerta — verificar no HITS","s-conferir"],
   duplicada:["Já existe no HITS","s-neutro"], bloqueada:["Bloqueada","s-erro"], erro:["Erro","s-erro"],
-  nao_reconhecido:["Voucher não reconhecido","s-neutro"]
+  nao_reconhecido:["Voucher não reconhecido","s-neutro"],
+  cancelamento:["Cancelamento pendente","s-pendente"], cancelada:["Cancelada no HITS","s-neutro"],
+  cancelando:["Cancelando…","s-inserindo"]
 };
 const ETAPAS = ["leitura","criacao","correcao","conferencia"];
-const TITULOS_ROBO = {coleta:["Coletando e-mails…","Coleta finalizada","e-mail(s)"], insercao:["Inserindo no HITS…","Inserção finalizada","reserva(s)"], conferencia:["Conferindo no HITS…","Conferência finalizada","reserva(s)"]};
+const TITULOS_ROBO = {coleta:["Coletando e-mails…","Coleta finalizada","e-mail(s)"], insercao:["Inserindo no HITS…","Inserção finalizada","reserva(s)"], conferencia:["Conferindo no HITS…","Conferência finalizada","reserva(s)"], cancelamento:["Cancelando no HITS…","Cancelamento finalizado","e-mail(s)"]};
+// Os três robôs da tela e a aba de cada um (a leitura dos e-mails é um trabalho à parte).
+const ROBOS_TELA = [["insercao","Inserção e conferência","coleta"],["conferencia","Conferência","conferencia"],["cancelamento","Cancelamento","cancelamento"]];
+const ABAS_ROBO = ["coleta","conferencia","cancelamento"];
+const ROBO_DA_ABA = {coleta:"insercao",conferencia:"conferencia",cancelamento:"cancelamento"};
+let robos = {};
 let coleta = {robo:{rodando:false}, reservas:[], inseriveis:[], inseriveis_em_lote:[]};
 let coletaTimer = null;
 let roboAtual = {rodando:false};
-let ultimoRodando = false;
+let ultimoRodando = {};   // por robô: avisa quando o trabalho dele termina
 
 // Categoria vendida no voucher × categoria em que a reserva ficou no HITS.
 function categoriaInfo(x){
@@ -137,17 +145,36 @@ function dataCurta(v){if(!v)return "—";const m=String(v).match(/^(\d{4})-(\d{2
 
 async function carregarColeta(){
   coleta=await api("/api/coleta");
-  roboAtual=coleta.robo;
+  roboAtual=coleta.robo;robos=coleta.robos||{};
+  renderRobos();
   renderColeta();
   agendarAtualizacao();
 }
 function abaAtual(){return document.querySelector(".panel:not(.hidden)")?.id;}
+function algumRodando(){return Object.values(robos).some(r=>r.rodando);}
 function agendarAtualizacao(){
   clearTimeout(coletaTimer);
   const aba=abaAtual();
-  if(!currentUser||!["coleta","conferencia"].includes(aba))return;
-  const carregar=aba==="coleta"?carregarColeta:carregarConferencia;
-  coletaTimer=setTimeout(()=>carregar().catch(()=>agendarAtualizacao()),roboAtual.rodando?1500:10000);
+  if(!currentUser||!ABAS_ROBO.includes(aba))return;
+  const carregar={coleta:carregarColeta,conferencia:carregarConferencia,cancelamento:carregarCancelamento}[aba];
+  coletaTimer=setTimeout(()=>carregar().catch(()=>agendarAtualizacao()),algumRodando()?1500:10000);
+}
+// Faixa com os três robôs: o que cada um está fazendo agora.
+function situacaoRobo(r){
+  if(!r)return ["—","s-neutro"];
+  if(r.rodando&&r.parar)return ["Parando…","s-conferir"];
+  if(r.rodando&&r.etapa==="aguardando_hits")return ["Esperando a vez no HITS","s-aguardando"];
+  if(r.rodando&&r.intervencao)return ["Pausado: precisa de alguém no HITS","s-conferir"];
+  if(r.rodando)return [r.total?`Trabalhando · ${r.feitos} de ${r.total}`:"Trabalhando","s-inserindo"];
+  if(r.erro)return ["Parou com erro","s-erro"];
+  return ["Livre","s-concluida"];
+}
+function renderRobos(){
+  const leitura=robos.leitura;
+  document.getElementById("robosStatus").innerHTML=ROBOS_TELA.map(([nome,titulo,aba])=>{
+    const [texto,classe]=situacaoRobo(robos[nome]);
+    return `<a href="#${aba}" class="robo-chip${abaAtual()===aba?" atual":""}" onclick="showTab('${aba}');return false;"><span class="robo-nome">Robô de ${esc(titulo.toLowerCase())}</span><span class="status ${classe}">${esc(texto)}</span></a>`;
+  }).join("")+(leitura?.rodando?`<span class="robo-chip leitura"><span class="robo-nome">Leitura dos e-mails</span><span class="status s-inserindo">${esc(leitura.total?`Lendo · ${leitura.feitos} de ${leitura.total}`:"Lendo…")}</span></span>`:"");
 }
 function pararAtualizacao(){clearTimeout(coletaTimer);coletaTimer=null;}
 
@@ -157,18 +184,18 @@ function renderColeta(){
   document.getElementById("qtdPendentes").textContent=conta(x=>coleta.inseriveis_em_lote.includes(x.status)&&!["erro","criada","correcao_pendente"].includes(x.status));
   document.getElementById("qtdProblemas").textContent=conta(x=>["bloqueada","erro","criada","correcao_pendente","nao_reconhecido"].includes(x.status));
   document.getElementById("qtdConferir").textContent=conta(x=>["conferir","incerta"].includes(x.status));
-  document.getElementById("qtdConcluidas").textContent=conta(x=>["concluida","duplicada"].includes(x.status));
+  document.getElementById("qtdConcluidas").textContent=conta(x=>["concluida","duplicada","cancelada"].includes(x.status));
   const u=coleta.ultima_coleta;
   document.getElementById("agendaColeta").innerHTML=textoAgenda(coleta.agenda?.coleta,"Leitura automática dos e-mails");
   document.getElementById("ultimaColeta").textContent=u?`Última coleta em ${dataHora(u.criado_em)} por ${u.usuario||"—"}. ${u.detalhe}`:"Nenhuma coleta feita ainda.";
   const emLote=conta(x=>coleta.inseriveis_em_lote.includes(x.status));
-  document.getElementById("btnColetar").disabled=r.rodando;
+  document.getElementById("btnColetar").disabled=Boolean(robos.leitura?.rodando);
   const btnTodas=document.getElementById("btnInserirTodas");
   btnTodas.disabled=r.rodando||!emLote;
   btnTodas.textContent=emLote?`Inserir ${emLote} pendente(s) no HITS`:"Inserir pendentes no HITS";
   renderProgresso(r);
   const corpo=document.getElementById("reservasCorpo");
-  if(!lista.length){corpo.innerHTML=`<tr><td colspan="7" class="vazio">${u?"Nenhum e-mail não lido na pasta na última coleta.":"Clique em “Coletar e-mails não lidos” para buscar as reservas."}</td></tr>`;return;}
+  if(!lista.length){corpo.innerHTML=`<tr><td colspan="7" class="vazio">${u?"Nenhuma reserva nova nos e-mails não lidos da última coleta.":"Clique em “Coletar e-mails não lidos” para buscar as reservas."}</td></tr>`;return;}
   corpo.innerHTML=lista.map(x=>{
     const atual=r.rodando&&r.atual?.entry_id===x.entry_id;
     const pode=!r.rodando&&coleta.inseriveis.includes(x.status);
@@ -209,12 +236,16 @@ function renderProgresso(r){
   aviso.classList.toggle("hidden",!r.intervencao);
   aviso.textContent=r.intervencao?`O robô pausou e espera alguém na janela do HITS. ${r.intervencao}`:"";
   document.getElementById("progressoMensagens").innerHTML=(r.mensagens||[]).slice(-12).reverse().map(m=>`<li class="msg-${esc(m.nivel)}"><time>${esc(m.hora)}</time>${esc(m.texto)}</li>`).join("");
-  if(ultimoRodando&&!r.rodando)toast(r.erro?`Robô interrompido: ${r.erro}`:(r.resultado||"Concluído."));
-  ultimoRodando=r.rodando;
+  if(ultimoRodando[r.nome]&&!r.rodando)toast(r.erro?`Robô interrompido: ${r.erro}`:(r.resultado||"Concluído."));
+  ultimoRodando[r.nome]=r.rodando;
 }
 async function coletar(){
-  try{await api("/api/coleta/iniciar",{method:"POST"});toast("Coleta iniciada.");await carregarColeta();}
+  try{await api("/api/coleta/iniciar",{method:"POST"});toast("Leitura dos e-mails iniciada.");await recarregarAba();}
   catch(e){toast(e.message);}
+}
+function recarregarAba(){
+  const aba=abaAtual();
+  return aba==="cancelamento"?carregarCancelamento():aba==="conferencia"?carregarConferencia():carregarColeta();
 }
 async function inserir(ids){
   const qtd=ids?ids.length:coleta.reservas.filter(x=>coleta.inseriveis_em_lote.includes(x.status)).length;
@@ -223,7 +254,8 @@ async function inserir(ids){
   catch(e){toast(e.message);}
 }
 async function pararRobo(){
-  try{await api("/api/coleta/parar",{method:"POST"});await (abaAtual()==="conferencia"?carregarConferencia():carregarColeta());}
+  const nome=ROBO_DA_ABA[abaAtual()]||"insercao";
+  try{await api(`/api/robos/${nome}/parar`,{method:"POST"});await recarregarAba();}
   catch(e){toast(e.message);}
 }
 document.getElementById("reservasCorpo").addEventListener("click",event=>{const b=event.target.closest("[data-inserir]");if(b)inserir([b.dataset.inserir]);});
@@ -239,7 +271,7 @@ async function carregarLog(){
   if(busca)params.set("busca",busca);
   const dados=await api(`/api/log?${params}`);
   document.querySelectorAll(".log-tipo[data-tipo]").forEach(b=>{const n=b.querySelector("span");if(n)n.textContent=dados.totais[b.dataset.tipo]??0;});
-  const vazio=logTipo==="cancelamento"&&!busca?"Nenhum cancelamento registrado. O robô ainda não cancela reservas no HITS.":"Nenhum registro encontrado.";
+  const vazio=logTipo==="cancelamento"&&!busca?"Nenhum cancelamento registrado ainda.":"Nenhum registro encontrado.";
   document.getElementById("logCorpo").innerHTML=dados.registros.map(x=>{const [rotulo,classe]=TIPOS_LOG[x.tipo]||[x.tipo,"s-neutro"];
     const reserva=(x.localizador?`<strong>${esc(x.localizador)}</strong>`:"")+[x.voucher?`Voucher ${x.voucher}`:"",x.hotel].filter(Boolean).map(v=>`<small>${esc(v)}</small>`).join("")||"—";
     return `<tr><td data-rotulo="Data e hora">${dataHora(x.criado_em)}</td><td data-rotulo="Tipo"><span class="status ${classe}">${rotulo}</span></td><td data-rotulo="Reserva" class="log-reserva">${reserva}</td><td data-rotulo="Detalhe">${esc(x.detalhe)}</td><td data-rotulo="Acionado por">${esc(x.usuario||"—")}</td></tr>`;}).join("")||`<tr><td colspan="5" class="vazio">${vazio}</td></tr>`;
@@ -256,7 +288,8 @@ const abertas = new Set();
 
 async function carregarConferencia(){
   conferencia=await api("/api/conferencia");
-  roboAtual=conferencia.robo;
+  roboAtual=conferencia.robo;robos=conferencia.robos||{};
+  renderRobos();
   const existentes=new Set(conferencia.reservas.filter(x=>x.conferivel).map(x=>x.localizador));
   [...selecionadas].forEach(l=>{if(!existentes.has(l))selecionadas.delete(l);});
   renderProgresso(conferencia.robo);
@@ -327,3 +360,48 @@ async function conferir(localizadores){
   try{const r=await api("/api/conferencia/iniciar",{method:"POST",body:JSON.stringify({localizadores})});selecionadas.clear();toast(`Conferência de ${r.quantidade} reserva(s) iniciada.`);await carregarConferencia();}
   catch(e){toast(e.message);}
 }
+
+// ------------------------------------------------------------ cancelamento
+let cancelamento = {robo:{rodando:false}, cancelamentos:[], cancelaveis:[], cancelaveis_em_lote:[]};
+async function carregarCancelamento(){
+  cancelamento=await api("/api/cancelamento");
+  roboAtual=cancelamento.robo;robos=cancelamento.robos||{};
+  renderRobos();
+  renderCancelamento();
+  agendarAtualizacao();
+}
+function renderCancelamento(){
+  const r=cancelamento.robo, lista=cancelamento.cancelamentos, u=cancelamento.ultima_coleta;
+  const conta=fn=>lista.filter(fn).length;
+  document.getElementById("qtdCancelPendentes").textContent=conta(x=>["cancelamento","cancelando"].includes(x.status));
+  document.getElementById("qtdCancelProblemas").textContent=conta(x=>["bloqueada","erro","incerta","nao_reconhecido"].includes(x.status));
+  document.getElementById("qtdCancelFeitos").textContent=conta(x=>x.status==="cancelada");
+  document.getElementById("agendaCancelamento").innerHTML=textoAgenda(cancelamento.agenda?.cancelamento,"Cancelamento automático dos avisos do portal");
+  document.getElementById("ultimaColetaCancelamento").textContent=u?`Última leitura dos e-mails em ${dataHora(u.criado_em)} por ${u.usuario||"—"}.`:"";
+  document.getElementById("btnColetarCancelamento").disabled=Boolean(robos.leitura?.rodando);
+  const emLote=conta(x=>cancelamento.cancelaveis_em_lote.includes(x.status));
+  const botao=document.getElementById("btnCancelarTodos");
+  botao.disabled=r.rodando||!emLote;
+  botao.textContent=emLote?`Cancelar ${emLote} pendente(s) no HITS`:"Cancelar pendentes no HITS";
+  renderProgresso(r);
+  const corpo=document.getElementById("cancelamentoCorpo");
+  if(!lista.length){corpo.innerHTML=`<tr><td colspan="6" class="vazio">Nenhum aviso de cancelamento nos e-mails não lidos${u?" da última coleta":""}.</td></tr>`;return;}
+  corpo.innerHTML=lista.map(x=>{
+    const atual=r.rodando&&r.atual?.entry_id===x.entry_id;
+    const pode=!r.rodando&&cancelamento.cancelaveis.includes(x.status);
+    return `<tr class="${atual?"linha-atual":""}">
+      <td data-rotulo="Recebido">${dataHora(x.recebido_em)}</td>
+      <td data-rotulo="Localizador"><strong>${esc(x.localizador||"—")}</strong>${x.voucher?`<small>Voucher ${esc(x.voucher)}</small>`:""}${x.localizador?"":`<small>${esc(x.assunto||"")}</small>`}</td>
+      <td data-rotulo="Hotel">${esc(x.hotel||"—")}</td>
+      <td data-rotulo="Período">${dataCurta(x.check_in)} → ${dataCurta(x.check_out)}</td>
+      <td data-rotulo="Situação">${statusBadge(x.status)}${x.detalhe?`<small class="detalhe">${esc(x.detalhe)}</small>`:""}</td>
+      <td class="acao">${pode?`<button class="secondary mini" type="button" data-cancelar="${esc(x.entry_id)}">${x.status==="erro"?"Tentar de novo":"Cancelar no HITS"}</button>`:""}</td>
+    </tr>`;}).join("");
+}
+async function cancelarNoHits(ids){
+  const qtd=ids?ids.length:cancelamento.cancelamentos.filter(x=>cancelamento.cancelaveis_em_lote.includes(x.status)).length;
+  if(!confirm(`Cancelar ${qtd} reserva(s) no HITS?\n\nO robô vai abrir o HITS neste computador, achar cada reserva pelo localizador, conferir hotel, check-in e status e cancelar a reserva toda. Isso não tem volta.`))return;
+  try{const r=await api("/api/cancelamento/iniciar",{method:"POST",body:JSON.stringify({entry_ids:ids})});toast(`Cancelamento de ${r.quantidade} reserva(s) iniciado.`);await carregarCancelamento();}
+  catch(e){toast(e.message);}
+}
+document.getElementById("cancelamentoCorpo").addEventListener("click",event=>{const b=event.target.closest("[data-cancelar]");if(b)cancelarNoHits([b.dataset.cancelar]);});

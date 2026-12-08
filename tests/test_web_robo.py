@@ -102,7 +102,8 @@ def ambiente(tmp_path, monkeypatch, voucher_extraido):
     monkeypatch.setattr(robo, "abrir_hits", lambda: hits)
     monkeypatch.setattr(robo, "abrir_registro", lambda: Registro(tmp_path / "registro.sqlite"))
     monkeypatch.setattr(robo, "validar_configuracao", lambda: [])
-    robo.ESTADO.update(robo._estado_inicial())
+    for r in robo.ROBOS.values():
+        r.estado = robo._estado_inicial()
     return outlook, hits
 
 
@@ -186,10 +187,10 @@ def cliente(ambiente):
         yield cliente
 
 
-def _esperar_robo(cliente):
+def _esperar_robo(cliente, rota="/api/coleta"):
     for _ in range(100):
-        estado = cliente.get("/api/coleta").json()
-        if not estado["robo"]["rodando"]:
+        estado = cliente.get(rota).json()
+        if not any(r["rodando"] for r in estado["robos"].values()):
             return estado
         time.sleep(0.05)
     raise AssertionError("o robô não terminou")
@@ -216,11 +217,11 @@ def test_api_coleta_insercao_e_log(cliente):
 
 
 def test_api_recusa_segundo_trabalho_simultaneo(cliente):
-    robo.ESTADO["rodando"] = True
+    robo.ROBOS["leitura"].estado["rodando"] = True
     try:
         assert cliente.post("/api/coleta/iniciar").status_code == 409
     finally:
-        robo.ESTADO["rodando"] = False
+        robo.ROBOS["leitura"].estado["rodando"] = False
 
 
 def test_rotas_do_robo_exigem_login(ambiente):
@@ -435,8 +436,8 @@ def test_agenda_le_emails_a_cada_10_min_e_confere_a_cada_hora(monkeypatch):
     assert agenda.giro(inicio + _td(minutes=1)) == ["coleta"]
     assert agenda.giro(inicio + _td(minutes=5)) == []
     assert agenda.giro(inicio + _td(minutes=11)) == ["coleta"]
-    assert agenda.giro(inicio + _td(minutes=60)) == ["coleta"]        # as duas venceram: uma por vez
-    assert agenda.giro(inicio + _td(minutes=60, seconds=30)) == ["conferencia"]
+    # As duas venceram: robôs independentes, disparam no mesmo giro.
+    assert agenda.giro(inicio + _td(minutes=60)) == ["coleta", "conferencia"]
     assert ("coleta", "Automático", True) in chamadas
     assert ("conferencia", "Automático", ["123"]) in chamadas
 
@@ -464,3 +465,137 @@ def test_api_traz_a_agenda(cliente, monkeypatch):
     monkeypatch.setattr(agenda_mod, "AGENDA", agenda_mod.Agenda(10, 60))
     assert cliente.get("/api/coleta").json()["agenda"]["coleta"]["intervalo_min"] == 10
     assert cliente.get("/api/conferencia").json()["agenda"]["conferencia"]["intervalo_min"] == 60
+
+
+# ------------------------------------------------------------ cancelamento
+def _cancelamento_no_outlook(ambiente, monkeypatch):
+    """Troca as mensagens por um único e-mail de cancelamento do portal."""
+    from integrations.hits.adaptador_b2b import adaptar_cancelamento
+
+    outlook, hits = ambiente
+    outlook.mensagens = {"email-cancel": _mensagem("email-cancel", "Cancelamento da Reserva")}
+    voucher = {"portal": "B2B_RESERVAS",
+               "reserva": {"numero_confirmacao": "25565785", "status_portal": "CANCELADA"},
+               "hotel": {"nome": "TRI HOTEL SMART CHAPECO"},
+               "periodo": {"checkin": "2026-12-10", "checkout": "2026-12-12"}}
+    monkeypatch.setattr(robo, "extrair_voucher", lambda *_: copy.deepcopy(voucher))
+    monkeypatch.setattr(robo, "adaptar_cancelamento", lambda dados: adaptar_cancelamento(dados, HOTEIS))
+    hits.canceladas = []
+
+    def cancelar_reserva(localizador, hotel, check_in, motivo=None):
+        hits.canceladas.append((localizador, hotel, check_in))
+        return {"resultado": "cancelada", "voucher": "765111", "status": "Cancelada"}
+
+    hits.cancelar_reserva = cancelar_reserva
+    return outlook, hits
+
+
+def test_coleta_mostra_cancelamento_pendente(ambiente, monkeypatch):
+    _cancelamento_no_outlook(ambiente, monkeypatch)
+    resumo = robo.executar_coleta("Arthur")
+    linha = _fila()["email-cancel"]
+    assert (linha["status"], linha["localizador"], linha["check_in"]) == ("cancelamento", "25565785", "10/12/2026")
+    assert "1 cancelamento(s) pendente(s)" in resumo
+
+
+def test_robo_de_cancelamento_cancela_loga_e_marca_lido(ambiente, monkeypatch):
+    outlook, hits = _cancelamento_no_outlook(ambiente, monkeypatch)
+    robo.executar_coleta("Arthur")
+    assert robo.pendentes_de_cancelamento() == ["email-cancel"]
+    resumo = robo.executar_cancelamento("Arthur", ["email-cancel"])
+    assert resumo.startswith("Cancelamento: 1 de 1") and "1 cancelada(s)" in resumo
+    assert hits.canceladas == [("25565785", "Tri Hotel Smart Chapecó", "10/12/2026")]
+    assert hits.criadas == 0
+    linha = _fila()["email-cancel"]
+    assert (linha["status"], linha["voucher"]) == ("cancelada", "765111")
+    assert [l["tipo"] for l in _log()][-1] == "cancelamento"
+    assert outlook.lidas == ["email-cancel"]
+
+
+def test_robo_de_insercao_nao_cancela_e_passa_o_aviso_adiante(ambiente, monkeypatch):
+    _outlook, hits = _cancelamento_no_outlook(ambiente, monkeypatch)
+    robo.executar_coleta("Arthur")
+    with pytest.raises(ValueError):                  # o aviso não é inserível
+        robo.iniciar_insercao("Arthur", None)
+    robo.executar_insercao("Arthur", ["email-cancel"])   # nem pelo botão da linha
+    assert hits.canceladas == [] and hits.criadas == 0
+    assert _fila()["email-cancel"]["tipo"] == "cancelamento"
+
+
+def test_api_cancelamento(cliente, ambiente, monkeypatch):
+    _outlook, hits = _cancelamento_no_outlook(ambiente, monkeypatch)
+    assert cliente.post("/api/cancelamento/iniciar", json={}).status_code == 400   # nada coletado
+    cliente.post("/api/coleta/iniciar")
+    estado = _esperar_robo(cliente, "/api/cancelamento")
+    assert [c["status"] for c in estado["cancelamentos"]] == ["cancelamento"]
+    assert cliente.get("/api/coleta").json()["reservas"] == []            # não aparece na inserção
+    assert cliente.post("/api/cancelamento/iniciar", json={"entry_ids": None}).json()["quantidade"] == 1
+    estado = _esperar_robo(cliente, "/api/cancelamento")
+    assert estado["robo"]["erro"] is None and estado["cancelamentos"][0]["status"] == "cancelada"
+    assert hits.canceladas
+    assert cliente.get("/api/log", params={"tipo": "cancelamento"}).json()["totais"]["cancelamento"] == 1
+
+
+def test_api_parar_por_robo(cliente):
+    assert cliente.post("/api/robos/xyz/parar").status_code == 404
+    assert cliente.post("/api/robos/conferencia/parar").status_code == 409
+    robo.ROBOS["conferencia"].estado["rodando"] = True
+    try:
+        assert cliente.post("/api/robos/conferencia/parar").status_code == 200
+        assert robo.ROBOS["conferencia"].estado["parar"] and not robo.ROBOS["insercao"].estado["parar"]
+    finally:
+        robo.ROBOS["conferencia"].estado.update(rodando=False, parar=False)
+    assert set(cliente.get("/api/robos").json()["robos"]) == {"leitura", "insercao", "conferencia", "cancelamento"}
+
+
+def test_robos_se_revezam_no_hits(monkeypatch):
+    monkeypatch.delenv("AUTOMACAO_ROBOS_EM_PARALELO", raising=False)
+    for r in robo.ROBOS.values():
+        r.estado = robo._estado_inicial()
+    ordem, liberar = [], __import__("threading").Event()
+
+    def usar(nome):
+        with robo._no_robo(nome), robo._vez_no_hits():
+            ordem.append(f"{nome}:entrou")
+            if nome == "insercao":
+                liberar.wait(2)
+            ordem.append(f"{nome}:saiu")
+
+    import threading
+    primeiro = threading.Thread(target=usar, args=("insercao",))
+    primeiro.start()
+    time.sleep(0.1)
+    segundo = threading.Thread(target=usar, args=("conferencia",))
+    segundo.start()
+    time.sleep(0.2)
+    assert robo.ROBOS["conferencia"].estado["etapa"] == "aguardando_hits"
+    liberar.set()
+    primeiro.join(3)
+    segundo.join(3)
+    assert ordem == ["insercao:entrou", "insercao:saiu", "conferencia:entrou", "conferencia:saiu"]
+
+
+def test_parada_pedida_na_espera_nao_abre_o_hits(monkeypatch):
+    monkeypatch.delenv("AUTOMACAO_ROBOS_EM_PARALELO", raising=False)
+    robo.ROBOS["cancelamento"].estado = robo._estado_inicial()
+    assert robo._HITS.acquire(timeout=1)
+    try:
+        robo.ROBOS["cancelamento"].estado["parar"] = True
+        with pytest.raises(robo.RoboParado):
+            with robo._no_robo("cancelamento"), robo._vez_no_hits():
+                raise AssertionError("não devia entrar")
+    finally:
+        robo._HITS.release()
+        robo.ROBOS["cancelamento"].estado = robo._estado_inicial()
+
+
+def test_agenda_de_cancelamento_desligada_por_padrao_e_ligavel(monkeypatch):
+    monkeypatch.delenv("AUTOMACAO_CANCELAMENTO_MIN", raising=False)
+    assert agenda_mod.Agenda(10, 60).estado()["cancelamento"]["proxima"] is None
+    chamadas = []
+    monkeypatch.setattr(robo, "pendentes_de_cancelamento", lambda: ["email-cancel"])
+    monkeypatch.setattr(robo, "iniciar_cancelamento", lambda usuario, ids: chamadas.append((usuario, ids)))
+    inicio = _dt(2026, 12, 8, 8, 0)
+    agenda = agenda_mod.Agenda(0, 0, agora=inicio, cancelamento_min=10)
+    assert agenda.giro(inicio + _td(minutes=2)) == ["cancelamento"]
+    assert chamadas == [("Automático", None)]

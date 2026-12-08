@@ -164,3 +164,11 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 ## 2026-12-07 — Falsa divergência de status depois de troca de apartamento
 - 25587071 (voucher 765423, Smart Caxias) aparecia como "Cancelada" na conferência com a reserva ativa. Na lista do HITS o voucher tinha duas linhas: apto 0308 "Cancelada" (o antigo, depois de uma troca de apartamento) e 0322 "Confirmada". O robô lia só a primeira.
 - Agora lê todas as linhas do voucher e confere a primeira não cancelada (`regras.escolher_linha_ativa`); só dá "Cancelada" se todas estiverem. Conferido ao vivo, só leitura: lê 0322 Confirmada.
+
+## 2026-12-08 — Cancelamento pelo e-mail do portal (ao vivo, com autorização)
+- E-mail do portal: assunto "Cancelamento da Reserva: <localizador> (...) - Check-in: dd/mm/aaaa"; corpo e PDF anexo trazem "Reserva: <localizador> Cancelada", hotel e período. O extrator passou a aceitar "Cancelada" além de "Confirmada" depois do número.
+- 25565785 (Tri Hotel Chapecó, voucher 763438) não estava no registro do robô (inserida por outra pessoa): achada pela pesquisa de Localizador do Canal.
+- O voucher tinha DUAS linhas na lista (apto 0606 "Cancelada" de troca de quarto e 0622 "Confirmada"), cada uma com o seu ⋮ de mesmo id `#btn_more_<voucher>`. O menu da linha cancelada não tem "Cancelar": o robô precisa abrir o ⋮ da linha ativa (n-ésimo).
+- Janela de cancelamento (mapeada só lendo e fechada sem confirmar): `#btn_optOnlyThisApartment_cancelReservation` / `#btn_optEntireReservation_cancelReservation`; o motivo NÃO é `<select>`: abre em `#btn_dropdownReason_cancelReservation` e cada opção é `li#btn_selectReason_<n>_cancelReservation` (texto do motivo); o escolhido aparece no `label` do dropdown; `#btn_confirm_cancelReservation` confirma e `#btn_cancel_cancelReservation` fecha sem cancelar.
+- Cancelado com "Toda a reserva" e motivo "CANCELOU A RESERVA"; a lista filtrada pelo voucher mostrou as duas linhas "Cancelada" em ~4 s.
+- Na 1ª tentativa (menu errado) a pessoa que acompanhava apertou "Cancelar teste"; a gravação mostrou que ela editou o Gestor de Canal dessa reserva (localizador redigitado com espaço no fim).

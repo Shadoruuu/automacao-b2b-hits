@@ -6,6 +6,9 @@ Modos (exatamente um):
   --criar --confirmo-escrita  numa só sessão do navegador: duplicidade →
                             inserção → correção → conferência final (relê a
                             reserva, compara com o voucher e edita o que sabe)
+  --cancelar --confirmo-escrita  e-mail de cancelamento do portal: acha a
+                            reserva pelo localizador, confere hotel e check-in
+                            e cancela no HITS
 
 Origem do voucher: --arquivo voucher.pdf [--assunto "..."] ou o Outlook
 (--pasta, --id-email, --nao-lido), com as mesmas regras do relatório.
@@ -27,7 +30,7 @@ import time
 from integrations.outlook.privacy import mascarar_email, mascarar_nome
 
 from . import config
-from .adaptador_b2b import ResultadoAdaptacao, adaptar
+from .adaptador_b2b import PedidoCancelamento, ResultadoAdaptacao, adaptar, adaptar_cancelamento, e_cancelamento
 from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao
 from .limpeza import limpar_capturas_antigas
 from .registro import NAO_TOCAR, RETOMAR_CONFERENCIA, RETOMAR_CORRECAO, Registro
@@ -248,7 +251,10 @@ def main(argv: list[str] | None = None) -> int:
     modo.add_argument("--simular", action="store_true", help="Não abre o HITS.")
     modo.add_argument("--verificar-duplicidade", action="store_true", help="Abre o HITS e só pesquisa o localizador.")
     modo.add_argument("--criar", action="store_true", help="Cria e corrige a reserva no HITS.")
-    parser.add_argument("--confirmo-escrita", action="store_true", help="Obrigatório com --criar.")
+    modo.add_argument("--cancelar", action="store_true", help="Cancela no HITS (e-mail de cancelamento do portal).")
+    parser.add_argument("--confirmo-escrita", action="store_true", help="Obrigatório com --criar e --cancelar.")
+    parser.add_argument("--motivo", help="Com --cancelar: motivo do cancelamento no HITS "
+                                         "(padrão HITS_MOTIVO_CANCELAMENTO).")
     parser.add_argument("--arquivo", help="Voucher PDF local em vez do Outlook.")
     parser.add_argument("--assunto", help="Assunto do e-mail (completa o check-in, se faltar no PDF).")
     parser.add_argument("--pasta", help="Pasta do Outlook dentro da Caixa de Entrada.")
@@ -261,8 +267,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Com --criar: recria mesmo que o localizador já tenha este voucher, "
                              "desde que ele esteja Cancelado no HITS (o robô confere).")
     args = parser.parse_args(argv)
-    if args.criar and not args.confirmo_escrita:
-        parser.error("--criar grava no HITS: repita com --confirmo-escrita.")
+    if (args.criar or args.cancelar) and not args.confirmo_escrita:
+        parser.error("--criar e --cancelar gravam no HITS: repita com --confirmo-escrita.")
     if args.refazer_sobre_cancelada and not args.criar:
         parser.error("--refazer-sobre-cancelada só vale com --criar.")
 
@@ -274,6 +280,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as erro:  # noqa: BLE001 — mensagem curta, sem stack com dados
         print(f"Não consegui ler o voucher: {erro}", file=sys.stderr)
         return SAIDA_ERRO
+    if e_cancelamento(voucher) or args.cancelar:
+        return _cancelar_pela_cli(args, voucher, id_email_origem)
     resultado = adaptar(voucher)
     print(json.dumps(resumo_simulacao(resultado, args.mostrar_dados_pessoais), ensure_ascii=False, indent=2))
     if args.simular:
@@ -330,6 +338,73 @@ def main(argv: list[str] | None = None) -> int:
         if not args.manter_nao_lido:
             marcar_email_se_concluida(status, id_email_origem)
         return SAIDA_OK
+
+
+# ------------------------------------------------------------ cancelamento
+ROTULOS_CANCELAMENTO = {
+    "cancelada": "Reserva cancelada no HITS.",
+    "ja_cancelada": "A reserva já estava Cancelada no HITS; nada feito.",
+    "nao_encontrada": "Nenhuma reserva ativa com este localizador no HITS (já cancelada ou nunca lançada); nada feito.",
+}
+
+
+def cancelar(pedido: PedidoCancelamento, sistema, registro: Registro, motivo: str | None = None) -> dict:
+    """Cancela no HITS e anota no registro do robô. Devolve o resultado de
+    SistemaReservas.cancelar_reserva com "detalhe" (texto para log)."""
+    anterior = registro.obter(pedido.localizador) or {}
+    if anterior.get("status") == "cancelada":
+        log.info("Localizador %s já está cancelado no registro do robô; nada a fazer.", pedido.localizador)
+        return {"resultado": "ja_cancelada", "voucher": anterior.get("voucher"), "status": "Cancelada",
+                "detalhe": "Já cancelada pelo robô antes; nada feito.", "trabalhou": False}
+    try:
+        resultado = sistema.cancelar_reserva(pedido.localizador, pedido.hotel, pedido.check_in, motivo)
+    except (ErroTemporario, ErroSistema, ErroValidacao) as erro:
+        # Antes do clique de confirmação nada mudou no HITS: o registro fica
+        # como estava (a fila e o log guardam o erro). Depois dele, incerta.
+        if getattr(sistema, "_cancelamento_disparado", False):
+            registro.registrar(pedido.localizador, "incerta", f"Cancelamento enviado, resultado não confirmado: {erro}",
+                               hotel=pedido.hotel)
+        raise
+    detalhe = ROTULOS_CANCELAMENTO[resultado["resultado"]]
+    if resultado["resultado"] == "cancelada":
+        detalhe = f"{detalhe} Motivo: {motivo or config.MOTIVO_CANCELAMENTO}."
+    registro.registrar(pedido.localizador, "cancelada", f"E-mail de cancelamento do portal. {detalhe}",
+                       hotel=pedido.hotel, voucher=resultado.get("voucher"))
+    return {**resultado, "detalhe": detalhe, "trabalhou": True}
+
+
+def _cancelar_pela_cli(args, voucher: dict, id_email_origem: str | None) -> int:
+    pedido = adaptar_cancelamento(voucher)
+    print(json.dumps({"cancelamento": {"localizador": pedido.localizador, "hotel": pedido.hotel or
+                                       f"(não resolvido: {pedido.hotel_voucher!r})",
+                                       "check_in": pedido.check_in, "check_out": pedido.check_out,
+                                       "bloqueios": pedido.bloqueios}}, ensure_ascii=False, indent=2))
+    if not pedido.pode_cancelar:
+        print("Bloqueada: nada foi aberto no HITS.", file=sys.stderr)
+        return SAIDA_BLOQUEADA
+    if not args.cancelar:
+        print("E-mail de cancelamento: para cancelar no HITS use --cancelar --confirmo-escrita.")
+        return SAIDA_OK
+    problemas = config.validar_configuracao()
+    if problemas:
+        print("Configuração: " + "; ".join(problemas), file=sys.stderr)
+        return SAIDA_ERRO
+
+    from .sistema_reservas import SistemaReservas
+
+    registro = Registro()
+    try:
+        with SistemaReservas() as sistema:
+            resultado = cancelar(pedido, sistema, registro, args.motivo)
+    except (ErroTemporario, ErroSistema, ErroValidacao) as erro:
+        print(f"Cancelamento não concluído: {erro}", file=sys.stderr)
+        return SAIDA_ERRO
+    finally:
+        registro.fechar()
+    print(f"Resultado: {resultado['resultado']} — voucher {resultado.get('voucher')} — {resultado['detalhe']}")
+    if not args.manter_nao_lido:
+        marcar_email_se_concluida("concluida", id_email_origem)
+    return SAIDA_OK
 
 
 if __name__ == "__main__":

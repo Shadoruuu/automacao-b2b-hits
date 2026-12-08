@@ -145,3 +145,16 @@ table.tabela-campos th, table.tabela-campos td { font-size: 0.8rem; padding: 0.4
 }
 .agenda-auto::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .agenda-auto.desligada { color: var(--texto-suave); background: var(--fundo); border-color: var(--borda-card); }
+
+/* Faixa dos três robôs (inserção, conferência, cancelamento): cada um independente. */
+.robos-status { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0 0 1.2rem; }
+.robo-chip {
+  display: flex; flex-direction: column; gap: 0.3rem; min-width: 13rem; padding: 0.6rem 0.85rem;
+  background: var(--fundo-card); border: 1px solid var(--borda-card); border-radius: 14px;
+  color: var(--texto); text-decoration: none;
+}
+a.robo-chip:hover { border-color: var(--laranja-suave); }
+.robo-chip.atual { border-color: var(--laranja); box-shadow: inset 3px 0 0 var(--laranja); }
+.robo-chip .robo-nome { font-size: 0.78rem; font-weight: 700; color: var(--texto-suave); }
+.robo-chip .status { align-self: flex-start; }
+@media (max-width: 640px) { .robo-chip { min-width: 0; flex: 1 1 100%; } }
