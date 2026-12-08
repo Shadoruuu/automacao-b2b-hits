@@ -406,6 +406,10 @@ def escolher_linha_ativa(linhas: list[dict[str, str]]) -> dict[str, str]:
     return (ativas or linhas)[0]
 
 
+STATUS_REALIZADA = "Realizada"
+CHECKIN_EFETUADO = "Check-in efetuado (Realizada)"
+
+
 def conferir_linha_lista(linha: dict[str, str], dados: dict,
                          categoria_codigo: str = "") -> dict[str, tuple[str, str, str]]:
     """Compara a linha da reserva na lista do HITS (cabeçalho -> texto da
@@ -429,10 +433,15 @@ def conferir_linha_lista(linha: dict[str, str], dados: dict,
     def hospedes(texto: str) -> str:
         return str(sum(int(n) for n in re.findall(r"\d+", texto or ""))) if re.search(r"\d", texto or "") else ""
 
+    status = item("Confirmada", "Status", lambda t: (t or "").strip())
+    if status[1].casefold() == STATUS_REALIZADA.casefold():
+        # Pedido de 2026-12-08: "Realizada" = o check-in já foi processado no
+        # hotel. Não é divergência: só registra o check-in efetuado.
+        status = (status[0], CHECKIN_EFETUADO, "correto")
     resultado = {
         "check_in": item(dados.get("data_entrada", ""), "Check-in", _data_curta),
         "check_out": item(dados.get("data_saida", ""), "Check-out", _data_curta),
-        "status": item("Confirmada", "Status", lambda t: (t or "").strip()),
+        "status": status,
         "hospedes": item(str(dados.get("qtd_hospedes", "")), "Adt./Cr.", hospedes,
                          lambda e, o: (e or "").strip() == o),
         "valor": item(dados.get("valor", ""), "Valor", lambda t: re.sub(r"[^\d.,]", "", t or ""), valor_igual),

@@ -206,3 +206,6 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 ## 2026-12-08 — Sair da janela Anexos antes do promotor (pedido do usuário)
 - Na inserção, depois de anexar o voucher a janela Anexos ficava aberta (URL `.../<voucher>/attachment`) e o passo seguinte, o promotor, falhava por não achar os campos. `_anexar_pdf_b2b_se_disponivel` agora fecha a janela ao terminar, também quando o PDF já estava anexado (nova tentativa).
 - `_fechar_janela_anexos` ficou mais firme: clica em fechar; se a janela continuar, usa Esc; se a rota ficar em `/attachment`, volta para `/edit`; e acusa erro se a janela ainda estiver aberta.
+
+## 2026-12-08 — Reserva "Realizada" na conferência (pedido do usuário)
+- Status "Realizada" na lista do HITS significa que o check-in já foi processado. A conferência não acusa mais divergência: o campo Status fica correto, com o gravado "Check-in efetuado (Realizada)" (`regras.conferir_linha_lista`). Caso real: 765496 (Executive Caxias), que tinha dado divergente em status.

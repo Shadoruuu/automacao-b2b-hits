@@ -252,6 +252,10 @@ class TestConferenciaLinhaLista:
             "check_out", "status", "hospedes", "valor"]
         assert "categoria" not in r   # sem código da categoria, não compara
 
+    def test_realizada_e_check_in_efetuado(self):
+        r = regras.conferir_linha_lista({**self.LINHA, "Status": "Realizada"}, self.DADOS)
+        assert r["status"] == ("Confirmada", "Check-in efetuado (Realizada)", "correto")
+
     def test_criancas_contam_no_total(self):
         r = regras.conferir_linha_lista({**self.LINHA, "Adt./Cr.": r"2\1"}, {**self.DADOS, "qtd_hospedes": "3"})
         assert r["hospedes"][2] == "correto"

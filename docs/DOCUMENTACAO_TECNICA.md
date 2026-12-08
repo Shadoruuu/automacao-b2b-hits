@@ -208,7 +208,7 @@ Código: `robo.executar_conferencia` → `_conferir_um` → `SistemaReservas.con
 - Conferíveis: registro com voucher, `dados_json` e status `concluida` ou `conferir`.
 - "Nunca conferida": sem nenhuma linha em `conferencias` com resultado `ok`, `corrigido` ou `divergente`. Uma conferência que terminou em `erro` não conta.
 - Recria a `Reserva` a partir do `dados_json` guardado na criação: o e-mail não é lido de novo.
-- Abre a reserva no HITS e confere a observação, o anexo do PDF, o promotor, o Segmento e o Canal de origem, a arrumação e a linha da lista (check-in, check-out, status, hóspedes, valor, categoria).
+- Abre a reserva no HITS e confere a observação, o anexo do PDF, o promotor, o Segmento e o Canal de origem, a arrumação e a linha da lista (check-in, check-out, status, hóspedes, valor, categoria). Status "Realizada" (check-in já processado no hotel) não é divergência: aparece como "Check-in efetuado (Realizada)".
 - Corrige sozinha a arrumação, o anexo (se o PDF estiver guardado), o promotor, o Segmento e o Canal de origem.
 - Resultado: `divergente` se algum campo for divergente; senão `corrigido` se algum foi corrigido; senão `ok`. Se a conferência falhar, `erro`.
 - Grava em `conferencias` (histórico; a tela mostra a última), atualiza o registro (`concluida` ou `conferir`) e a `fila`, e escreve no log.
