@@ -235,6 +235,12 @@ def test_reserva_ativa_ou_lista_ilegivel_segue(linhas):
     _sistema_com_linhas(linhas)._parar_se_cancelada("765423")
 
 
+def test_guarda_o_status_da_linha_ativa():
+    sistema = _sistema_com_linhas([{"Status": "Cancelada"}, {"Status": "Realizada"}])
+    sistema._parar_se_cancelada("765496")
+    assert sistema._status_ativo == "Realizada"
+
+
 # ------------------------------------- formulário de nova reserva (criação)
 def _criacao(pagina):
     pagina.editando = True   # na nova reserva as listas já estão liberadas, sem lápis

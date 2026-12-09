@@ -30,7 +30,8 @@ from datetime import datetime
 
 from integrations.hits import config as hits_config
 from integrations.hits.adaptador_b2b import adaptar, adaptar_cancelamento, e_cancelamento
-from integrations.hits.erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao, ReservaCancelada
+from integrations.hits.erros import (ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao, ReservaCancelada,
+                                     ReservaRealizada)
 from integrations.hits.insercao_b2b import cancelar, inserir, marcar_email_se_concluida, resumo_simulacao
 from integrations.hits.intervencao import InterrupcaoManual
 from integrations.hits.registro import Registro
@@ -883,6 +884,18 @@ def _conferir_um(usuario: str, localizador: str, sistema, registro: Registro) ->
     try:
         campos = com_retry(hits_config.TENTATIVAS, hits_config.ESPERA_INICIAL_SEGUNDOS)(sistema.conferir_reserva)(
             voucher, reserva, observacao_esperada=reserva.dados.get("observacao_hits") or None)
+    except ReservaRealizada as erro:
+        # Pedido de 2026-12-09: check-in já efetuado, nada a conferir. Conta
+        # como conferida ("ok") para a agenda não voltar a ela.
+        detalhe = str(erro)
+        _salvar_conferencia(usuario, localizador, voucher, hotel, "ok", None, detalhe)
+        registro.registrar(localizador, "concluida", f"Conferência avulsa: {detalhe}", voucher=voucher)
+        registrar_log("conferencia", detalhe, localizador=localizador, voucher=voucher, hotel=hotel, usuario=usuario)
+        with connect() as conn:
+            conn.execute("UPDATE fila SET status='concluida', detalhe=?, atualizado_em=? "
+                         "WHERE localizador=? AND voucher=?", (detalhe, now(), localizador, voucher))
+        _mensagem(f"{localizador}: {detalhe}", "info")
+        return "ok", False
     except ReservaCancelada as erro:
         # Pedido de 2026-12-08: reserva cancelada no HITS não é corrigida; avisa e segue.
         detalhe = str(erro)

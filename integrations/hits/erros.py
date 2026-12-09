@@ -14,6 +14,11 @@ class ReservaCancelada(ErroValidacao):
     (pedido de 2026-12-08): para antes de mexer e avisa."""
 
 
+class ReservaRealizada(ErroValidacao):
+    """A reserva já está Realizada no HITS (check-in processado): a
+    conferência não confere nem corrige nada nela (pedido de 2026-12-09)."""
+
+
 class ErroSistema(Exception):
     """O sistema de reservas rejeitou a operação (erro de negócio)."""
 

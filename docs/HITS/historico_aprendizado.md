@@ -220,3 +220,7 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - Quando a observação B2B da reserva no HITS não confere, a conferência edita o cartão (lápis) e troca o bloco do robô pelo texto do modelo atual, mantendo o que vem depois da última linha do modelo (avisos, "Cartão inválido" etc.). Sem cartão do robô, grava uma Observação Recepção nova. O campo sai como "corrigido".
 - A conferência relê o PDF guardado do voucher para montar a observação esperada, porque o `dados_json` guarda o texto do dia da inserção. Simulado nos 10 registros: mudam as faturadas 25587071, 25597312 e 25609884 (passam a abrir com "FATURAR DIÁRIAS...").
 - A agenda só confere reservas nunca conferidas: as já conferidas só são corrigidas quando alguém pede a conferência na aba Conferência.
+
+## 2026-12-09 — Promotor existente e reservas Realizadas (pedido do usuário)
+- Já havendo promotor gravado na reserva, qualquer um, o robô não põe outro, nem na inserção nem na conferência; a conferência dá o campo como correto e mostra o nome gravado. A leitura dos promotores agora espera até 3 s pelos cartões, que carregam depois do resto da reserva.
+- Reserva com a linha ativa "Realizada" (check-in já processado) não é conferida: o status é lido na lista antes de abrir a reserva (`_parar_se_cancelada` guarda `_status_ativo`), e a conferência para com `ReservaRealizada`. Fica registrada como conferida (`ok`) com o aviso, para a agenda não voltar a ela.

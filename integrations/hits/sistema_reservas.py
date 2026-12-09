@@ -20,7 +20,7 @@ import re
 from datetime import datetime
 
 from . import config, popups
-from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao, ReservaCancelada
+from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao, ReservaCancelada, ReservaRealizada
 from .intervencao import REPETIR, Acompanhamento, InterrupcaoManual
 from .regras import (
     acrescentar_linha,
@@ -31,6 +31,7 @@ from .regras import (
     distribuir_centavos_por_noite,
     escolher_categoria,
     escolher_linha_ativa,
+    STATUS_REALIZADA,
     CANAL_ORIGEM_B2B,
     arrumacao_confere,
     conferir_linha_lista,
@@ -633,7 +634,15 @@ class SistemaReservas:
             self._fechar_janela_anexos()
             if not re.search(rf"reservations/{re.escape(voucher)}/edit", self._pagina.url or ""):
                 hotel = self._hotel_hits(reserva.dados.get("hotel", "")) if self._multi_propriedade else ""
+                self._status_ativo = ""
                 self._abrir_reserva_conferida(voucher, hotel)
+                # Pedido de 2026-12-09: reserva Realizada (check-in já
+                # processado) não é conferida nem corrigida.
+                if self._status_ativo.casefold() == STATUS_REALIZADA.casefold():
+                    log.info("Voucher %s Realizada no HITS: não confiro.", voucher)
+                    self._fechar_aba_se_existir()
+                    raise ReservaRealizada(f"A reserva {voucher} já está Realizada no HITS (check-in "
+                                           "efetuado): não foi conferida.")
             resultado["observacao"] = self._conferir_observacao(observacao_esperada, reserva)
             resultado["anexo_pdf"] = self._conferir_anexo(reserva)
             if config.PROMOTOR:
@@ -644,7 +653,7 @@ class SistemaReservas:
             resultado.update(conferir_linha_lista(
                 self._ler_linha_lista(voucher), reserva.dados, self.categoria_codigo or ""))
             self._fechar_aba_se_existir()
-        except ReservaCancelada:
+        except (ReservaCancelada, ReservaRealizada):
             raise
         except (ErroTemporario, ErroSistema, ErroValidacao):
             self.capturar_tela(reserva, invalidar_sessao=False)
@@ -728,13 +737,26 @@ class SistemaReservas:
         return [normalizar_espacos(t).upper() for t in self._pagina.locator(cfg["nome_gravado"]).all_inner_texts()
                 if t.strip()]
 
+    def _promotores_carregados(self, tentativas: int = 6) -> list[str]:
+        """Promotores gravados, esperando a seção carregar: os cartões chegam
+        depois do resto da reserva, e ler cedo demais dava "sem promotor"."""
+        gravados: list[str] = []
+        for tentativa in range(tentativas):
+            gravados = self._promotores_gravados()
+            if gravados:
+                break
+            if tentativa < tentativas - 1:
+                self._pagina.wait_for_timeout(500)
+        return gravados
+
     def _adicionar_promotor(self) -> None:
         """Põe o Promotor de Vendas config.PROMOTOR na reserva aberta (pedido
         de 2026-12-07: toda reserva inserida pelo robô leva "PILOTO TESTE").
         Idempotente: com o promotor já gravado, não faz nada. Escolher a
         sugestão grava na hora; confirma relendo os cartões."""
         nome = config.PROMOTOR
-        if not nome or nome.upper() in self._promotores_gravados():
+        # Pedido de 2026-12-09: com qualquer promotor já gravado, não põe outro.
+        if not nome or self._promotores_carregados():
             return
         cfg = config.SELETORES["promotores"]
         campo = self._pagina.locator(cfg["campo"])
@@ -758,16 +780,17 @@ class SistemaReservas:
         raise ErroSistema(f"Selecionei o promotor '{nome}', mas ele não apareceu gravado na reserva.")
 
     def _conferir_promotor(self) -> tuple[str, str, str]:
-        """Promotor na reserva aberta; se faltar, põe e relê."""
+        """Promotor na reserva aberta; se não houver nenhum, põe e relê.
+        Qualquer promotor já gravado vale (pedido de 2026-12-09)."""
         nome = config.PROMOTOR
-        gravados = self._promotores_gravados()
-        if nome.upper() in gravados:
-            return (nome, nome, "correto")
+        gravados = self._promotores_carregados()
+        if gravados:
+            return (nome, " | ".join(gravados), "correto")
         try:
             self._adicionar_promotor()
         except ErroSistema as erro:
             log.warning("Promotor ausente e não consegui pôr: %s", erro)
-        depois = self._promotores_gravados()
+        depois = self._promotores_carregados()
         if nome.upper() in depois:
             return (nome, nome, "corrigido")
         return (nome, " | ".join(depois) or "(sem promotor)", "divergente")
@@ -1989,6 +2012,8 @@ class SistemaReservas:
             log.info("Não li a linha do voucher %s antes de abrir (%s); seguindo.", voucher, erro)
             return
         status = [(l.get("Status") or "").strip() for l in linhas]
+        if linhas:
+            self._status_ativo = (escolher_linha_ativa(linhas).get("Status") or "").strip()
         if status and all(s.casefold() == "cancelada" for s in status):
             log.warning("Voucher %s está Cancelado no HITS: parando sem corrigir nada.", voucher)
             raise ReservaCancelada(f"A reserva {voucher} está Cancelada no HITS: o robô parou e não corrigiu nada.")

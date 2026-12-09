@@ -13,7 +13,7 @@ import web.app as webapp
 import web.banco as banco
 import web.robo as robo
 from integrations.hits.adaptador_b2b import adaptar
-from integrations.hits.erros import ReservaCancelada, ErroSistema
+from integrations.hits.erros import ReservaCancelada, ReservaRealizada, ErroSistema
 from integrations.hits.registro import Registro
 from integrations.outlook.message import MensagemEmail
 from integrations.outlook.outlook_classic import OutlookClassicError
@@ -359,6 +359,20 @@ def test_reserva_cancelada_no_hits_para_e_avisa(ambiente, tmp_path):
     registro.fechar()
     assert _fila()["email-bom"]["status"] == "cancelada"
     assert localizador not in [r["localizador"] for r in robo.reservas_inseridas() if r["status"] in robo.CONFERIVEIS]
+
+
+def test_reserva_realizada_no_hits_nao_e_conferida(ambiente, tmp_path):
+    # Pedido de 2026-12-09: check-in já efetuado, nada a conferir.
+    _outlook, hits = ambiente
+    localizador = _inserir_uma(hits)
+    hits.conferencia = ReservaRealizada("A reserva 761900 já está Realizada no HITS (check-in efetuado): "
+                                        "não foi conferida.")
+    robo.executar_conferencia("Joana", [localizador])
+    [conf] = _conferencias()
+    assert conf["resultado"] == "ok" and "Realizada" in conf["detalhe"]
+    registro = Registro(tmp_path / "registro.sqlite")
+    assert registro.obter(localizador)["status"] == "concluida"
+    registro.fechar()
 
 
 def test_api_conferencia(cliente, ambiente):

@@ -107,5 +107,32 @@ def test_conferencia_poe_o_promotor_que_falta():
 
 
 def test_conferencia_sem_conseguir_por_e_divergente():
-    pagina = PaginaFalsa(gravados=["OUTRO PROMOTOR"], sugestao_existe=None)
-    assert _sistema(pagina)._conferir_promotor() == ("PILOTO TESTE", "OUTRO PROMOTOR", "divergente")
+    pagina = PaginaFalsa(sugestao_existe=None)
+    assert _sistema(pagina)._conferir_promotor() == ("PILOTO TESTE", "(sem promotor)", "divergente")
+
+
+def test_outro_promotor_ja_gravado_vale_e_nao_poe_outro():
+    # Pedido de 2026-12-09: já havendo promotor, não precisa colocar de novo.
+    pagina = PaginaFalsa(gravados=["OUTRO PROMOTOR"])
+    assert _sistema(pagina)._conferir_promotor() == ("PILOTO TESTE", "OUTRO PROMOTOR", "correto")
+    _sistema(pagina)._adicionar_promotor()
+    assert pagina.cliques == [] and pagina.gravados == ["OUTRO PROMOTOR"]
+
+
+class PaginaPromotorAtrasado(PaginaFalsa):
+    """Os cartões dos promotores só aparecem depois de duas esperas."""
+
+    def __init__(self):
+        super().__init__()
+        self.esperas = 0
+
+    def wait_for_timeout(self, _ms):
+        self.esperas += 1
+        if self.esperas == 2:
+            self.gravados.append("PILOTO TESTE")
+
+
+def test_espera_os_promotores_carregarem_antes_de_por():
+    pagina = PaginaPromotorAtrasado()
+    assert _sistema(pagina)._conferir_promotor()[2] == "correto"
+    assert pagina.cliques == [] and pagina.gravados == ["PILOTO TESTE"]
