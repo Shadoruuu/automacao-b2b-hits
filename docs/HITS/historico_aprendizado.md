@@ -209,3 +209,14 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 
 ## 2026-12-08 — Reserva "Realizada" na conferência (pedido do usuário)
 - Status "Realizada" na lista do HITS significa que o check-in já foi processado. A conferência não acusa mais divergência: o campo Status fica correto, com o gravado "Check-in efetuado (Realizada)" (`regras.conferir_linha_lista`). Caso real: 765496 (Executive Caxias), que tinha dado divergente em status.
+
+## 2026-12-09 — Extras autorizados na linha do pagamento (pedido do usuário)
+- Alguns vouchers B2B autorizam debitar ou faturar também os extras, no campo "Despesas autorizadas". Ex.: 25609884, "FATURAR DIARIAS E EXTRAS (EXCETO BEBIDAS ALCOOLICAS)".
+- O leitor guarda isso em `pagamento.despesas_extras` (`_despesas_extras` no extractor B2B).
+- Modelo do usuário para reserva **faturada**: a observação abre com "FATURAR DIÁRIAS" ou "FATURAR DIÁRIAS E EXTRAS (EXCETO BEBIDAS ALCOOLICAS)" (a exceção do voucher entre parênteses) e não leva mais a linha "PAGTO ... FATURADO PARA CNPJ DA EMPRESA (B2B)". No **cartão** continua a linha PAGTO, com os extras quando houver: "PAGTO DAS DIÁRIAS E EXTRAS VIA CV (B2B)".
+- Faturado com "SOMENTE DIARIAS" (com ou sem café) abre com "FATURAR DIÁRIAS", sem extras. Dos 18 vouchers em data/vouchers, só o 25609884 traz extras.
+
+## 2026-12-09 — Conferência corrige a observação (pedido do usuário)
+- Quando a observação B2B da reserva no HITS não confere, a conferência edita o cartão (lápis) e troca o bloco do robô pelo texto do modelo atual, mantendo o que vem depois da última linha do modelo (avisos, "Cartão inválido" etc.). Sem cartão do robô, grava uma Observação Recepção nova. O campo sai como "corrigido".
+- A conferência relê o PDF guardado do voucher para montar a observação esperada, porque o `dados_json` guarda o texto do dia da inserção. Simulado nos 10 registros: mudam as faturadas 25587071, 25597312 e 25609884 (passam a abrir com "FATURAR DIÁRIAS...").
+- A agenda só confere reservas nunca conferidas: as já conferidas só são corrigidas quando alguém pede a conferência na aba Conferência.

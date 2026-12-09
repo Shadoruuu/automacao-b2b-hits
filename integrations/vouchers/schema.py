@@ -33,6 +33,8 @@ def novo_voucher(portal: str) -> dict[str, Any]:
             "instrucoes_cobranca": [],
             "meio_pagamento_informado": None,
             "estacionamento_com_custo": False,
+            # "EXTRAS (EXCETO ...)" quando "Despesas autorizadas" cobre extras.
+            "despesas_extras": None,
         },
         "reserva": {"localizador": None, "numero_confirmacao": None, "identificador_portal": None, "status_portal": None},
         "hits": {

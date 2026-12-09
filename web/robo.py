@@ -843,6 +843,31 @@ def _salvar_conferencia(usuario: str, localizador: str, voucher: str | None, hot
              json.dumps(campos, ensure_ascii=False) if campos is not None else None, detalhe, usuario))
 
 
+def _atualizar_observacao_esperada(reserva: Reserva) -> None:
+    """Relê o PDF guardado do voucher e põe na reserva a observação do modelo
+    ATUAL (pedido de 2026-12-09: a conferência corrige a observação; sem
+    isso, reservas inseridas antes de uma mudança no modelo seriam conferidas
+    contra o texto antigo do dados_json). Sem PDF ou se a releitura falhar ou
+    trouxer outro localizador, fica a observação guardada."""
+    try:
+        arquivo = reserva.arquivo_pdf_b2b()
+    except (OSError, ValueError):
+        arquivo = None
+    if arquivo is None or not reserva.dados.get("observacao_hits"):
+        return
+    try:
+        from integrations.vouchers.b2b_reservas.processor import processar_pdf_local
+        _, lido = processar_pdf_local(str(arquivo[0]))
+    except Exception as erro:  # noqa: BLE001 — conferir com o texto guardado
+        log.warning("Não reli o voucher de %s (%s); confiro com a observação guardada.",
+                    reserva.localizador_canal(), erro)
+        return
+    confirmacao = (lido.get("reserva") or {}).get("numero_confirmacao") or ""
+    nova = (lido.get("hits") or {}).get("observacao_hits") or ""
+    if nova and confirmacao == reserva.localizador_canal():
+        reserva.dados["observacao_hits"] = nova
+
+
 def _conferir_um(usuario: str, localizador: str, sistema, registro: Registro) -> tuple[str, bool]:
     anterior = registro.obter(localizador) or {}
     voucher, hotel = anterior.get("voucher"), anterior.get("hotel") or ""
@@ -854,6 +879,7 @@ def _conferir_um(usuario: str, localizador: str, sistema, registro: Registro) ->
         return "erro", False
 
     reserva = Reserva(dados=json.loads(anterior["dados_json"]))
+    _atualizar_observacao_esperada(reserva)
     try:
         campos = com_retry(hits_config.TENTATIVAS, hits_config.ESPERA_INICIAL_SEGUNDOS)(sistema.conferir_reserva)(
             voucher, reserva, observacao_esperada=reserva.dados.get("observacao_hits") or None)

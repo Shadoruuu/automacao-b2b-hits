@@ -24,6 +24,7 @@ from .erros import ErroDuplicado, ErroSistema, ErroTemporario, ErroValidacao, Re
 from .intervencao import REPETIR, Acompanhamento, InterrupcaoManual
 from .regras import (
     acrescentar_linha,
+    observacao_corrigida,
     calcular_noites,
     conferir_antes_de_cancelar,
     escolher_motivo_cancelamento,
@@ -612,7 +613,7 @@ class SistemaReservas:
         """Última etapa da sessão única (duplicidade → inserção → conferência):
         lê de volta o que ficou gravado e compara com o voucher. Corrige
         sozinho o que tem caminho de edição conhecido — arrumação (lápis da
-        governança) e anexo do PDF. O anexo do voucher é sempre conferido;
+        governança), anexo do PDF e observação B2B (lápis do cartão). O anexo do voucher é sempre conferido;
         sem PDF guardado para reanexar, ausência é divergência. Devolve campo -> (esperado, gravado,
         "correto"|"corrigido"|"divergente"|"nao_aplicavel").
 
@@ -633,7 +634,7 @@ class SistemaReservas:
             if not re.search(rf"reservations/{re.escape(voucher)}/edit", self._pagina.url or ""):
                 hotel = self._hotel_hits(reserva.dados.get("hotel", "")) if self._multi_propriedade else ""
                 self._abrir_reserva_conferida(voucher, hotel)
-            resultado["observacao"] = self._conferir_observacao(observacao_esperada)
+            resultado["observacao"] = self._conferir_observacao(observacao_esperada, reserva)
             resultado["anexo_pdf"] = self._conferir_anexo(reserva)
             if config.PROMOTOR:
                 resultado["promotor"] = self._conferir_promotor()
@@ -664,7 +665,8 @@ class SistemaReservas:
         except (OSError, ValueError):
             return False
 
-    def _conferir_observacao(self, esperado_externo: str | None = None) -> tuple[str, str, str]:
+    def _conferir_observacao(self, esperado_externo: str | None = None,
+                             reserva: Reserva | None = None) -> tuple[str, str, str]:
         esperado = self._observacao_gravada or esperado_externo
         if not esperado:
             # Retomada em outra execução: o texto não foi montado nesta sessão.
@@ -677,7 +679,48 @@ class SistemaReservas:
             if any(alvo in normalizar_espacos(t) for t in textos):
                 return (esperado, esperado, "correto")
             self._pagina.wait_for_timeout(500)
-        return (esperado, " | ".join(textos)[:300] or "(sem observação)", "divergente")
+        gravado = " | ".join(textos)[:300] or "(sem observação)"
+        # Pedido de 2026-12-09: a conferência corrige a observação errada.
+        # Só no modelo B2B, que tem o bloco do robô reconhecível.
+        if reserva is not None and reserva.dados.get("observacao_hits"):
+            self._corrigir_observacao(esperado, reserva)
+            return (esperado, gravado, "corrigido")
+        return (esperado, gravado, "divergente")
+
+    def _corrigir_observacao(self, esperado: str, reserva: Reserva) -> None:
+        """Troca o bloco do robô no cartão com a marca "B2B (localizador)"
+        pelo texto `esperado`, mantendo o que a equipe escreveu depois. Sem
+        cartão com a marca, grava uma Observação Recepção nova."""
+        cfg = config.SELETORES["observacoes"]
+        marca = next((linha for linha in esperado.split("\n")
+                      if reserva.localizador_canal() and reserva.localizador_canal() in linha), "")
+        cartoes = self._pagina.locator(cfg["cartao"])
+        cartao = None
+        if marca:
+            for indice in range(cartoes.count()):
+                texto = cartoes.nth(indice).locator(cfg["cartao_texto"]).first.inner_text()
+                if observacao_corrigida(texto, esperado, marca) is not None:
+                    cartao = cartoes.nth(indice)
+                    break
+        if cartao is None:
+            log.info("Conferência: sem observação do robô na reserva; gravo uma nova.")
+            self._pagina.click(cfg["botao_adicionar"])
+            self._selecionar(cfg["tipo_select"], cfg["tipo_label_observacao_recepcao"])
+            self._pagina.fill(cfg["texto"], esperado)
+            novo = esperado
+        else:
+            cartao.locator(cfg["cartao_botao_editar"]).click()
+            campo = self._pagina.locator(cfg["texto"])
+            campo.wait_for(state="visible", timeout=10000)
+            novo = observacao_corrigida(campo.input_value(), esperado, marca)
+            if novo is None:
+                self._pagina.keyboard.press("Escape")
+                raise ErroSistema("A observação mudou enquanto eu abria — confira no HITS e tente de novo.")
+            log.info("Conferência: corrigindo a observação para:\n%s", novo)
+            campo.fill(novo)
+        self._pagina.click(cfg["botao_confirmar"])
+        ultima = next(linha for linha in reversed(novo.split("\n")) if linha.strip())
+        self._esperar_observacao(cfg, esperado, ultima)
 
     # ------------------------------------------------------------ promotor
     def _promotores_gravados(self) -> list[str]:

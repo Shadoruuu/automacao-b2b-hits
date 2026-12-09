@@ -452,6 +452,10 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
         if rotulo_instrucao == "forma de pagamento":
             dados["pagamento"]["meio_pagamento_informado"] = valor_instrucao
     dados["pagamento"]["instrucoes_cobranca"] = list(dict.fromkeys(textos_instrucao))
+    extras = _despesas_extras(valor for _, valor, _ in instrucoes_cobranca)
+    if extras:
+        dados["pagamento"]["despesas_extras"] = extras
+        fontes["pagamento.despesas_extras"] = {"regra": "Despesas autorizadas incluem extras (2026-12-09)"}
     modalidades_unicas = list(dict.fromkeys(modalidades))
     if len(modalidades_unicas) == 1:
         dados["pagamento"]["modalidade"] = modalidades_unicas[0]
@@ -594,8 +598,32 @@ def _formatar_valor_observacao(valor: str | None, moeda: str | None) -> str | No
     return f"{moeda} {formatado}" if moeda else formatado
 
 
+def _despesas_extras(instrucoes) -> str | None:
+    """"Despesas autorizadas: FATURAR DIARIAS E EXTRAS (EXCETO BEBIDAS
+    ALCOOLICAS)" -> "EXTRAS (EXCETO BEBIDAS ALCOOLICAS)". None quando o
+    voucher autoriza só diárias (com ou sem café)."""
+    for texto in instrucoes:
+        trecho = re.split(r"(?i)despesas\s+autorizadas\s*:", texto)[-1]
+        achado = re.search(r"(?i)\bextras?\b(.*)", trecho)
+        if not achado or re.search(r"(?i)\bsem\s+extras?\b", trecho):
+            continue
+        excecao = re.search(r"(?i)\(?\s*exceto\s+([^)]+?)\s*\)?\s*$", achado.group(1))
+        texto_extras = "EXTRAS"
+        if excecao:
+            texto_extras += f" (EXCETO {' '.join(excecao.group(1).split()).upper()})"
+        return texto_extras
+    return None
+
+
 def _montar_observacao_hits(dados: dict) -> str:
     linhas: list[str] = []
+    modalidade = dados["pagamento"].get("modalidade")
+    extras = dados["pagamento"].get("despesas_extras")
+    # Faturada (modelo do usuário, 2026-12-09): a observação abre com o que
+    # faturar, "FATURAR DIÁRIAS" ou "FATURAR DIÁRIAS E EXTRAS (EXCETO ...)",
+    # e não leva a linha PAGTO.
+    if modalidade == "FATURADO":
+        linhas.append(f"FATURAR DIÁRIAS E {extras}" if extras else "FATURAR DIÁRIAS")
     quantidade = dados["hospede"].get("quantidade_hospedes")
     if quantidade == 1:
         tipo_ocupacao = "SGL"
@@ -615,11 +643,11 @@ def _montar_observacao_hits(dados: dict) -> str:
         linhas.append(" ".join(str(valor).upper() if indice < 2 else str(valor) for indice, valor in enumerate(primeira_linha)))
     confirmacao = dados["reserva"].get("numero_confirmacao") or dados["reserva"].get("localizador")
     linhas.append(f"B2B ({confirmacao})" if confirmacao else "B2B")
-    modalidade = dados["pagamento"].get("modalidade")
+    # Cartão que autoriza debitar extras: a linha do pagamento diz quais, com
+    # a exceção do voucher (pedido de 2026-12-09).
     if modalidade == "CV":
-        linhas.append("PAGTO DAS DIÁRIAS VIA CV (B2B)")
-    elif modalidade == "FATURADO":
-        linhas.append("PAGTO DAS DIÁRIAS FATURADO PARA CNPJ DA EMPRESA (B2B)")
+        cobertura = f"DAS DIÁRIAS E {extras}" if extras else "DAS DIÁRIAS"
+        linhas.append(f"PAGTO {cobertura} VIA CV (B2B)")
     elif modalidade == "PAGAMENTO_DIRETO":
         linhas.append("PAGTO DIRETO PELO HÓSPEDE NA ACOMODAÇÃO (B2B)")
     linhas.append("NF CONFORME VOUCHER")

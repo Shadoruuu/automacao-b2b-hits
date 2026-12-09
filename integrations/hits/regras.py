@@ -599,6 +599,31 @@ def remover_linha(texto_atual: str | None, linha: str) -> str | None:
     return "\n".join(restantes).rstrip()
 
 
+# Linhas que o modelo B2B põe DEPOIS da marca "B2B (localizador)".
+_FIM_BLOCO_B2B = re.compile(r"^(PAGTO\b|NF CONFORME VOUCHER$|ESTACIONAMENTO COM CUSTO$)")
+
+
+def observacao_corrigida(texto_atual: str | None, esperado: str, marca: str) -> str | None:
+    """Observação com o bloco do robô trocado por `esperado` (pedido de
+    2026-12-09: a conferência corrige a observação errada).
+
+    O robô cria o cartão, então o bloco dele começa no início do texto e vai
+    até a última linha do modelo depois da `marca` ("B2B (25609884)"). O que
+    vem depois (avisos, anotações da equipe como "Cartão inválido") é mantido.
+    None se a `marca` não está no texto: o cartão não é do robô."""
+    linhas = (texto_atual or "").rstrip().split("\n")
+    alvo = normalizar_espacos(marca)
+    indice = next((i for i, linha in enumerate(linhas) if normalizar_espacos(linha) == alvo), None)
+    if indice is None:
+        return None
+    fim = indice
+    while fim + 1 < len(linhas) and _FIM_BLOCO_B2B.match(normalizar_espacos(linhas[fim + 1]).upper()):
+        fim += 1
+    do_esperado = {normalizar_espacos(linha) for linha in esperado.split("\n") if linha.strip()}
+    resto = [linha for linha in linhas[fim + 1:] if normalizar_espacos(linha) not in do_esperado]
+    return "\n".join([esperado.rstrip(), *resto]).rstrip()
+
+
 def montar_texto_observacao_coobrastur(
     numero_reserva: str,
     categoria_usada: str,

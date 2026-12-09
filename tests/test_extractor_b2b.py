@@ -95,7 +95,36 @@ def test_faturado_usa_cnpj_da_empresa(texto_voucher_pdf):
     d = extrair(texto)
     assert d["pagamento"]["modalidade"] == "FATURADO"
     assert d["hits"]["empresa_cnpj"] == "44555666000177"
-    assert "FATURADO PARA CNPJ DA EMPRESA" in d["hits"]["observacao_hits"]
+    obs = d["hits"]["observacao_hits"].splitlines()
+    assert obs[0] == "FATURAR DIÁRIAS"
+    assert not any(linha.startswith("PAGTO") for linha in obs)
+    assert obs[-2:] == ["NF CONFORME VOUCHER", "ESTACIONAMENTO COM CUSTO"]
+
+
+def test_faturar_extras_abre_a_observacao(texto_voucher_pdf):
+    # Como no voucher 25609884 (2026-12-09).
+    texto = texto_voucher_pdf.replace("Forma de pagamento: Cartão de Crédito  Token: ZZ99TOK",
+                                      "Forma de pagamento: Faturado")
+    texto = texto.replace("Despesas autorizadas: DEBITAR SOMENTE DIARIAS E CAFE DA MANHA",
+                          "Despesas autorizadas: FATURAR DIARIAS E EXTRAS (EXCETO BEBIDAS ALCOOLICAS)")
+    texto = re.sub(r"Itens de Faturamento:.*\nTAXA TURISMO\n", "Itens de Faturamento: DIARIAS\n", texto)
+    d = extrair(texto)
+    assert d["pagamento"]["despesas_extras"] == "EXTRAS (EXCETO BEBIDAS ALCOOLICAS)"
+    obs = d["hits"]["observacao_hits"].splitlines()
+    assert obs[0] == "FATURAR DIÁRIAS E EXTRAS (EXCETO BEBIDAS ALCOOLICAS)"
+    assert not any(linha.startswith("PAGTO") for linha in obs)
+
+
+def test_debitar_extras_no_cartao_entra_na_linha_do_pagamento(texto_voucher_pdf):
+    texto = texto_voucher_pdf.replace("Despesas autorizadas: DEBITAR SOMENTE DIARIAS E CAFE DA MANHA",
+                                      "Despesas autorizadas: DEBITAR DIARIAS E EXTRAS")
+    d = extrair(texto)
+    assert "PAGTO DAS DIÁRIAS E EXTRAS VIA CV (B2B)" in d["hits"]["observacao_hits"].splitlines()
+
+
+def test_somente_diarias_nao_cita_extras(voucher_extraido):
+    assert voucher_extraido["pagamento"]["despesas_extras"] is None
+    assert "PAGTO DAS DIÁRIAS VIA CV (B2B)" in voucher_extraido["hits"]["observacao_hits"].splitlines()
 
 
 def test_estacionamento_com_custo_entra_na_observacao(texto_voucher_pdf):
