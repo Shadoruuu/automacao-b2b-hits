@@ -201,7 +201,8 @@ function renderColeta(){
   document.getElementById("qtdConferir").textContent=conta(x=>["conferir","incerta"].includes(x.status));
   document.getElementById("qtdConcluidas").textContent=conta(x=>["concluida","duplicada","cancelada"].includes(x.status));
   const u=coleta.ultima_coleta;
-  document.getElementById("agendaColeta").innerHTML=textoAgenda(coleta.agenda?.coleta,"Leitura automática dos e-mails");
+  document.getElementById("agendaColeta").innerHTML=textoAgenda(coleta.agenda?.coleta,"Leitura automática dos e-mails")
+    +" "+textoAgenda(coleta.agenda?.insercao,"Inserção automática no HITS (novas e paradas no meio)");
   document.getElementById("ultimaColeta").textContent=u?`Última coleta em ${dataHora(u.criado_em)} por ${u.usuario||"—"}. ${u.detalhe}`:"Nenhuma coleta feita ainda.";
   const emLote=conta(x=>coleta.inseriveis_em_lote.includes(x.status));
   document.getElementById("btnColetar").disabled=Boolean(robos.leitura?.rodando);

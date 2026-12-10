@@ -375,6 +375,19 @@ def test_reserva_realizada_no_hits_nao_e_conferida(ambiente, tmp_path):
     registro.fechar()
 
 
+def test_navegador_fechado_interrompe_a_conferencia(ambiente):
+    # 2026-12-10: o navegador fechou e as 4 reservas do lote deram o mesmo erro.
+    _outlook, hits = ambiente
+    localizador = _inserir_uma(hits)
+    hits.conferencia = RuntimeError("Falha ao trocar de unidade pra 'X': Page.goto: "
+                                    "Target page, context or browser has been closed")
+    resumo = robo.executar_conferencia("Automático", [localizador, localizador, localizador])
+    assert len(hits.conferidas) == 1                       # não insiste nas demais
+    assert [c["resultado"] for c in _conferencias()] == ["erro"]
+    assert localizador in robo.nunca_conferidas()           # volta na próxima rodada
+    assert "1 de 3" in resumo
+
+
 def test_api_conferencia(cliente, ambiente):
     _outlook, hits = ambiente
     assert cliente.post("/api/conferencia/iniciar", json={}).status_code == 400
@@ -507,17 +520,18 @@ def _agenda(monkeypatch, ocupado=False, pendentes=("123",)):
     monkeypatch.setattr(robo, "iniciar_conferencia", conferencia)
     monkeypatch.setattr(robo, "nunca_conferidas", lambda: list(pendentes))
     inicio = _dt(2026, 12, 7, 8, 0)
-    return agenda_mod.Agenda(10, 60, agora=inicio), inicio, chamadas
+    return agenda_mod.Agenda(10, 60, agora=inicio, cancelamento_min=0, insercao_min=0), inicio, chamadas
 
 
 def test_agenda_le_emails_a_cada_10_min_e_confere_a_cada_hora(monkeypatch):
     agenda, inicio, chamadas = _agenda(monkeypatch)
     assert agenda.giro(inicio) == []                                  # nada vencido ao subir
     assert agenda.giro(inicio + _td(minutes=1)) == ["coleta"]
+    assert agenda.giro(inicio + _td(minutes=4)) == ["conferencia"]    # 1ª conferência depois da leitura
     assert agenda.giro(inicio + _td(minutes=5)) == []
     assert agenda.giro(inicio + _td(minutes=11)) == ["coleta"]
     # As duas venceram: robôs independentes, disparam no mesmo giro.
-    assert agenda.giro(inicio + _td(minutes=60)) == ["coleta", "conferencia"]
+    assert agenda.giro(inicio + _td(minutes=64)) == ["coleta", "conferencia"]
     assert ("coleta", "Automático", True) in chamadas
     assert ("conferencia", "Automático", ["123"]) in chamadas
 
@@ -669,13 +683,52 @@ def test_parada_pedida_na_espera_nao_abre_o_hits(monkeypatch):
         robo.ROBOS["cancelamento"].estado = robo._estado_inicial()
 
 
-def test_agenda_de_cancelamento_desligada_por_padrao_e_ligavel(monkeypatch):
-    monkeypatch.delenv("AUTOMACAO_CANCELAMENTO_MIN", raising=False)
+def test_agenda_padrao_le_insere_e_cancela_a_cada_5_min(monkeypatch):
+    for nome in ("AUTOMACAO_COLETA_MIN", "AUTOMACAO_INSERCAO_MIN", "AUTOMACAO_CANCELAMENTO_MIN",
+                 "AUTOMACAO_CONFERENCIA_MIN"):
+        monkeypatch.delenv(nome, raising=False)
+    estado = agenda_mod.Agenda().estado()
+    assert {nome: t["intervalo_min"] for nome, t in estado.items()} == {
+        "coleta": 5, "insercao": 5, "cancelamento": 5, "conferencia": 5}
+
+
+def test_insercao_automatica_pega_so_novas_e_paradas_no_meio(ambiente, monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(robo, "iniciar_insercao", lambda usuario, ids: chamadas.append((usuario, ids)))
+    with banco.connect() as conn:
+        conn.execute("DELETE FROM fila")
+    vazia = dict.fromkeys(("localizador", "hotel", "check_in", "check_out", "hospede", "composicao",
+                           "categoria", "categoria_alocada", "valor", "detalhe", "voucher"))
+    for minuto, status in enumerate(("pendente", "criada", "correcao_pendente", "erro", "incerta",
+                                     "bloqueada", "concluida")):
+        robo._salvar_na_fila({**vazia, "entry_id": f"email-{status}", "tipo": "reserva", "assunto": status,
+                              "recebido_em": f"2026-12-10T08:{minuto:02d}:00", "status": status})
+    inicio = _dt(2026, 12, 10, 8, 0)
+    agenda = agenda_mod.Agenda(0, 0, agora=inicio, cancelamento_min=0, insercao_min=5)
+    assert agenda.giro(inicio + _td(minutes=1)) == []
+    assert agenda.giro(inicio + _td(minutes=2)) == ["insercao"]
+    assert chamadas == [("Automático", ["email-pendente", "email-criada", "email-correcao_pendente"])]
+    assert agenda.giro(inicio + _td(minutes=5)) == []
+    assert agenda.giro(inicio + _td(minutes=7)) == ["insercao"]          # 5 min depois
+
+
+def test_insercao_automatica_sem_pendentes_nao_abre_o_hits(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(robo, "pendentes_de_insercao", lambda: [])
+    monkeypatch.setattr(robo, "iniciar_insercao", lambda usuario, ids: chamadas.append(ids))
+    inicio = _dt(2026, 12, 10, 8, 0)
+    agenda = agenda_mod.Agenda(0, 0, agora=inicio, cancelamento_min=0, insercao_min=5)
+    assert agenda.giro(inicio + _td(minutes=2)) == []
+    assert chamadas == [] and agenda.estado()["insercao"]["resultado"] == "nada a inserir"
+
+
+def test_agenda_de_cancelamento_desligavel_e_dispara(monkeypatch):
+    monkeypatch.setenv("AUTOMACAO_CANCELAMENTO_MIN", "0")
     assert agenda_mod.Agenda(10, 60).estado()["cancelamento"]["proxima"] is None
     chamadas = []
     monkeypatch.setattr(robo, "pendentes_de_cancelamento", lambda: ["email-cancel"])
     monkeypatch.setattr(robo, "iniciar_cancelamento", lambda usuario, ids: chamadas.append((usuario, ids)))
     inicio = _dt(2026, 12, 8, 8, 0)
-    agenda = agenda_mod.Agenda(0, 0, agora=inicio, cancelamento_min=10)
-    assert agenda.giro(inicio + _td(minutes=2)) == ["cancelamento"]
+    agenda = agenda_mod.Agenda(0, 0, agora=inicio, cancelamento_min=10, insercao_min=0)
+    assert agenda.giro(inicio + _td(minutes=3)) == ["cancelamento"]
     assert chamadas == [("Automático", None)]

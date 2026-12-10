@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -49,6 +50,9 @@ log = logging.getLogger(__name__)
 # pessoa conferiu no HITS que a reserva não foi criada.
 INSERIVEIS_EM_LOTE = ("pendente", "erro", "criada", "correcao_pendente")
 INSERIVEIS = INSERIVEIS_EM_LOTE + ("conferir", "incerta")
+# Inserção automática (agenda): novas e as que pararam no meio. Erro e incerta
+# ficam para o botão, senão uma reserva com problema voltaria ao HITS a cada giro.
+INSERIVEIS_AUTOMATICO = ("pendente", "criada", "correcao_pendente")
 ETAPAS = ("leitura", "criacao", "correcao", "conferencia")
 # E-mails de cancelamento (fila.tipo = 'cancelamento') que o robô de cancelamento processa.
 CANCELAVEIS_EM_LOTE = ("cancelamento",)
@@ -66,6 +70,19 @@ def _estado_inicial() -> dict:
 
 class RoboOcupado(RuntimeError):
     pass
+
+
+class NavegadorFechado(RuntimeError):
+    """O navegador do HITS foi fechado (à mão ou por queda) no meio do lote."""
+
+
+def navegador_fechado(erro: BaseException) -> bool:
+    texto = str(erro)
+    while erro.__cause__ is not None:
+        erro = erro.__cause__
+        texto += " " + str(erro)
+    return bool(re.search(r"(?i)target page, context or browser has been closed|browser has been closed"
+                          r"|target closed", texto))
 
 
 class RoboParado(RuntimeError):
@@ -321,6 +338,10 @@ def iniciar_insercao(usuario: str, entry_ids: list[str] | None) -> int:
             f"SELECT entry_id FROM fila WHERE status='incerta' AND entry_id IN ({','.join('?' * len(ids))})", ids)]
     ROBOS["insercao"].disparar("insercao", usuario, len(ids), executar_insercao, usuario, ids, repetir)
     return len(ids)
+
+
+def pendentes_de_insercao() -> list[str]:
+    return _ids_da_fila("reserva", INSERIVEIS_AUTOMATICO, INSERIVEIS, None)
 
 
 def pendentes_de_cancelamento() -> list[str]:
@@ -821,7 +842,15 @@ def _conferir_lote(usuario: str, localizadores: list[str]) -> str:
                     if _parada_pedida():
                         _mensagem("Parado a pedido antes da próxima reserva.", "aviso")
                         break
-                    resultado, interrompida = _conferir_um(usuario, localizador, sistema, registro)
+                    try:
+                        resultado, interrompida = _conferir_um(usuario, localizador, sistema, registro)
+                    except NavegadorFechado:
+                        # Sem navegador, as demais dariam o mesmo erro (30 s cada).
+                        # Ficam como nunca conferidas: a próxima rodada abre outro.
+                        finais["erro"] = finais.get("erro", 0) + 1
+                        _mensagem("O navegador do HITS foi fechado: conferência interrompida. As reservas "
+                                  "que faltaram voltam na próxima rodada.", "aviso")
+                        break
                     finais[resultado] = finais.get(resultado, 0) + 1
                     _atualizar(feitos=indice)
                     if interrompida:
@@ -912,6 +941,8 @@ def _conferir_um(usuario: str, localizador: str, sistema, registro: Registro) ->
         _salvar_conferencia(usuario, localizador, voucher, hotel, "erro", None, detalhe)
         registrar_log("ocorrencia", detalhe, localizador=localizador, voucher=voucher, hotel=hotel, usuario=usuario)
         _mensagem(f"{localizador}: {detalhe}", "erro")
+        if navegador_fechado(erro):
+            raise NavegadorFechado(str(erro)) from erro
         return "erro", isinstance(erro, InterrupcaoManual)
 
     campos = {campo: list(valores) for campo, valores in campos.items()}

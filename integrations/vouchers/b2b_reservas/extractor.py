@@ -189,6 +189,16 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
         elif any(chave in normalizada for chave in ("hotel", "hospedagem", "check in", "reserva")):
             contexto = normalizada
 
+        # Layout com "Agência:" no fim da linha do Emissor (voucher 25629183, VOLL):
+        # "Emissor: X  Email: y  Telefone: z  Agência: VOLL S.A". A linha seguinte
+        # ("Ponto de venda: ...  CNPJ: ...") é o CNPJ da agência.
+        agencia_inline = None
+        if not bloco_hospede and not normalizada.startswith(("agencia", "agency")):
+            agencia_inline = re.search(r"(?i)(?<!\S)ag[eê]ncia\s*:\s*(.+?)\s*(?:\s{2,}|$)", linha)
+        if agencia_inline:
+            contexto = "agencia"
+            campos.setdefault("agencia_nome", []).append((agencia_inline.group(1).strip(), linha, indice))
+
         rotulado = _rotulo_valor(linha)
         if rotulado is None and bloco_hospede and re.match(r"(?i)^\s*nome\s*[:：]", linha):
             valor_nome = re.split(r"[:：]", linha, maxsplit=1)[1].strip()
@@ -468,9 +478,8 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
         }
     elif len(modalidades_unicas) > 1:
         dados["auditoria"]["opcoes_candidatas"]["pagamento.modalidade"] = modalidades_unicas
-    if dados["pagamento"]["modalidade"] == "FATURADO" and dados["pagamento"]["empresa_cnpj"]:
-        dados["hits"]["empresa_cnpj"] = dados["pagamento"]["empresa_cnpj"]
-        fontes["hits.empresa_cnpj"] = {"regra": "cobranca FATURADO usa CNPJ do bloco Empresa"}
+    # A empresa no HITS é sempre a agência ("Reservado por"), também no faturado;
+    # o CNPJ do bloco Empresa ("Reservado para") fica só em pagamento.empresa_cnpj.
 
     estacionamento_com_custo = False
     for linha in linhas:

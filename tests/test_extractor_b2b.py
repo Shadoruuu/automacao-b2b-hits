@@ -86,7 +86,23 @@ def test_cartao_e_faturado_no_mesmo_voucher_fica_para_conferencia(texto_voucher_
     assert set(d["auditoria"]["opcoes_candidatas"]["pagamento.modalidade"]) == {"CV", "FATURADO"}
 
 
-def test_faturado_usa_cnpj_da_empresa(texto_voucher_pdf):
+def test_agencia_no_fim_da_linha_do_emissor(texto_voucher_pdf):
+    # Layout da VOLL (voucher 25629183): "Agência:" no fim da linha do Emissor e
+    # o CNPJ da agência na linha "Ponto de venda", igual ao da empresa.
+    texto = texto_voucher_pdf.replace(
+        "    Emissor: AGENCIA EXEMPLO  Email: reservas@agenciaexemplo.com.br  Telefone: 4130000000\n"
+        "   Agência: FILIAL EXEMPLO - CENTRO  Ponto de venda: PVTESTE  CNPJ: 11222333000181\n"
+        "  Empresa: EMPRESA FICTICIA S/A  CNPJ: 44555666000177\n",
+        "     Emissor: WEBEXEMPLO  Email: ajuda@agenciaexemplo.com.br  Telefone: 3135557830  Agência: AGENCIA X S.A\n"
+        "  Ponto de venda: CLIENTE Y  CNPJ: 09306896000106\n"
+        "  Empresa: AGENCIA X S.A.  CNPJ: 09306896000106\n")
+    d = extrair(texto)
+    assert d["agencia"]["nome"] == "AGENCIA X S.A"
+    assert d["agencia"]["cnpj"] == d["hits"]["empresa_cnpj"] == "09306896000106"
+    assert "agencia.cnpj" not in d["validacao"]["campos_ausentes"]
+
+
+def test_faturado_usa_cnpj_da_agencia(texto_voucher_pdf):
     texto = texto_voucher_pdf.replace("Forma de pagamento: Cartão de Crédito  Token: ZZ99TOK",
                                       "Forma de pagamento: FATURADO")
     texto = texto.replace("Despesas autorizadas: DEBITAR SOMENTE DIARIAS E CAFE DA MANHA",
@@ -94,7 +110,8 @@ def test_faturado_usa_cnpj_da_empresa(texto_voucher_pdf):
     texto = re.sub(r"Itens de Faturamento:.*\nTAXA TURISMO\n", "Itens de Faturamento: DIARIAS\n", texto)
     d = extrair(texto)
     assert d["pagamento"]["modalidade"] == "FATURADO"
-    assert d["hits"]["empresa_cnpj"] == "44555666000177"
+    assert d["hits"]["empresa_cnpj"] == "11222333000181"         # "Reservado por" (agência)
+    assert d["pagamento"]["empresa_cnpj"] == "44555666000177"    # "Reservado para" fica só registrado
     obs = d["hits"]["observacao_hits"].splitlines()
     assert obs[0] == "FATURAR DIÁRIAS"
     assert not any(linha.startswith("PAGTO") for linha in obs)

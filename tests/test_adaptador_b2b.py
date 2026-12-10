@@ -55,12 +55,13 @@ def test_bloqueios(voucher_extraido, mexer, trecho):
     assert any(trecho in b for b in resultado.bloqueios), resultado.bloqueios
 
 
-def test_faturado_usa_nome_e_cnpj_da_empresa(voucher_extraido):
+def test_faturado_usa_nome_e_cnpj_da_agencia(voucher_extraido):
     voucher_extraido["pagamento"]["modalidade"] = "FATURADO"
-    voucher_extraido["hits"]["empresa_cnpj"] = "44555666000177"
     dados = adaptar(voucher_extraido, HOTEIS).reserva.dados
-    assert dados["empresa"] == "EMPRESA FICTICIA S/A"
-    assert dados["empresa_cnpj"] == "44555666000177"
+    assert dados["empresa"] != "EMPRESA FICTICIA S/A"
+    assert dados["empresa"] == (voucher_extraido["agencia"].get("nome_faturamento")
+                                or voucher_extraido["agencia"]["nome"])
+    assert dados["empresa_cnpj"] == "11222333000181"
 
 
 def test_portal_desconhecido():

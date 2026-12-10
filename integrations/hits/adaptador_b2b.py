@@ -124,10 +124,8 @@ def adaptar(voucher: dict, hoteis: list[dict] | None = None) -> ResultadoAdaptac
     if not email:
         bloqueios.append("Sem e-mail de contato: o HITS exige ao menos um contato.")
 
-    if pagamento.get("modalidade") == "FATURADO":
-        empresa = pagamento.get("empresa_nome") or ""
-    else:
-        empresa = agencia.get("nome_faturamento") or agencia.get("nome") or ""
+    # Empresa no HITS = agência do bloco "Reservado por", em qualquer forma de pagamento.
+    empresa = agencia.get("nome_faturamento") or agencia.get("nome") or ""
 
     dados = {
         "portal": "B2B_RESERVAS",

@@ -46,8 +46,8 @@ A aplicação lê os vouchers de reservas B2B que chegam por e-mail no Outlook, 
                     │ robo.py: ROBOS = leitura + inserção + conferência + cancelamento│
                     │   cada um: 1 thread, estado e botão de parar próprios;          │
                     │   no HITS se revezam (_vez_no_hits); tela consulta a cada 1,5 s │
-                    │ agenda.py: giro de 30 s → coleta a cada 10 min, conferência a   │
-                    │            cada 60 min, cancelamento (desligado por padrão)     │
+                    │ agenda.py: giro de 30 s → coleta, inserção, cancelamento e      │
+                    │            conferência a cada 5 min                             │
                     │ banco.py: automacao.db (users, sessions, fila, conferencias,    │
                     │           log_operacoes)                                        │
                     └────┬──────────────────────────┬──────────────────────────────────┘
@@ -84,7 +84,7 @@ Situação: **núcleo** = usado em produção; **apoio** = usado só pela linha 
 |---|---|---|
 | `app.py` | núcleo | App FastAPI: autenticação (PBKDF2 + cookie de sessão), endpoints, tarefas de fundo (limpeza diária, agenda) |
 | `robo.py` | núcleo | Classe `Robo` e `ROBOS` (leitura, inserção, conferência, cancelamento): disparo, execução, estado de progresso e parada de cada robô; revezamento no HITS; gravação em `fila`, `conferencias` e `log_operacoes` |
-| `agenda.py` | núcleo | Trabalhos automáticos (coleta e conferência) com intervalos do `.env` |
+| `agenda.py` | núcleo | Trabalhos automáticos (coleta, inserção, cancelamento e conferência) com intervalos do `.env` |
 | `banco.py` | núcleo | Conexão SQLite, criação e migração do esquema, `registrar_log` |
 | `static/index.html`, `app.js`, `style.css`, `base.css` | núcleo | Tela: faixa dos três robôs; abas Inserção, Conferência, Cancelamento, Log e Equipe; visual da TRI Central de Automações |
 
@@ -152,7 +152,7 @@ Situação: **núcleo** = usado em produção; **apoio** = usado só pela linha 
 
 ### 3.1 Coleta (só lê)
 
-Disparo: botão "Coletar e-mails não lidos" ou a agenda, a cada 10 min.
+Disparo: botão "Coletar e-mails não lidos" ou a agenda, a cada 5 min.
 Código: `robo.executar_coleta`.
 
 Roda no robô `leitura`, um trabalho à parte que alimenta o robô de inserção e o de cancelamento.
@@ -202,7 +202,7 @@ registro.obter(localizador)
 
 ### 3.3 Conferência (lê e corrige o que é seguro)
 
-Disparo: aba Conferência (selecionadas ou todas) ou a agenda, a cada 60 min, só para as reservas **nunca conferidas**.
+Disparo: aba Conferência (selecionadas ou todas) ou a agenda, a cada 5 min, só para as reservas **nunca conferidas**.
 Código: `robo.executar_conferencia` → `_conferir_um` → `SistemaReservas.conferir_reserva`.
 
 - Conferíveis: registro com voucher, `dados_json` e status `concluida` ou `conferir`.
@@ -218,16 +218,22 @@ Código: `robo.executar_conferencia` → `_conferir_um` → `SistemaReservas.con
 
 `web/agenda.py`, chamada por `app._trabalhos_automaticos` a cada `GIRO_S = 30` s, numa thread (`asyncio.to_thread`).
 
-- Coleta: a primeira roda 1 min depois de o servidor subir, depois a cada `AUTOMACAO_COLETA_MIN` (padrão 10).
-- Conferência: a primeira roda depois de um intervalo inteiro, depois a cada `AUTOMACAO_CONFERENCIA_MIN` (padrão 60).
-- Cancelamento: desligado por padrão (`AUTOMACAO_CANCELAMENTO_MIN=0`). Ligado, a primeira roda 2 min depois de o servidor subir e só abre o HITS se houver aviso pendente (`robo.pendentes_de_cancelamento`).
+- **Coleta:** a primeira roda 1 min depois de o servidor subir, depois a cada `AUTOMACAO_COLETA_MIN` (padrão 5).
+- **Inserção (grava no HITS):** a primeira roda 2 min depois de o servidor subir, depois a cada `AUTOMACAO_INSERCAO_MIN` (padrão 5).
+  - Pega só as reservas `pendente`, `criada` e `correcao_pendente` (`robo.pendentes_de_insercao`).
+  - `erro` e `incerta` ficam para o botão: uma reserva com problema não volta ao HITS a cada giro.
+  - Sem pendentes, não abre o HITS.
+  - Uma pausa de intervenção sem ninguém olhando cancela sozinha em 30 min, e a reserva fica como `erro`.
+- **Cancelamento:** a primeira roda 3 min depois de o servidor subir, depois a cada `AUTOMACAO_CANCELAMENTO_MIN` (padrão 5). Só abre o HITS se houver aviso pendente (`robo.pendentes_de_cancelamento`).
+- **Conferência:** a primeira roda 4 min depois de o servidor subir, depois a cada `AUTOMACAO_CONFERENCIA_MIN` (padrão 5). Só abre o HITS se houver reserva nunca conferida.
+- Os botões manuais de cada aba continuam valendo.
 - Cada trabalho só olha o próprio robô: vários podem disparar no mesmo giro. Se o robô dele estiver ocupado (`RoboOcupado`), tenta no próximo giro sem perder a vez.
 - O usuário registrado no log é `"Automático"`. Valor `0` desliga o trabalho.
 - O estado da agenda (`ultima`, `proxima`, `resultado`) vai junto nas respostas de `/api/coleta`, `/api/conferencia`, `/api/cancelamento` e `/api/robos`.
 
 ### 3.5 Cancelamento (grava no HITS)
 
-Disparo: aba Cancelamento ("Cancelar pendentes no HITS" ou o botão da linha) ou a agenda, se ligada.
+Disparo: aba Cancelamento ("Cancelar pendentes no HITS" ou o botão da linha) ou a agenda, a cada 5 min.
 Código: `robo.executar_cancelamento` → `_cancelar_da_fila` → `_cancelar_um` → `insercao_b2b.cancelar` → `SistemaReservas.cancelar_reserva`.
 
 1. **E-mail**: o portal manda "Cancelamento da Reserva: <localizador> …"; o PDF anexo traz "Reserva: <localizador> Cancelada". O extrator marca `reserva.status_portal = "CANCELADA"` e lê o número.
@@ -286,7 +292,7 @@ auditoria:   documento {origem, formato, conteudo_registrado_em, nome_original, 
 | `categoria_voucher` | `"LUXO"` | Categoria vendida |
 | `categoria_obrigatoria` | `STANDARD` / `LUXO` | Nível mínimo para a escolha de categoria |
 | `valor` | `"1.850,00"` | Total da hospedagem em BRL |
-| `agencia`, `empresa`, `empresa_cnpj`, `forma_pagamento` | | Empresa no HITS (faturado = empresa do pagamento) |
+| `agencia`, `empresa`, `empresa_cnpj`, `forma_pagamento` | | Empresa no HITS = agência do bloco "Reservado por" (também no faturado) |
 | `observacao_hits` | texto | Observação esperada |
 | `auditoria` | ver 4.1 | Só `documento` é guardado no registro |
 | `categoria_alocada`, `categoria_alocada_codigo` | `"LUXO CA"`, `"CALX"` | Preenchidos depois da criação |
@@ -548,8 +554,8 @@ Tudo no `.env` da raiz (modelo em `.env.example`).
 | `HITS_DIAS_CAPTURAS` | `30` | Retenção das capturas (0 = nunca apaga) |
 | `HITS_PROMOTOR` | `PILOTO TESTE` | Promotor posto em toda reserva (vazio desliga) |
 | `OUTLOOK_MAILBOX_NAME`, `OUTLOOK_FOLDER_NAME`, `OUTLOOK_FOLDER_PARENT` | `Caixa centralizadora`, `B2B`, `Inbox` | Caixa e pasta lidas |
-| `AUTOMACAO_COLETA_MIN`, `AUTOMACAO_CONFERENCIA_MIN` | `10`, `60` | Agenda (0 desliga) |
-| `AUTOMACAO_CANCELAMENTO_MIN` | `0` | Cancelamento automático dos avisos (0 = só pelo botão) |
+| `AUTOMACAO_COLETA_MIN`, `AUTOMACAO_INSERCAO_MIN`, `AUTOMACAO_CONFERENCIA_MIN` | `5`, `5`, `5` | Agenda (0 desliga) |
+| `AUTOMACAO_CANCELAMENTO_MIN` | `5` | Cancelamento automático dos avisos (0 = só pelo botão) |
 | `HITS_MOTIVO_CANCELAMENTO` | `CANCELOU A RESERVA` | Motivo escolhido no HITS ao cancelar |
 | `AUTOMACAO_ROBOS_EM_PARALELO` | `false` | `true` deixa os robôs usarem o HITS ao mesmo tempo (não testado) |
 | `AUTOMACAO_WEB_DB` | `./automacao.db` | Banco da interface |
@@ -584,6 +590,18 @@ iniciar-servidor.bat     # ou: .venv\Scripts\python.exe -m uvicorn web.app:app -
 Requisitos do computador: Windows, Outlook Classic aberto com a caixa configurada, acesso ao HITS. O robô abre uma janela de navegador **nesse** computador.
 
 Rode o servidor numa janela própria (`iniciar-servidor.bat`): se ele subir dentro de uma sessão de terminal do editor, cai quando essa sessão termina (o processo sai com código 4, sem erro no log).
+
+**Servidor 24/7.** No computador da operação, a interface fica no ar pela tarefa agendada `AutomacaoB2B-Servidor24h`, registrada uma vez com `powershell -ExecutionPolicy Bypass -File instalar-servidor-24h.ps1`.
+- A tarefa roda o `servidor-24h.ps1` ao entrar no Windows e de novo a cada 5 minutos. Se já houver um supervisor rodando, a cópia nova sai na hora.
+- O supervisor consulta `/api/auth/status` a cada minuto. Se nada escuta na porta 8000, sobe o servidor; se a porta responde mas fica 5 minutos sem resposta, mata o processo e sobe de novo.
+- O uvicorn roda num console próprio, minimizado. Ele não subia por `cmd /c` porque um Ctrl+C de outra janela derrubava o servidor e o supervisor juntos (saída 0xC000013A).
+- Logs em `logs/`:
+  - `servidor-24h.log`: subidas e quedas;
+  - `servidor-erros.log`: log do uvicorn;
+  - os arquivos `.anterior` guardam a execução anterior.
+- Não use `iniciar-servidor.bat` com a tarefa ativa: os dois disputariam a porta.
+- A tarefa só roda com o usuário logado (o robô precisa da sessão para abrir o navegador). Depois de reiniciar o Windows é preciso entrar no usuário, ou ligar o logon automático.
+- Para remover: `Unregister-ScheduledTask -TaskName AutomacaoB2B-Servidor24h -Confirm:$false`.
 
 ### Testes
 

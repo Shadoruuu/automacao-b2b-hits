@@ -17,3 +17,6 @@ data/
 *.sqlite
 *.sqlite3
 *.db
+
+# Logs do servidor 24h (servidor-24h.ps1)
+logs/

@@ -692,14 +692,18 @@ class SistemaReservas:
         # Pedido de 2026-12-09: a conferência corrige a observação errada.
         # Só no modelo B2B, que tem o bloco do robô reconhecível.
         if reserva is not None and reserva.dados.get("observacao_hits"):
-            self._corrigir_observacao(esperado, reserva)
-            return (esperado, gravado, "corrigido")
+            if self._corrigir_observacao(esperado, reserva):
+                return (esperado, gravado, "corrigido")
         return (esperado, gravado, "divergente")
 
-    def _corrigir_observacao(self, esperado: str, reserva: Reserva) -> None:
+    def _corrigir_observacao(self, esperado: str, reserva: Reserva) -> bool:
         """Troca o bloco do robô no cartão com a marca "B2B (localizador)"
-        pelo texto `esperado`, mantendo o que a equipe escreveu depois. Sem
-        cartão com a marca, grava uma Observação Recepção nova."""
+        pelo texto `esperado`, mantendo o que a equipe escreveu depois.
+
+        Pedido de 2026-12-10: a conferência altera a observação existente,
+        nunca grava outra ao lado. Sem cartão com a marca mas com outras
+        observações, não mexe e devolve False (fica divergente para a equipe
+        ver); só grava uma nova se a reserva não tem observação nenhuma."""
         cfg = config.SELETORES["observacoes"]
         marca = next((linha for linha in esperado.split("\n")
                       if reserva.localizador_canal() and reserva.localizador_canal() in linha), "")
@@ -711,8 +715,12 @@ class SistemaReservas:
                 if observacao_corrigida(texto, esperado, marca) is not None:
                     cartao = cartoes.nth(indice)
                     break
+        if cartao is None and cartoes.count():
+            log.warning("Conferência: a reserva já tem observação, mas nenhuma com %r; não gravo outra "
+                        "(fica divergente para conferir à mão).", marca or reserva.localizador_canal())
+            return False
         if cartao is None:
-            log.info("Conferência: sem observação do robô na reserva; gravo uma nova.")
+            log.info("Conferência: reserva sem observação nenhuma; gravo a do robô.")
             self._pagina.click(cfg["botao_adicionar"])
             self._selecionar(cfg["tipo_select"], cfg["tipo_label_observacao_recepcao"])
             self._pagina.fill(cfg["texto"], esperado)
@@ -730,6 +738,7 @@ class SistemaReservas:
         self._pagina.click(cfg["botao_confirmar"])
         ultima = next(linha for linha in reversed(novo.split("\n")) if linha.strip())
         self._esperar_observacao(cfg, esperado, ultima)
+        return True
 
     # ------------------------------------------------------------ promotor
     def _promotores_gravados(self) -> list[str]:
@@ -755,8 +764,13 @@ class SistemaReservas:
         Idempotente: com o promotor já gravado, não faz nada. Escolher a
         sugestão grava na hora; confirma relendo os cartões."""
         nome = config.PROMOTOR
+        if not nome:
+            return
+        # A tela de Anexos pode ter ficado aberta (anexo que pediu intervenção e
+        # a pessoa clicou em Seguir, ou um Repetir): cobre o campo Promotores.
+        self._fechar_janela_anexos()
         # Pedido de 2026-12-09: com qualquer promotor já gravado, não põe outro.
-        if not nome or self._promotores_carregados():
+        if self._promotores_carregados():
             return
         cfg = config.SELETORES["promotores"]
         campo = self._pagina.locator(cfg["campo"])
@@ -783,6 +797,7 @@ class SistemaReservas:
         """Promotor na reserva aberta; se não houver nenhum, põe e relê.
         Qualquer promotor já gravado vale (pedido de 2026-12-09)."""
         nome = config.PROMOTOR
+        self._fechar_janela_anexos()
         gravados = self._promotores_carregados()
         if gravados:
             return (nome, " | ".join(gravados), "correto")
@@ -2196,10 +2211,17 @@ class SistemaReservas:
         if not botao_enviar.is_visible() or not botao_enviar.is_enabled():
             raise ErroSistema("O HITS não habilitou o envio do PDF selecionado.")
         botao_enviar.click()
-        self._pagina.wait_for_timeout(700)
-        corpo = self._pagina.locator("body").inner_text()
-        salvo = self._pagina.get_by_text("Salvo com sucesso", exact=True).count() > 0
-        if not salvo or nome_upload not in corpo or "arquivos selecionados" in corpo:
+        # O envio leva alguns segundos: enquanto isso a tela segue com "arquivos
+        # selecionados" e "Sem dados" (2026-12-10, reserva 767341: conferido após
+        # 0,7 s deu falso erro; o arquivo apareceu salvo logo depois).
+        enviado = False
+        for _ in range(40):
+            self._pagina.wait_for_timeout(500)
+            corpo = self._pagina.locator("body").inner_text()
+            if nome_upload in corpo and "arquivos selecionados" not in corpo and "Sem dados" not in corpo:
+                enviado = True
+                break
+        if not enviado:
             raise ErroSistema(
                 "O HITS recebeu o PDF B2B, mas não confirmou sua presença na lista de anexos. Confira antes de repetir."
             )

@@ -224,3 +224,26 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 ## 2026-12-09 — Promotor existente e reservas Realizadas (pedido do usuário)
 - Já havendo promotor gravado na reserva, qualquer um, o robô não põe outro, nem na inserção nem na conferência; a conferência dá o campo como correto e mostra o nome gravado. A leitura dos promotores agora espera até 3 s pelos cartões, que carregam depois do resto da reserva.
 - Reserva com a linha ativa "Realizada" (check-in já processado) não é conferida: o status é lido na lista antes de abrir a reserva (`_parar_se_cancelada` guarda `_status_ativo`), e a conferência para com `ReservaRealizada`. Fica registrada como conferida (`ok`) com o aviso, para a agenda não voltar a ela.
+
+## 2026-12-10 — Empresa no HITS é sempre a agência (pedido do usuário)
+- O CNPJ e o nome da empresa vêm sempre do bloco "Reservado por" do voucher (a agência), também em reserva faturada. Antes, no faturado, valia o bloco "Reservado para" (a empresa do hóspede).
+- O CNPJ de "Reservado para" continua lido em `pagamento.empresa_cnpj`, só como registro.
+- Caso do pedido: 25630670, com PROMOTIONAL TRAVEL 40434458000173 em vez de DIVCOM 03755215000534.
+- A conferência não compara a empresa, então reservas já inseridas não mudam.
+
+## 2026-12-10 — Leitura, inserção e cancelamento automáticos a cada 5 min (pedido do usuário)
+- A agenda passa a ler os e-mails, inserir no HITS, cancelar e conferir a cada 5 min (conferência só das nunca conferidas). Os botões manuais continuam.
+- A inserção automática pega só as reservas novas (`pendente`) e as paradas no meio (`criada`, `correcao_pendente`).
+- `erro` e `incerta` ficam para o botão. Sem essa trava, uma reserva com problema voltaria ao HITS a cada 5 min, e uma incerta poderia virar duplicada.
+- Uma intervenção pedida sem ninguém olhando cancela sozinha em 30 min. Nesse tempo os outros robôs esperam a vez no HITS.
+
+## 2026-12-10 — Conferência altera a observação existente, nunca grava outra (pedido do usuário)
+
+- Achado ao vivo (25627594, voucher 767341): a observação antiga estava numa linha só
+  ("SGL LUXO R$ 229,00 - B2B (25627594) - PAGTO ... - ESTACIONAMENTO COM CUSTO."). A
+  correção só reconhecia "B2B (localizador)" como linha inteira, não achou o cartão do
+  robô e gravou uma Observação Recepção nova ao lado da antiga.
+- Agora a marca vale também no meio da linha (a linha inteira é o bloco do robô; o que
+  a equipe escreveu nas linhas seguintes fica).
+- Com observação na reserva mas nenhuma com a marca, a conferência não grava nada e
+  deixa a reserva como divergente. Só grava uma observação nova se a reserva não tem nenhuma.

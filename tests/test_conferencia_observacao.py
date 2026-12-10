@@ -32,6 +32,13 @@ def test_mantem_aviso_do_robo_depois_do_bloco():
     assert observacao_corrigida(atual, NOVA, "B2B (25609884)") == NOVA + "\nMONTAR CASAL"
 
 
+def test_bloco_antigo_numa_linha_so_e_trocado():
+    # Achado ao vivo em 2026-12-10 (25627594): modelo antigo com " - ".
+    atual = ("SGL LUXO R$ 269,00 - B2B (25609884) - PAGTO DAS DIÁRIAS VIA CV (B2B) - NF CONFORME VOUCHER"
+             " - ESTACIONAMENTO COM CUSTO.\n**NOTA FISCAL EM NOME E CPF DO HOSPEDE**")
+    assert observacao_corrigida(atual, NOVA, "B2B (25609884)") == NOVA + "\n**NOTA FISCAL EM NOME E CPF DO HOSPEDE**"
+
+
 def test_cartao_sem_a_marca_nao_e_do_robo():
     assert observacao_corrigida("LIGAR PARA O HÓSPEDE", NOVA, "B2B (25609884)") is None
 
@@ -160,10 +167,24 @@ def test_observacao_errada_e_corrigida_no_mesmo_cartao(monkeypatch, reserva):
     assert pagina.cartoes == ["OBSERVAÇÃO DO HOTEL", NOVA + "\n\nCARTÃO INVÁLIDO"]
 
 
-def test_sem_observacao_do_robo_grava_uma_nova(monkeypatch, reserva):
-    pagina = PaginaObservacoes("OBSERVAÇÃO DO HOTEL")
+def test_observacao_antiga_numa_linha_e_alterada_sem_criar_outra(monkeypatch, reserva):
+    antiga = "SGL LUXO R$ 269,00 - B2B (25609884) - PAGTO DAS DIÁRIAS VIA CV (B2B).\nCARTÃO INVÁLIDO"
+    pagina = PaginaObservacoes(antiga)
     assert _sistema(monkeypatch, pagina)._conferir_observacao(NOVA, reserva)[2] == "corrigido"
-    assert pagina.cartoes == ["OBSERVAÇÃO DO HOTEL", NOVA]
+    assert pagina.cartoes == [NOVA + "\nCARTÃO INVÁLIDO"]
+
+
+def test_observacao_existente_sem_a_marca_nao_ganha_outra(monkeypatch, reserva):
+    # Pedido de 2026-12-10: alterar a existente, nunca gravar outra ao lado.
+    pagina = PaginaObservacoes("OBSERVAÇÃO DO HOTEL")
+    assert _sistema(monkeypatch, pagina)._conferir_observacao(NOVA, reserva)[2] == "divergente"
+    assert pagina.cartoes == ["OBSERVAÇÃO DO HOTEL"]
+
+
+def test_reserva_sem_observacao_nenhuma_grava_a_do_robo(monkeypatch, reserva):
+    pagina = PaginaObservacoes()
+    assert _sistema(monkeypatch, pagina)._conferir_observacao(NOVA, reserva)[2] == "corrigido"
+    assert pagina.cartoes == [NOVA]
 
 
 def test_fora_do_modelo_b2b_so_acusa(monkeypatch):

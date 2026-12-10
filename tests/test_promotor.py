@@ -57,9 +57,17 @@ class PaginaFalsa:
         self.gravados = list(gravados)
         self.sugestao_existe = sugestao_existe
         self.cliques, self.digitado, self.filtro = [], "", None
+        self.url, self.visitas = "https://trihoteis.hitspms.net/#/reservations/767341/edit", []
 
     def locator(self, seletor):
         return Localizador(self, seletor)
+
+    def goto(self, url):
+        self.visitas.append((url, self.digitado))
+        self.url = url
+
+    def wait_for_load_state(self, _estado):
+        pass
 
     def wait_for_timeout(self, _ms):
         pass
@@ -117,6 +125,16 @@ def test_outro_promotor_ja_gravado_vale_e_nao_poe_outro():
     assert _sistema(pagina)._conferir_promotor() == ("PILOTO TESTE", "OUTRO PROMOTOR", "correto")
     _sistema(pagina)._adicionar_promotor()
     assert pagina.cliques == [] and pagina.gravados == ["OUTRO PROMOTOR"]
+
+
+def test_sai_da_tela_de_anexos_antes_de_por_o_promotor():
+    # 2026-12-10, reserva 767341: o anexo pediu intervenção, a pessoa clicou em
+    # Seguir e a tela de Anexos ficou na frente do campo Promotores.
+    pagina = PaginaFalsa()
+    pagina.url = "https://trihoteis.hitspms.net/#/reservations/767341/attachment"
+    _sistema(pagina)._adicionar_promotor()
+    assert pagina.visitas == [("https://trihoteis.hitspms.net/#/reservations/767341/edit", "")]
+    assert pagina.gravados == ["PILOTO TESTE"]
 
 
 class PaginaPromotorAtrasado(PaginaFalsa):

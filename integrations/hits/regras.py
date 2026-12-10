@@ -610,10 +610,16 @@ def observacao_corrigida(texto_atual: str | None, esperado: str, marca: str) -> 
     O robô cria o cartão, então o bloco dele começa no início do texto e vai
     até a última linha do modelo depois da `marca` ("B2B (25609884)"). O que
     vem depois (avisos, anotações da equipe como "Cartão inválido") é mantido.
-    None se a `marca` não está no texto: o cartão não é do robô."""
+    None se a `marca` não está no texto: o cartão não é do robô.
+
+    Achado ao vivo em 2026-12-10 (25627594): no modelo antigo o bloco vinha
+    numa linha só ("SGL LUXO R$ 229,00 - B2B (25627594) - PAGTO ... CUSTO.");
+    a marca no meio da linha também vale, e a linha inteira é o bloco."""
     linhas = (texto_atual or "").rstrip().split("\n")
-    alvo = normalizar_espacos(marca)
-    indice = next((i for i, linha in enumerate(linhas) if normalizar_espacos(linha) == alvo), None)
+    alvo = normalizar_espacos(marca).casefold()
+    indice = next((i for i, linha in enumerate(linhas) if normalizar_espacos(linha).casefold() == alvo), None)
+    if indice is None:
+        indice = next((i for i, linha in enumerate(linhas) if alvo in normalizar_espacos(linha).casefold()), None)
     if indice is None:
         return None
     fim = indice
