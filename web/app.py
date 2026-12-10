@@ -23,8 +23,8 @@ from pydantic import BaseModel
 
 from integrations.hits.limpeza import limpar_capturas_antigas
 
-from . import agenda, robo
-from .banco import TIPOS_LOG, WEB_DIR, connect, init_db, now
+from . import agenda, banco, robo
+from .banco import TIPOS_LOG, WEB_DIR, connect, init_db, now, registrar_log
 
 STATIC_DIR = WEB_DIR / "static"
 SESSION_COOKIE = "tri_b2b_session"
@@ -72,7 +72,8 @@ async def _limpeza_diaria() -> None:
 
 async def _trabalhos_automaticos() -> None:
     """Leitura dos e-mails e conferência automáticas (web/agenda.py)."""
-    agenda.AGENDA = agenda.Agenda()
+    # Junto do banco: nos testes o banco (e a agenda) ficam numa pasta temporária.
+    agenda.AGENDA = agenda.Agenda(arquivo=banco.DB_PATH.parent / "data" / "agenda.json")
     while True:
         await asyncio.sleep(agenda.GIRO_S)
         try:
@@ -83,6 +84,17 @@ async def _trabalhos_automaticos() -> None:
 
 def _estado_agenda() -> dict | None:
     return agenda.AGENDA.estado() if agenda.AGENDA else None
+
+
+class PedidoAgenda(BaseModel):
+    trabalhos: list[str] | None = None   # None = leitura e inserção
+    minutos: int | None = None           # só ao retomar; None = o intervalo de antes
+
+
+def _agenda_ou_503() -> agenda.Agenda:
+    if not agenda.AGENDA:
+        raise HTTPException(503, "A agenda automática ainda está subindo. Tente em 1 minuto.")
+    return agenda.AGENDA
 
 
 @asynccontextmanager
@@ -282,6 +294,34 @@ def iniciar_insercao(data: PedidoInsercao, user=Depends(require_user)):
 @app.get("/api/robos")
 def estado_robos(user=Depends(require_user)):
     return {"robos": robo.instantaneos(), "agenda": _estado_agenda()}
+
+
+@app.post("/api/agenda/pausar")
+def pausar_agenda(data: PedidoAgenda, user=Depends(require_user)):
+    """Pausa a leitura e a inserção automáticas (pedido de 2026-12-10)."""
+    alvo = _agenda_ou_503()
+    try:
+        alvo.pausar(data.trabalhos)
+    except ValueError as erro:
+        raise HTTPException(400, str(erro)) from erro
+    nomes = ", ".join(data.trabalhos or agenda.CONTROLAVEIS)
+    registrar_log("ocorrencia", f"Automático pausado ({nomes}).", usuario=user["display_name"])
+    return {"agenda": alvo.estado()}
+
+
+@app.post("/api/agenda/retomar")
+def retomar_agenda(data: PedidoAgenda, user=Depends(require_user)):
+    """Retoma a leitura e a inserção automáticas, no intervalo escolhido."""
+    alvo = _agenda_ou_503()
+    try:
+        alvo.retomar(data.trabalhos, data.minutos)
+    except ValueError as erro:
+        raise HTTPException(400, str(erro)) from erro
+    estado = alvo.estado()
+    nomes = data.trabalhos or list(agenda.CONTROLAVEIS)
+    cada = ", ".join(f"{n} a cada {estado[n]['intervalo_min']} min" for n in nomes)
+    registrar_log("ocorrencia", f"Automático retomado ({cada}).", usuario=user["display_name"])
+    return {"agenda": estado}
 
 
 @app.post("/api/robos/{nome}/parar")

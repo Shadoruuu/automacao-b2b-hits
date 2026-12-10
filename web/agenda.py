@@ -18,19 +18,29 @@ Intervalos em minutos no .env (0 desliga o trabalho):
 - AUTOMACAO_INSERCAO_MIN, padrão 5;
 - AUTOMACAO_CANCELAMENTO_MIN, padrão 5;
 - AUTOMACAO_CONFERENCIA_MIN, padrão 5.
+
+Pedido de 2026-12-10: a leitura e a inserção automáticas podem ser pausadas
+pela tela (botão "Pausar automático") e retomadas escolhendo o intervalo. A
+escolha fica em data/agenda.json e vale também depois de reiniciar o servidor
+(o .env só dá o intervalo inicial).
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from . import robo
 
 log = logging.getLogger(__name__)
 USUARIO = "Automático"
 GIRO_S = 30
+# Trabalhos que a tela pausa e retoma, e os intervalos oferecidos ao retomar.
+CONTROLAVEIS = ("coleta", "insercao")
+OPCOES_MIN = (5, 10, 15, 30, 60)
 
 
 def _minutos(nome: str, padrao: int) -> int:
@@ -51,15 +61,16 @@ class Agenda:
 
     def __init__(self, coleta_min: int | None = None, conferencia_min: int | None = None,
                  agora: datetime | None = None, cancelamento_min: int | None = None,
-                 insercao_min: int | None = None) -> None:
+                 insercao_min: int | None = None, arquivo: Path | None = None) -> None:
         agora = agora or datetime.now()
+        self._arquivo = arquivo
 
         def intervalo(valor, nome, padrao):
             return _minutos(nome, padrao) if valor is None else valor
 
         def trabalho(minutos: int, primeira_min: int | None = None) -> dict:
             primeira = minutos if primeira_min is None else primeira_min
-            return {"intervalo_min": minutos, "ultima": None, "resultado": None,
+            return {"intervalo_min": minutos, "ultima": None, "resultado": None, "pausado": False,
                     "proxima": agora + timedelta(minutes=primeira) if minutos else None}
 
         self._trava = threading.Lock()
@@ -69,6 +80,69 @@ class Agenda:
             "cancelamento": trabalho(intervalo(cancelamento_min, "AUTOMACAO_CANCELAMENTO_MIN", 5), 3),
             "conferencia": trabalho(intervalo(conferencia_min, "AUTOMACAO_CONFERENCIA_MIN", 5), 4),
         }
+        # O que foi escolhido na tela vale sobre o .env.
+        for nome, salvo in self._ler().items():
+            t = self.trabalhos.get(nome)
+            if t is None or nome not in CONTROLAVEIS:
+                continue
+            minutos = salvo.get("intervalo_min")
+            if isinstance(minutos, int) and minutos > 0:
+                if t["proxima"] is None:
+                    t["proxima"] = agora + timedelta(minutes=minutos)
+                t["intervalo_min"] = minutos
+            if salvo.get("pausado"):
+                t.update(pausado=True, proxima=None)
+
+    def _ler(self) -> dict:
+        if not self._arquivo or not self._arquivo.exists():
+            return {}
+        try:
+            dados = json.loads(self._arquivo.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            log.warning("Não li %s; a agenda segue o .env.", self._arquivo)
+            return {}
+        return dados if isinstance(dados, dict) else {}
+
+    def _salvar(self) -> None:
+        if not self._arquivo:
+            return
+        dados = {nome: {"pausado": self.trabalhos[nome]["pausado"],
+                        "intervalo_min": self.trabalhos[nome]["intervalo_min"]} for nome in CONTROLAVEIS}
+        try:
+            self._arquivo.parent.mkdir(parents=True, exist_ok=True)
+            self._arquivo.write_text(json.dumps(dados, indent=2), encoding="utf-8")
+        except OSError:
+            log.exception("Não gravei a agenda em %s", self._arquivo)
+
+    @staticmethod
+    def _validar(nomes) -> list[str]:
+        nomes = list(nomes or CONTROLAVEIS)
+        fora = [n for n in nomes if n not in CONTROLAVEIS]
+        if fora:
+            raise ValueError(f"Trabalho que não se pausa pela tela: {', '.join(fora)}.")
+        return nomes
+
+    def pausar(self, nomes=None) -> None:
+        """Para de disparar os trabalhos (o que já está rodando termina)."""
+        nomes = self._validar(nomes)
+        with self._trava:
+            for nome in nomes:
+                self.trabalhos[nome].update(pausado=True, proxima=None)
+            self._salvar()
+
+    def retomar(self, nomes=None, minutos: int | None = None, agora: datetime | None = None) -> None:
+        """Volta a disparar, a cada `minutos` (sem eles, o intervalo de antes).
+        A primeira rodada sai no próximo giro."""
+        nomes = self._validar(nomes)
+        if minutos is not None and not 1 <= minutos <= 24 * 60:
+            raise ValueError("O intervalo vai de 1 min a 24 h.")
+        agora = agora or datetime.now()
+        with self._trava:
+            for nome in nomes:
+                t = self.trabalhos[nome]
+                t["intervalo_min"] = minutos or t["intervalo_min"] or OPCOES_MIN[0]
+                t.update(pausado=False, proxima=agora)
+            self._salvar()
 
     def giro(self, agora: datetime | None = None) -> list[str]:
         """Dispara os trabalhos vencidos cujo robô está livre (cada robô é
@@ -83,7 +157,7 @@ class Agenda:
                 continue                      # tenta de novo no próximo giro
             with self._trava:
                 t.update(ultima=agora, resultado=resultado,
-                         proxima=agora + timedelta(minutes=t["intervalo_min"]))
+                         proxima=None if t["pausado"] else agora + timedelta(minutes=t["intervalo_min"]))
             if resultado == "disparado":
                 disparados.append(nome)
         return disparados
@@ -119,6 +193,7 @@ class Agenda:
     def estado(self) -> dict:
         with self._trava:
             return {nome: {"intervalo_min": t["intervalo_min"], "resultado": t["resultado"],
+                           "pausado": t["pausado"],
                            "ultima": t["ultima"].isoformat(timespec="seconds") if t["ultima"] else None,
                            "proxima": t["proxima"].isoformat(timespec="seconds") if t["proxima"] else None}
                     for nome, t in self.trabalhos.items()}

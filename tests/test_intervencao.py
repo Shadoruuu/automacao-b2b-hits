@@ -156,7 +156,8 @@ def test_etapa_do_robo_pausa_e_repete(navegador, tmp_path, monkeypatch):
         return "ok"
 
     try:
-        assert robo._etapa("lista_reservas", passo, orientacao="Abra a lista") == "ok"
+        # Sem recarregar: aqui o teste é o painel (a recarga tem teste próprio).
+        assert robo._etapa("lista_reservas", passo, orientacao="Abra a lista", recarregar=False) == "ok"
         assert len(chamadas) == 2
         cabecalho, _ = _ler(next(tmp_path.glob("*_lista_reservas.jsonl")))
         assert "O que fazer: Abra a lista" in cabecalho["motivo"]

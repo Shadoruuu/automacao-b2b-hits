@@ -96,6 +96,11 @@
             <p id="agendaColeta" class="agenda-linha"></p>
           </div>
           <div class="acoes-cabecalho">
+            <div class="botao-dividido" id="controleAutomatico">
+              <button id="btnAutomatico" class="btn-secundario" type="button" onclick="alternarAutomatico()" title="Leitura dos e-mails e inser&ccedil;&atilde;o autom&aacute;tica no HITS">&#10073;&#10073; Pausar autom&aacute;tico</button>
+              <button id="btnTempoAutomatico" class="btn-secundario seta" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menuTempoAutomatico" aria-label="Escolher de quanto em quanto tempo roda o autom&aacute;tico" onclick="abrirMenuTempo(event)">&#9662;</button>
+              <div id="menuTempoAutomatico" class="menu-tempo hidden" role="menu" aria-label="Intervalo do autom&aacute;tico"></div>
+            </div>
             <button id="btnColetar" class="btn-secundario" type="button" onclick="coletar()">&#8635; Coletar e-mails n&atilde;o lidos</button>
             <button id="btnInserirTodas" type="button" onclick="inserir(null)">Inserir pendentes no HITS</button>
           </div>
@@ -126,6 +131,10 @@
           <div class="acoes-cabecalho">
             <button id="btnConferirSelecionadas" type="button" onclick="conferir(selecionadasConferencia())">Conferir selecionadas</button>
           </div>
+        </div>
+        <div id="conferenciaAbas" class="chips abas-conferencia" role="tablist" aria-label="Listas da confer&ecirc;ncia">
+          <button type="button" class="chip log-tipo active" role="tab" aria-selected="true" data-lista="aberta">Em aberto <span id="qtdAbaAberta" class="qtd-aba"></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-lista="passado">Check-in j&aacute; passou <span id="qtdAbaPassado" class="qtd-aba"></span></button>
         </div>
         <div class="cartoes">
           <div class="cartao"><div class="rotulo">Inseridas pelo rob&ocirc;</div><div class="valor" id="qtdInseridas">&mdash;</div></div>

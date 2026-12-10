@@ -120,3 +120,76 @@ def test_fechar_anexos_usa_esc_se_o_botao_nao_fecha():
     pagina = PaginaAnexosAberta("https://hits/#/reservations/765423/edit", teimosa=True)
     _sistema_fechar(pagina)._fechar_janela_anexos()
     assert not pagina.aberta and pagina.idas == []
+
+
+# ------------------------------------------- nova tentativa do anexo (2026-12-10)
+def _sistema_anexo(monkeypatch, tmp_path, falhas):
+    from integrations.hits.erros import ErroSistema
+
+    sistema = object.__new__(SistemaReservas)
+    sistema._pagina = PaginaAnexosAberta("https://hits/#/reservations/765423/edit")
+    sistema.tentativas = []
+    sistema.fechou = 0
+    monkeypatch.setattr(Reserva, "arquivo_pdf_b2b", lambda self: (tmp_path / "v.pdf", "v.pdf"))
+
+    def uma_vez(_reserva, _caminho, nova_tentativa=False):
+        sistema.tentativas.append(nova_tentativa)
+        if len(sistema.tentativas) <= falhas:
+            raise ErroSistema("O HITS recebeu o PDF B2B, mas não confirmou sua presença na lista de anexos.")
+
+    def fechar():
+        sistema.fechou += 1
+    monkeypatch.setattr(sistema, "_anexar_pdf_uma_vez", uma_vez)
+    monkeypatch.setattr(sistema, "_fechar_janela_anexos", fechar)
+    return sistema
+
+
+def test_anexo_que_falha_e_tentado_de_novo(monkeypatch, tmp_path, reserva):
+    sistema = _sistema_anexo(monkeypatch, tmp_path, falhas=1)
+    sistema._anexar_pdf_b2b_se_disponivel(reserva)
+    assert sistema.tentativas == [False, True]
+    assert sistema.fechou == 1
+
+
+def test_anexo_desiste_depois_de_tres_tentativas(monkeypatch, tmp_path, reserva):
+    from integrations.hits.erros import ErroSistema
+
+    sistema = _sistema_anexo(monkeypatch, tmp_path, falhas=5)
+    with pytest.raises(ErroSistema):
+        sistema._anexar_pdf_b2b_se_disponivel(reserva)
+    assert sistema.tentativas == [False, True, True]
+
+
+class PaginaAnexoJaEnviado(PaginaFalsa):
+    """Nova tentativa: a lista demora, depois mostra o PDF já enviado."""
+
+    def __init__(self):
+        super().__init__()
+        self.leituras = 0
+        self.enviou = False
+
+    def count(self):
+        return 1
+
+    def is_visible(self):
+        return True
+
+    def click(self, _seletor=None):
+        pass
+
+    def inner_text(self):
+        self.leituras += 1
+        return "Anexos carregando" if self.leituras < 3 else f"Anexos {NOME} 10/12/2026"
+
+    def set_input_files(self, _arquivo):
+        self.enviou = True
+
+
+def test_nova_tentativa_nao_reenvia_pdf_que_ja_entrou(monkeypatch, reserva):
+    pagina = PaginaAnexoJaEnviado()
+    sistema = object.__new__(SistemaReservas)
+    sistema._pagina = pagina
+    monkeypatch.setattr(sistema, "_fechar_janela_anexos", lambda: None)
+    monkeypatch.setattr(sistema, "_nome_upload_pdf", lambda _loc: NOME)
+    sistema._anexar_pdf_uma_vez(reserva, None, nova_tentativa=True)
+    assert not pagina.enviou

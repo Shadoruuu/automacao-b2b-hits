@@ -291,3 +291,12 @@ cancelamento:
   confirmar: "#btn_confirm_cancelReservation"
   # Fecha a janela SEM cancelar.
   fechar: "#btn_cancel_cancelReservation"
+
+pergunta_check_in:
+  # Gravado ao vivo em 2026-12-10 (intervenção, 25634309): com entrada hoje,
+  # depois de confirmar o apartamento o HITS abre um sweet-alert "A data de
+  # entrada da reserva é hoje, deseja realizar o check-in agora?" com
+  # Não (button.cancel) e Sim. O robô responde Não.
+  dialogo: ".sweet-alert"
+  texto: "realizar o check-in"
+  botao_nao: "button.cancel"

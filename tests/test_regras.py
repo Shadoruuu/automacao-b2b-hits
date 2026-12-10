@@ -135,6 +135,13 @@ class TestCardEHotel:
         with pytest.raises(ErroValidacao):
             regras.resolver_hotel("TRI HOTEL GUAIBA", hoteis)
 
+    def test_hotel_sem_a_palavra_hotel(self):
+        # Voucher 25634309 (2026-12-10): "TRI SMART SANTA MARIA".
+        hoteis = [{"nome": "Tri Hotel Smart Santa Maria"}, {"nome": "Tri Hotel Executive Santa Maria"}]
+        assert regras.resolver_hotel("TRI SMART SANTA MARIA", hoteis) == "Tri Hotel Smart Santa Maria"
+        with pytest.raises(ErroValidacao):
+            regras.resolver_hotel("TRI SANTA MARIA", hoteis)
+
     def test_hotel_e_comercial_vale_e(self):
         """O voucher B2B escreve "TRI HOTEL E FLAT CAXIAS" (2026-12-08)."""
         hoteis = [{"nome": "Tri Hotel & Flat Caxias"}, {"nome": "Tri Hotel Caxias"}]

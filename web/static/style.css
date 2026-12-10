@@ -158,3 +158,15 @@ a.robo-chip:hover { border-color: var(--laranja-suave); }
 .robo-chip .robo-nome { font-size: 0.78rem; font-weight: 700; color: var(--texto-suave); }
 .robo-chip .status { align-self: flex-start; }
 @media (max-width: 640px) { .robo-chip { min-width: 0; flex: 1 1 100%; } }
+.abas-conferencia { margin: 0 0 1rem; }
+
+/* Pausar/retomar o automático, com a seta do intervalo (2026-12-10). */
+.botao-dividido { position: relative; display: inline-flex; }
+.botao-dividido > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.botao-dividido > button.seta { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; padding-left: 0.6rem; padding-right: 0.6rem; }
+.botao-dividido > button.pausado { color: var(--laranja-texto); border-color: var(--laranja-suave); background: var(--laranja-suave); }
+.menu-tempo { position: absolute; top: calc(100% + 4px); right: 0; z-index: 30; min-width: 11rem; padding: 0.35rem; display: flex; flex-direction: column; gap: 2px; background: var(--fundo-card-solido); border: 1px solid var(--borda-card); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.12); }
+.menu-tempo.hidden { display: none; }
+.menu-tempo-titulo { padding: 0.35rem 0.6rem; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--texto-suave); }
+.menu-tempo button { width: 100%; justify-content: flex-start; text-align: left; background: transparent; border: 0; box-shadow: none; color: inherit; padding: 0.45rem 0.6rem; border-radius: 6px; font-weight: 500; }
+.menu-tempo button:hover, .menu-tempo button:focus-visible { background: var(--laranja-suave); color: var(--laranja-texto); }

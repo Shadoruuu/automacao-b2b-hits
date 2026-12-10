@@ -195,3 +195,14 @@ def test_categoria_standard_sem_rotulo_no_bloco_do_hotel(texto_voucher_pdf):
 def test_palavra_qualquer_no_bloco_do_hotel_nao_vira_categoria(texto_voucher_pdf):
     d = extrair(texto_voucher_pdf.replace("\nLUXO\n", "\nSUPERIOR\n", 1), email_remetente="reservas@trihotel.com.br")
     assert d["acomodacao"]["categoria"] is None
+
+
+def test_hotel_sem_a_palavra_hotel_e_categoria_standard(texto_voucher_pdf):
+    # Voucher 25634309 (2026-12-10): "TRI SMART SANTA / MARIA" e "Standard".
+    texto = texto_voucher_pdf.replace("TRI HOTEL SMART\nCHAPECO\nCHAPECO, SC\nLUXO\n",
+                                      "TRI SMART SANTA \nMARIA\nSANTA MARIA, RS\nStandard\n")
+    assert texto != texto_voucher_pdf
+    d = extrair(texto)
+    assert d["hotel"] == {"nome": "TRI SMART SANTA MARIA", "cidade_uf": "SANTA MARIA, RS"}
+    assert d["acomodacao"]["categoria"] == "Standard"
+    assert d["validacao"]["campos_ausentes"] == []

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import datetime
 
 from . import config, popups
@@ -62,6 +63,13 @@ log = logging.getLogger(__name__)
 MAX_VOUCHERS_POR_LOCALIZADOR = 5
 # Categorias com janela de apartamentos vazia que o robô pula numa criação.
 MAX_CATEGORIAS_SEM_QUARTO = 6
+# Pedido de 2026-12-10: o anexo do voucher que falha é tentado de novo.
+TENTATIVAS_ANEXO = 3
+# Pedido de 2026-12-10: etapa que falha (menu que não abre, HITS travado)
+# recarrega a página e é repetida até este número de vezes.
+RECARGAS_POR_ETAPA = 2
+# O formulário de nova reserva some ao recarregar: recomeça do zero.
+RECOMECOS_FORMULARIO = 1
 
 
 def _codigo_do_bloco(descricao: str) -> str:
@@ -244,18 +252,7 @@ class SistemaReservas:
                     f"(voucher(s): {', '.join(vouchers_existentes)}). "
                     "Esta reserva não foi criada, para evitar duplicidade."
                 )
-            self._etapa("nova_reserva", self._pagina.click, config.SELETORES["navegacao"]["botao_nova_reserva"],
-                        orientacao="Abra o formulário de nova reserva.")
-            self._etapa("contato", self._preencher_contato, reserva,
-                        orientacao="Preencha contato e Empresa e clique em Seguir.")
-            # Pedido de 2026-12-08: Segmento e Canal de origem antes de escolher o quarto.
-            self._etapa("segmento_canal", self._preencher_segmento_canal,
-                        orientacao=("Ponha Canal de origem B2B e Segmento Agência de Viagens (Operadoras se a "
-                                    "empresa for operadora) e clique em Seguir."))
-            self._etapa("busca_apartamento", self._preencher_busca_apartamento, reserva,
-                        orientacao="Preencha datas/hóspedes, clique em buscar e depois em Seguir.")
-            self._etapa("categoria", self._selecionar_categoria, reserva, pode_pular=False,
-                        orientacao="Deixe a lista de categorias visível e clique em Repetir.")
+            self._preencher_formulario_nova_reserva(reserva)
             # Nunca repetir: o clique de confirmação pode já ter criado a reserva.
             self._etapa("apartamento", self._selecionar_apartamento, reserva, pode_repetir=False,
                         orientacao=("NÃO clique de novo sem conferir. Se a reserva foi criada, deixe a tela "
@@ -292,6 +289,40 @@ class SistemaReservas:
                     "consulte o HITS antes de tentar novamente."
                 ) from erro
             raise ErroTemporario(f"Falha do navegador: {erro}") from erro
+
+    def _preencher_formulario_nova_reserva(self, reserva: Reserva) -> None:
+        """Nova reserva → contato → segmento → busca → categoria (nada gravado
+        ainda). O formulário não sobrevive a uma recarga, então estas etapas
+        não recarregam sozinhas: se uma travar, recarrega, volta à lista e
+        preenche tudo de novo (pedido de 2026-12-10). A confirmação do
+        apartamento, que grava a reserva, fica de fora e nunca se repete."""
+        from playwright.sync_api import Error as ErroPlaywright
+
+        for recomeco in range(RECOMECOS_FORMULARIO + 1):
+            try:
+                self._etapa("nova_reserva", self._pagina.click,
+                            config.SELETORES["navegacao"]["botao_nova_reserva"], recarregar=False,
+                            orientacao="Abra o formulário de nova reserva.")
+                self._etapa("contato", self._preencher_contato, reserva, recarregar=False,
+                            orientacao="Preencha contato e Empresa e clique em Seguir.")
+                # Pedido de 2026-12-08: Segmento e Canal de origem antes de escolher o quarto.
+                self._etapa("segmento_canal", self._preencher_segmento_canal, recarregar=False,
+                            orientacao=("Ponha Canal de origem B2B e Segmento Agência de Viagens (Operadoras se a "
+                                        "empresa for operadora) e clique em Seguir."))
+                self._etapa("busca_apartamento", self._preencher_busca_apartamento, reserva, recarregar=False,
+                            orientacao="Preencha datas/hóspedes, clique em buscar e depois em Seguir.")
+                self._etapa("categoria", self._selecionar_categoria, reserva, pode_pular=False, recarregar=False,
+                            orientacao="Deixe a lista de categorias visível e clique em Repetir.")
+                return
+            except (ErroTemporario, ErroSistema, ErroPlaywright) as erro:
+                if (recomeco == RECOMECOS_FORMULARIO or self._confirmacao_criacao_disparada
+                        or not self._recarregar_pagina("formulário de nova reserva", erro)):
+                    raise
+                self.categoria_usada = None
+                self.categoria_codigo = None
+                self._codigos_sem_quarto = set()
+                self._etapa("lista_reservas", self._ir_para_lista_reservas,
+                            orientacao="Abra menu → Reserva → Reservas e clique em Seguir.")
 
     # ------------------------ fluxo de correção -------------------------
     def corrigir_reserva(
@@ -384,22 +415,35 @@ class SistemaReservas:
 
     # --------------------------------------------- etapas acompanhadas
     def _etapa(self, nome: str, funcao, *args, pode_repetir: bool = True, pode_pular: bool = True,
-               orientacao: str = ""):
-        """Executa uma etapa do fluxo. Sem modo acompanhado, é só funcao(*args).
+               orientacao: str = "", recarregar: bool | None = None):
+        """Executa uma etapa do fluxo.
 
-        No modo acompanhado, uma falha (que não seja duplicidade/validação)
-        pausa o robô com o painel na página: a pessoa resolve na tela e
-        escolhe "seguir" (a etapa conta como feita e devolve None) ou
-        "repetir" (roda de novo). Tudo o que ela fizer fica gravado.
+        Pedido de 2026-12-10: se a etapa falha (menu que não abre, HITS
+        travado, tempo esgotado), recarrega a página e repete só a etapa, até
+        RECARGAS_POR_ETAPA vezes — as etapas são idempotentes (conferem o que
+        já está gravado antes de gravar). `recarregar` segue `pode_repetir`:
+        etapas que nunca se repetem (confirmar a criação, o cancelamento)
+        também não recarregam.
+
+        Esgotadas as recargas, no modo acompanhado a falha pausa o robô com o
+        painel na página: a pessoa resolve na tela e escolhe "seguir" (a etapa
+        conta como feita e devolve None) ou "repetir" (roda de novo). Tudo o
+        que ela fizer fica gravado. Fora dele, o erro sobe como antes.
         """
         from playwright.sync_api import Error as ErroPlaywright
 
+        if recarregar is None:
+            recarregar = pode_repetir
+        recargas = 0
         while True:
             try:
                 return funcao(*args)
             except (ErroDuplicado, ErroValidacao, InterrupcaoManual):
                 raise
             except (ErroTemporario, ErroSistema, ErroPlaywright) as erro:
+                if recarregar and recargas < RECARGAS_POR_ETAPA and self._recarregar_pagina(nome, erro):
+                    recargas += 1
+                    continue
                 if not self._acompanhamento.ativo:
                     raise
                 self.capturar_tela(invalidar_sessao=False)
@@ -411,6 +455,51 @@ class SistemaReservas:
                 if decisao != REPETIR:
                     log.info("Etapa %s concluída manualmente.", nome)
                     return None
+
+    def _recarregar_pagina(self, etapa: str, erro: BaseException) -> bool:
+        """Recarrega o HITS depois de uma falha na `etapa` e volta para a
+        mesma tela (pedido de 2026-12-10: "quando algum menu não abrir ou
+        travar o HITS, recarregar a página e continuar de onde parou").
+
+        Mantém a URL (a reserva aberta, a lista); a janela Anexos volta para a
+        edição da reserva. Se a sessão caiu, entra de novo, escolhe o hotel e
+        volta à URL. False se não deu para recarregar (navegador fechado,
+        HITS fora): aí quem chamou segue com o erro original."""
+        if re.search(r"(?i)has been closed|target closed", str(erro)):
+            return False
+        log.warning("O HITS travou na etapa %s (%s): recarrego a página e continuo de onde parou.",
+                    etapa, popups.resumir_erro(erro))
+        try:
+            self.capturar_tela(invalidar_sessao=False)
+        except Exception:  # noqa: BLE001 — a captura é só registro
+            pass
+        try:
+            atual = self._pagina.url or ""
+            destino = re.sub(r"/attachment/?(?=$|[?#])", "/edit", atual, count=1)
+            if "login.hitspms.net" in destino:
+                destino = ""
+            if destino and destino != atual:
+                self._pagina.goto(destino, wait_until="domcontentloaded", timeout=60000)
+            self._pagina.reload(wait_until="domcontentloaded", timeout=60000)
+            pos_login = config.SELETORES["login"]["seletor_pos_login"]
+            if not self._visivel(pos_login, timeout=30000):
+                # Sessão caiu ou o HITS voltou sem hotel: entra de novo e volta à tela.
+                self._sessao_confirmada = False
+                self._garantir_login()
+                hotel = getattr(self, "_hotel_alvo", "") or ""
+                if hotel and self._multi_propriedade:
+                    self._hotel_atual = ""
+                    self.trocar_unidade(hotel)
+                if destino:
+                    self._pagina.goto(destino, wait_until="domcontentloaded", timeout=60000)
+                if not self._visivel(pos_login, timeout=30000):
+                    return False
+            self._pagina.wait_for_timeout(1500)
+            log.info("Página recarregada: repetindo a etapa %s.", etapa)
+            return True
+        except Exception as falha:  # noqa: BLE001 — sem recarga, vale o erro original
+            log.warning("Não consegui recarregar o HITS (%s).", popups.resumir_erro(falha))
+            return False
 
     def _confirmar_login_manual(self) -> None:
         """Depois de um login feito à mão no modo acompanhado, confirma a
@@ -655,11 +744,18 @@ class SistemaReservas:
             self._fechar_aba_se_existir()
         except (ReservaCancelada, ReservaRealizada):
             raise
-        except (ErroTemporario, ErroSistema, ErroValidacao):
+        except ErroTemporario as erro:
+            self.capturar_tela(reserva, invalidar_sessao=False)
+            # Pedido de 2026-12-10: a nova tentativa (com_retry) começa numa
+            # página recarregada, não na tela travada.
+            self._recarregar_pagina("conferência", erro)
+            raise
+        except (ErroSistema, ErroValidacao):
             self.capturar_tela(reserva, invalidar_sessao=False)
             raise
         except ErroPlaywright as erro:  # inclui TimeoutError
             self.capturar_tela(reserva, invalidar_sessao=False)
+            self._recarregar_pagina("conferência", erro)
             raise ErroTemporario(f"Falha do navegador na conferência: {erro}") from erro
         for campo, (esperado, gravado, status) in resultado.items():
             nivel = logging.WARNING if status == "divergente" else logging.INFO
@@ -2000,7 +2096,38 @@ class SistemaReservas:
         # Em 2026-11-30 a tela ficou em /reservations/create além de 15 s e a
         # reserva (761694) tinha sido criada: espera mais antes de tratar
         # como resultado incerto.
-        self._pagina.wait_for_url(re.compile(r"reservations/\d+/edit"), timeout=45000)
+        self._esperar_reserva_criada(timeout_ms=45000)
+
+    def _esperar_reserva_criada(self, timeout_ms: int) -> None:
+        """Espera a tela ir para reservations/<voucher>/edit.
+
+        Achado ao vivo em 2026-12-10 (25634309, Smart Santa Maria): com
+        check-in para hoje, o HITS pergunta "A data de entrada da reserva é
+        hoje, deseja realizar o check-in agora?" antes de abrir a reserva, e
+        a tela fica parada nela. Vale para todos os hotéis: o robô responde
+        "Não" (o check-in é da recepção, na chegada do hóspede)."""
+        from playwright.sync_api import TimeoutError as TimeoutPlaywright
+
+        cfg = config.SELETORES["pergunta_check_in"]
+        padrao = re.compile(r"reservations/\d+/edit")
+        fim = time.monotonic() + timeout_ms / 1000
+        while True:
+            restante = fim - time.monotonic()
+            if restante <= 0:
+                break
+            try:
+                self._pagina.wait_for_url(padrao, timeout=max(1, min(1000, restante * 1000)))
+                return
+            except TimeoutPlaywright:
+                pass
+            pergunta = self._pagina.locator(cfg["dialogo"]).filter(has_text=cfg["texto"]).first
+            try:
+                if pergunta.is_visible():
+                    log.info("O HITS perguntou se faz o check-in agora (entrada hoje): respondo Não.")
+                    pergunta.locator(cfg["botao_nao"]).first.click()
+            except Exception as erro:  # noqa: BLE001 — a pergunta pode sumir entre a leitura e o clique
+                log.debug("Pergunta do check-in sumiu antes do clique: %s", erro)
+        raise TimeoutPlaywright(f"A reserva não abriu em {timeout_ms // 1000} s depois de confirmar o apartamento.")
 
     def _extrair_voucher(self) -> str:
         casamento = re.search(r"reservations/(\d+)", self._pagina.url)
@@ -2176,14 +2303,35 @@ class SistemaReservas:
         return f"B2B_{prefixo}_voucher.pdf"[:120]
 
     def _anexar_pdf_b2b_se_disponivel(self, reserva: Reserva) -> None:
-        """Anexa, pela função Anexos do HITS, o PDF original lido do Outlook B2B."""
+        """Anexa, pela função Anexos do HITS, o PDF original lido do Outlook B2B.
+
+        Pedido de 2026-12-10: se o anexo falhar, fecha a janela e tenta de
+        novo (até TENTATIVAS_ANEXO vezes) antes de desistir. Cada tentativa
+        confere antes se o PDF já está na lista, para não anexar duas vezes."""
+        from playwright.sync_api import Error as ErroPlaywright
+
         try:
             arquivo = reserva.arquivo_pdf_b2b()
         except (OSError, ValueError) as erro:
             raise ErroSistema(f"Não foi possível validar o PDF B2B para anexar ({type(erro).__name__}).") from erro
         if arquivo is None:
             return
-        caminho, _nome_original = arquivo
+        for tentativa in range(1, TENTATIVAS_ANEXO + 1):
+            try:
+                self._anexar_pdf_uma_vez(reserva, arquivo[0], nova_tentativa=tentativa > 1)
+                return
+            except (ErroSistema, ErroPlaywright) as erro:
+                if tentativa == TENTATIVAS_ANEXO:
+                    raise
+                log.warning("Anexo do voucher falhou (tentativa %d de %d): %s. Tentando de novo.",
+                            tentativa, TENTATIVAS_ANEXO, popups.resumir_erro(erro))
+                try:
+                    self._fechar_janela_anexos()
+                except Exception:  # noqa: BLE001 — a próxima tentativa reabre a janela
+                    self._pagina.keyboard.press("Escape")
+                self._pagina.wait_for_timeout(2000)
+
+    def _anexar_pdf_uma_vez(self, reserva: Reserva, caminho, nova_tentativa: bool = False) -> None:
         localizador = reserva.localizador_canal()
         nome_upload = self._nome_upload_pdf(localizador)
         cfg = config.SELETORES["anexos_reserva"]
@@ -2191,13 +2339,18 @@ class SistemaReservas:
         if not botao.count() or not botao.is_visible():
             raise ErroSistema("A função Anexos do HITS não está disponível nesta reserva.")
 
-        # Em uma nova tentativa, verifica a linha já anexada antes de enviar.
+        # Antes de enviar, verifica se o PDF já está na lista. Numa nova
+        # tentativa o envio anterior pode ter dado certo atrasado: espera a
+        # lista carregar por mais tempo.
         botao.click()
-        self._pagina.wait_for_timeout(300)
-        corpo = self._pagina.locator("body").inner_text()
-        if nome_upload in corpo and "Sem dados" not in corpo and "arquivos selecionados" not in corpo:
-            self._fechar_janela_anexos()
-            return
+        for _ in range(8 if nova_tentativa else 1):
+            self._pagina.wait_for_timeout(500 if nova_tentativa else 300)
+            corpo = self._pagina.locator("body").inner_text()
+            if nome_upload in corpo and "Sem dados" not in corpo and "arquivos selecionados" not in corpo:
+                if nova_tentativa:
+                    log.info("O PDF do voucher já estava anexado (envio anterior confirmou depois).")
+                self._fechar_janela_anexos()
+                return
 
         entrada = self._pagina.locator(cfg["input_arquivo"])
         if not entrada.count() or not entrada.is_visible():
@@ -2555,7 +2708,7 @@ class SistemaReservas:
         # com o localizador identifica a observação já gravada por nós.
         linhas = texto.split("\n")
         marca = next((linha for linha in linhas if reserva.localizador_canal() in linha), "")
-        if marca and self._observacao_contem(cfg, marca):
+        if marca and self._observacao_contem(cfg, marca, espera_ms=3000):
             log.info("Observação com '%s' já existe na reserva; não gravo de novo.", marca)
             return
         self._pagina.click(cfg["botao_adicionar"])
@@ -2565,10 +2718,18 @@ class SistemaReservas:
         ultima = next(linha for linha in reversed(linhas) if linha.strip())
         self._esperar_observacao(cfg, "", ultima)
 
-    def _observacao_contem(self, cfg: dict, trecho: str) -> bool:
+    def _observacao_contem(self, cfg: dict, trecho: str, espera_ms: int = 0) -> bool:
+        """Com `espera_ms`, espera os cartões carregarem (depois de recarregar
+        a página eles chegam depois do resto) antes de dizer que não tem."""
         alvo = normalizar_espacos(trecho)
-        textos = self._pagina.locator(f"{cfg['cartao']} {cfg['cartao_texto']}").all_inner_texts()
-        return any(alvo in normalizar_espacos(t) for t in textos)
+        for tentativa in range(max(1, espera_ms // 500 + 1)):
+            textos = self._pagina.locator(f"{cfg['cartao']} {cfg['cartao_texto']}").all_inner_texts()
+            if any(alvo in normalizar_espacos(t) for t in textos):
+                return True
+            if textos or tentativa * 500 >= espera_ms:
+                return False
+            self._pagina.wait_for_timeout(500)
+        return False
 
     def _editar_gestor_canal(self, reserva: Reserva) -> None:
         cfg = config.SELETORES["gestor_canal"]

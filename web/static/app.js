@@ -115,6 +115,7 @@ document.getElementById("userList").addEventListener("click",event=>{const butto
 document.addEventListener("keydown",event=>{if(event.key==="Escape")toggleMobileMenu(false);});
 document.getElementById("conferenciaFiltros").addEventListener("click",event=>{const b=event.target.closest("[data-filtro]");if(!b)return;conferenciaFiltro=b.dataset.filtro;document.querySelectorAll("#conferenciaFiltros .log-tipo").forEach(x=>x.classList.toggle("active",x===b));renderConferencia();});
 document.getElementById("conferenciaBusca").addEventListener("input",()=>renderConferencia());
+document.getElementById("conferenciaAbas").addEventListener("click",event=>{const b=event.target.closest("[data-lista]");if(!b)return;conferenciaLista=b.dataset.lista;document.querySelectorAll("#conferenciaAbas [data-lista]").forEach(x=>{x.classList.toggle("active",x===b);x.setAttribute("aria-selected",String(x===b));});selecionadas.clear();renderConferencia();});
 document.getElementById("conferenciaTodas").addEventListener("change",event=>{document.querySelectorAll("[data-selecionar]:not(:disabled)").forEach(c=>{c.checked=event.target.checked;c.checked?selecionadas.add(c.dataset.selecionar):selecionadas.delete(c.dataset.selecionar);});atualizarBotaoConferir();});
 document.getElementById("conferenciaCorpo").addEventListener("change",event=>{const c=event.target.closest("[data-selecionar]");if(!c)return;c.checked?selecionadas.add(c.dataset.selecionar):selecionadas.delete(c.dataset.selecionar);atualizarBotaoConferir();});
 document.getElementById("conferenciaCorpo").addEventListener("click",event=>{
@@ -203,6 +204,7 @@ function renderColeta(){
   const u=coleta.ultima_coleta;
   document.getElementById("agendaColeta").innerHTML=textoAgenda(coleta.agenda?.coleta,"Leitura automática dos e-mails")
     +" "+textoAgenda(coleta.agenda?.insercao,"Inserção automática no HITS (novas e paradas no meio)");
+  renderControleAutomatico(coleta.agenda);
   document.getElementById("ultimaColeta").textContent=u?`Última coleta em ${dataHora(u.criado_em)} por ${u.usuario||"—"}. ${u.detalhe}`:"Nenhuma coleta feita ainda.";
   const emLote=conta(x=>coleta.inseriveis_em_lote.includes(x.status));
   document.getElementById("btnColetar").disabled=Boolean(robos.leitura?.rodando);
@@ -301,6 +303,8 @@ const CAMPOS = {check_in:"Check-in",check_out:"Check-out",status:"Status",hosped
 const STATUS_CAMPO = {correto:["Correto","s-concluida"],corrigido:["Corrigido","s-conferir"],divergente:["Divergente","s-erro"],nao_aplicavel:["Não conferido","s-neutro"]};
 let conferencia = {reservas:[]};
 let conferenciaFiltro = "";
+// Pedido de 2026-12-10: reservas com o check-in já passado ficam numa aba à parte.
+let conferenciaLista = "aberta";
 const selecionadas = new Set();
 const abertas = new Set();
 
@@ -314,9 +318,11 @@ async function carregarConferencia(){
   renderConferencia();
   agendarAtualizacao();
 }
+// Pedido de 2026-12-10: reserva cancelada não conta como "nunca conferida".
+function nuncaConferida(x){return !x.ultima_conferencia&&x.status!=="cancelada";}
 function filtroConferencia(x){
   const u=x.ultima_conferencia;
-  if(conferenciaFiltro==="nunca"&&u)return false;
+  if(conferenciaFiltro==="nunca"&&!nuncaConferida(x))return false;
   if(conferenciaFiltro==="divergente"&&!(u&&["divergente","erro"].includes(u.resultado)))return false;
   if(conferenciaFiltro==="ok"&&!(u&&["ok","corrigido"].includes(u.resultado)))return false;
   const busca=document.getElementById("conferenciaBusca").value.trim().toLowerCase();
@@ -325,6 +331,7 @@ function filtroConferencia(x){
 // Trabalhos automáticos (web/agenda.py): intervalo e próxima execução.
 function textoAgenda(t,nome){
   if(!t)return "";
+  if(t.pausado)return `<span class="agenda-auto desligada">${esc(nome)} pausada</span>`;
   if(!t.intervalo_min)return `<span class="agenda-auto desligada">${esc(nome)} desligada</span>`;
   const cada=t.intervalo_min%60===0?`${t.intervalo_min/60} h`:`${t.intervalo_min} min`;
   const hora=v=>new Date(v).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
@@ -334,24 +341,28 @@ function textoAgenda(t,nome){
 }
 function renderConferencia(){
   document.getElementById("agendaConferencia").innerHTML=textoAgenda(conferencia.agenda?.conferencia,"Conferência automática das reservas nunca conferidas");
-  const lista=conferencia.reservas, r=conferencia.robo||{rodando:false};
+  const todas=conferencia.reservas, r=conferencia.robo||{rodando:false};
+  const passadas=todas.filter(x=>x.check_in_passado).length;
+  document.getElementById("qtdAbaAberta").textContent=todas.length-passadas;
+  document.getElementById("qtdAbaPassado").textContent=passadas;
+  const lista=todas.filter(x=>Boolean(x.check_in_passado)===(conferenciaLista==="passado"));
   const conta=fn=>lista.filter(fn).length;
   document.getElementById("qtdInseridas").textContent=lista.length;
-  document.getElementById("qtdNuncaConferidas").textContent=conta(x=>!x.ultima_conferencia);
+  document.getElementById("qtdNuncaConferidas").textContent=conta(nuncaConferida);
   document.getElementById("qtdSemDivergencia").textContent=conta(x=>["ok","corrigido"].includes(x.ultima_conferencia?.resultado));
   document.getElementById("qtdDivergentes").textContent=conta(x=>["divergente","erro"].includes(x.ultima_conferencia?.resultado));
   const visiveis=lista.filter(filtroConferencia);
   const corpo=document.getElementById("conferenciaCorpo");
-  if(!visiveis.length){corpo.innerHTML=`<tr><td colspan="6" class="vazio">${lista.length?"Nenhuma reserva neste filtro.":"Nenhuma reserva inserida pelo robô ainda."}</td></tr>`;atualizarBotaoConferir();return;}
+  if(!visiveis.length){corpo.innerHTML=`<tr><td colspan="6" class="vazio">${lista.length?"Nenhuma reserva neste filtro.":conferenciaLista==="passado"?"Nenhuma reserva com o check-in já passado.":todas.length?"Nenhuma reserva em aberto: as demais já passaram do check-in.":"Nenhuma reserva inserida pelo robô ainda."}</td></tr>`;atualizarBotaoConferir();return;}
   corpo.innerHTML=visiveis.map(x=>{
     const u=x.ultima_conferencia, atual=r.rodando&&r.atual?.localizador===x.localizador;
     const pode=x.conferivel&&!r.rodando;
     const motivo=x.conferivel?"":(x.tem_dados?"Só reservas concluídas ou a conferir":"Sem dados do voucher no registro");
-    const [rotulo,classe]=u?RESULTADOS[u.resultado]:["Nunca conferida","s-neutro"];
+    const [rotulo,classe]=u?RESULTADOS[u.resultado]:x.status==="cancelada"?["Cancelada","s-neutro"]:["Nunca conferida","s-neutro"];
     const linhas=[`<tr class="${atual?"linha-atual":""}">
       <td class="col-check"><input type="checkbox" data-selecionar="${esc(x.localizador)}" ${selecionadas.has(x.localizador)?"checked":""} ${pode?"":"disabled"} aria-label="Selecionar ${esc(x.localizador)}" title="${esc(motivo)}"></td>
       <td data-rotulo="Localizador"><strong>${esc(x.localizador)}</strong><small>Voucher ${esc(x.voucher)}</small></td>
-      <td data-rotulo="Hotel">${esc(x.hotel||"—")}${categoriaInfo(x)}</td>
+      <td data-rotulo="Hotel">${esc(x.hotel||"—")}${categoriaInfo(x)}${x.check_in?`<small>Check-in: ${dataCurta(x.check_in)}</small>`:""}</td>
       <td data-rotulo="Situação no robô">${statusBadge(x.status)}<small>${dataHora(x.atualizado_em)}</small></td>
       <td data-rotulo="Última conferência"><span class="status ${classe}">${rotulo}</span>${u?`<small>${dataHora(u.conferido_em)} · ${esc(u.usuario||"—")}</small><small class="detalhe">${esc(u.detalhe||"")}</small>`:""}</td>
       <td class="acao"><div class="acao-botoes">${u?.campos?`<button class="secondary mini" type="button" data-detalhes="${esc(x.localizador)}" aria-expanded="${abertas.has(x.localizador)}">${abertas.has(x.localizador)?"Ocultar campos":"Ver campos"}</button> `:""}${pode?`<button class="secondary mini" type="button" data-conferir="${esc(x.localizador)}">Conferir</button>`:""}</div></td>
@@ -423,3 +434,54 @@ async function cancelarNoHits(ids){
   catch(e){toast(e.message);}
 }
 document.getElementById("cancelamentoCorpo").addEventListener("click",event=>{const b=event.target.closest("[data-cancelar]");if(b)cancelarNoHits([b.dataset.cancelar]);});
+
+// Pedido de 2026-12-10: pausar a leitura e a inserção automáticas e, ao
+// retomar, escolher de quanto em quanto tempo rodam (seta ao lado do botão).
+const OPCOES_TEMPO = [5,10,15,30,60];
+let agendaAtual = null;
+function automaticoPausado(a){return Boolean(a?.coleta?.pausado&&a?.insercao?.pausado);}
+function renderControleAutomatico(a){
+  agendaAtual=a||agendaAtual;
+  const b=document.getElementById("btnAutomatico"),seta=document.getElementById("btnTempoAutomatico");
+  if(!agendaAtual){b.disabled=seta.disabled=true;return;}
+  b.disabled=seta.disabled=false;
+  const pausado=automaticoPausado(agendaAtual);
+  b.innerHTML=pausado?"&#9654; Retomar automático":"&#10073;&#10073; Pausar automático";
+  b.classList.toggle("pausado",pausado);
+  const atual=agendaAtual.coleta?.intervalo_min;
+  document.getElementById("menuTempoAutomatico").innerHTML=
+    `<div class="menu-tempo-titulo">${pausado?"Retomar a cada":"Rodar a cada"}</div>`
+    +OPCOES_TEMPO.map(m=>`<button type="button" role="menuitemradio" aria-checked="${!pausado&&m===atual}" data-minutos="${m}">${m<60?`${m} min`:"1 hora"}${!pausado&&m===atual?" ✓":""}</button>`).join("");
+}
+async function alternarAutomatico(){
+  const pausado=automaticoPausado(agendaAtual);
+  try{
+    const r=await api(`/api/agenda/${pausado?"retomar":"pausar"}`,{method:"POST",body:JSON.stringify({})});
+    renderControleAutomatico(r.agenda);
+    toast(pausado?`Automático retomado: a cada ${r.agenda.coleta.intervalo_min} min.`:"Automático pausado. O que já estava rodando termina normalmente.");
+    await recarregarAba();
+  }catch(e){toast(e.message);}
+}
+async function definirTempoAutomatico(minutos){
+  fecharMenuTempo();
+  try{
+    const r=await api("/api/agenda/retomar",{method:"POST",body:JSON.stringify({minutos})});
+    renderControleAutomatico(r.agenda);
+    toast(`Automático rodando a cada ${minutos<60?`${minutos} min`:"1 hora"}.`);
+    await recarregarAba();
+  }catch(e){toast(e.message);}
+}
+function abrirMenuTempo(event){
+  event.stopPropagation();
+  const menu=document.getElementById("menuTempoAutomatico"),seta=document.getElementById("btnTempoAutomatico");
+  const abrir=menu.classList.contains("hidden");
+  menu.classList.toggle("hidden",!abrir);seta.setAttribute("aria-expanded",String(abrir));
+  if(abrir)menu.querySelector("button")?.focus();
+}
+function fecharMenuTempo(){
+  document.getElementById("menuTempoAutomatico").classList.add("hidden");
+  document.getElementById("btnTempoAutomatico").setAttribute("aria-expanded","false");
+}
+document.getElementById("menuTempoAutomatico").addEventListener("click",event=>{const b=event.target.closest("[data-minutos]");if(b)definirTempoAutomatico(Number(b.dataset.minutos));});
+document.addEventListener("click",event=>{if(!event.target.closest("#controleAutomatico"))fecharMenuTempo();});
+document.addEventListener("keydown",event=>{if(event.key==="Escape")fecharMenuTempo();});

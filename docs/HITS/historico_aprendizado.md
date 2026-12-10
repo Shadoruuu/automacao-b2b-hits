@@ -247,3 +247,65 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
   a equipe escreveu nas linhas seguintes fica).
 - Com observação na reserva mas nenhuma com a marca, a conferência não grava nada e
   deixa a reserva como divergente. Só grava uma observação nova se a reserva não tem nenhuma.
+
+## 2026-12-10 — Aba "Check-in já passou" na conferência (pedido do usuário)
+
+- A tela de conferência tem duas abas: "Em aberto" e "Check-in já passou". Vai para a
+  segunda a reserva com check-in (data_entrada do voucher) antes de hoje ou que o HITS
+  já deu como Realizada. Contadores, filtros e seleção valem para a aba aberta.
+- Cada linha mostra a data de check-in. A conferência automática não mudou.
+
+## 2026-12-10 — Hotel sem a palavra "HOTEL" no voucher B2B
+
+- Achado ao vivo (25634309): o PDF trouxe o bloco do hotel como "TRI SMART SANTA / MARIA"
+  e a categoria "Standard" logo abaixo de "SANTA MARIA, RS". O leitor só aceitava
+  blocos começando com "TRI HOTEL", e a categoria só com "hotel" nas linhas de cima;
+  a reserva ficou bloqueada (hotel.nome e acomodacao.categoria ausentes).
+- Agora o bloco pode começar com "TRI ", a categoria vale logo depois da linha
+  "CIDADE, UF", e resolver_hotel casa o nome sem "HOTEL" se só uma unidade bater.
+
+## 2026-12-10 — Pergunta "deseja realizar o check-in agora?" (entrada hoje, todos os hotéis)
+
+- Achado ao vivo (25634309, Smart Santa Maria; intervenção gravada): com check-in para
+  hoje, depois de confirmar o apartamento o HITS abre o sweet-alert "A data de entrada
+  da reserva é hoje, deseja realizar o check-in agora?" (Não = button.cancel, Sim) e não
+  vai para reservations/<voucher>/edit até alguém responder. O robô esperava 45 s e caía
+  em intervenção.
+- Agora _esperar_reserva_criada responde "Não" sozinho (o check-in é da recepção) e
+  segue. Seletores em selectors.yaml → pergunta_check_in.
+
+## 2026-12-10 — Anexo do voucher tenta de novo (pedido do usuário)
+
+- Se o anexo do PDF falhar (janela não abre, envio não confirmado, erro do navegador),
+  o robô fecha a janela Anexos, espera 2 s e tenta de novo, até 3 vezes
+  (TENTATIVAS_ANEXO). Só depois a etapa falha como antes.
+- Cada nova tentativa espera até ~4 s a lista de anexos carregar e, se o PDF já
+  apareceu (envio anterior confirmado atrasado), não envia outra vez.
+- Vale na inserção e na conferência (as duas usam _anexar_pdf_b2b_se_disponivel).
+
+## 2026-12-10 — HITS travado: recarrega a página e continua (pedido do usuário)
+
+- Toda etapa do robô (_etapa) que falha por menu que não abre, tela travada ou tempo
+  esgotado recarrega a página (_recarregar_pagina: mesma URL; janela Anexos volta para a
+  edição; sessão caída faz login, escolhe o hotel e volta) e repete só aquela etapa, até
+  2 vezes (RECARGAS_POR_ETAPA). Depois, o comportamento de antes (painel no modo
+  acompanhado, erro fora dele).
+- Não recarregam: etapas que nunca se repetem (confirmar o apartamento, que grava a
+  reserva; confirmar o cancelamento), erros de validação/duplicidade, navegador fechado.
+- O formulário de nova reserva some ao recarregar: se travar antes de confirmar, recarrega,
+  volta à lista e preenche tudo de novo, uma vez (RECOMECOS_FORMULARIO).
+- A conferência recarrega antes da nova tentativa do com_retry.
+- A observação espera até 3 s os cartões carregarem antes de concluir que não existe
+  (depois de recarregar eles chegam por último) — evita gravar uma segunda.
+
+## 2026-12-10 — Pausar o automático e escolher o intervalo; canceladas fora de "nunca conferidas"
+
+- Tela de Inserção: botão "Pausar automático" (leitura dos e-mails + inserção no HITS) com
+  uma seta ao lado para escolher o intervalo (5, 10, 15, 30 min ou 1 h). Pausado, o botão
+  vira "Retomar automático" (intervalo de antes) e a seta "Retomar a cada…". A primeira
+  rodada sai no próximo giro (até 30 s). O que já está rodando termina normalmente.
+- A escolha fica em data/agenda.json (vale depois de reiniciar o servidor; o .env só dá
+  o intervalo inicial) e vai para o Log ("Automático pausado/retomado"). Rotas
+  POST /api/agenda/pausar e /api/agenda/retomar. Cancelamento e conferência seguem no .env.
+- Conferência: reserva cancelada sem conferência aparece como "Cancelada" e não conta
+  em "Nunca conferidas" (a conferência automática já não as pegava).

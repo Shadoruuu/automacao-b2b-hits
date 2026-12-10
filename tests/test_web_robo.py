@@ -732,3 +732,78 @@ def test_agenda_de_cancelamento_desligavel_e_dispara(monkeypatch):
     agenda = agenda_mod.Agenda(0, 0, agora=inicio, cancelamento_min=10, insercao_min=0)
     assert agenda.giro(inicio + _td(minutes=3)) == ["cancelamento"]
     assert chamadas == [("Automático", None)]
+
+
+def test_check_in_passado_vai_para_a_aba_a_parte():
+    # Pedido de 2026-12-10: check-in antes de hoje ou reserva Realizada no HITS.
+    from datetime import date
+
+    from web.robo import _data_iso, check_in_passado
+
+    hoje = date(2026, 12, 10)
+    assert _data_iso("07/12/2026") == "2026-12-07"
+    assert _data_iso("") is None and _data_iso(None) is None
+    assert check_in_passado("2026-12-09", None, hoje)
+    assert not check_in_passado("2026-12-10", None, hoje)
+    assert not check_in_passado("2026-12-20", "Conferência avulsa: sem divergências.", hoje)
+    assert check_in_passado("2026-12-20", "A reserva 1 já está Realizada no HITS (check-in efetuado)", hoje)
+    assert not check_in_passado(None, None, hoje)
+
+
+# ------------------------------------- pausar / retomar o automático (2026-12-10)
+def test_pausar_para_leitura_e_insercao_e_retomar_define_o_intervalo(monkeypatch, tmp_path):
+    agenda, inicio, chamadas = _agenda(monkeypatch)
+    agenda = agenda_mod.Agenda(10, 60, agora=inicio, cancelamento_min=0, insercao_min=5,
+                               arquivo=tmp_path / "agenda.json")
+    monkeypatch.setattr(robo, "pendentes_de_insercao", lambda: [])
+    agenda.pausar()
+    estado = agenda.estado()
+    assert estado["coleta"]["pausado"] and estado["insercao"]["pausado"]
+    assert not estado["conferencia"]["pausado"]                       # só leitura e inserção
+    assert "coleta" not in agenda.giro(inicio + _td(minutes=30))       # pausada; a conferência segue
+    assert not any(c[0] == "coleta" for c in chamadas)
+
+    agenda.retomar(minutos=15, agora=inicio + _td(minutes=31))
+    assert agenda.estado()["coleta"]["intervalo_min"] == 15
+    assert "coleta" in agenda.giro(inicio + _td(minutes=31))           # volta já no próximo giro
+    assert "coleta" not in agenda.giro(inicio + _td(minutes=40))
+    assert "coleta" in agenda.giro(inicio + _td(minutes=46))           # a cada 15 min
+
+
+def test_pausa_e_intervalo_valem_depois_de_reiniciar(monkeypatch, tmp_path):
+    arquivo = tmp_path / "agenda.json"
+    agenda_mod.Agenda(5, 5, cancelamento_min=0, insercao_min=5, arquivo=arquivo).retomar(minutos=30)
+    nova = agenda_mod.Agenda(5, 5, cancelamento_min=0, insercao_min=5, arquivo=arquivo)
+    assert nova.estado()["coleta"]["intervalo_min"] == 30 and nova.estado()["insercao"]["intervalo_min"] == 30
+    nova.pausar()
+    terceira = agenda_mod.Agenda(5, 5, cancelamento_min=0, insercao_min=5, arquivo=arquivo)
+    assert terceira.estado()["coleta"]["pausado"] and terceira.estado()["coleta"]["proxima"] is None
+
+
+def test_pausa_no_meio_do_disparo_nao_marca_a_proxima(monkeypatch):
+    agenda, inicio, _ = _agenda(monkeypatch)
+    monkeypatch.setattr(agenda, "_disparar", lambda nome: (agenda.pausar(["coleta"]), "disparado")[1])
+    agenda.giro(inicio + _td(minutes=1))
+    assert agenda.estado()["coleta"]["proxima"] is None
+
+
+def test_agenda_recusa_pausar_trabalho_fora_da_tela_e_intervalo_invalido(tmp_path):
+    agenda = agenda_mod.Agenda(5, 5, cancelamento_min=0, insercao_min=5)
+    with pytest.raises(ValueError):
+        agenda.pausar(["conferencia"])
+    with pytest.raises(ValueError):
+        agenda.retomar(minutos=0)
+
+
+def test_api_pausa_e_retoma_o_automatico(cliente):
+    pausado = cliente.post("/api/agenda/pausar", json={}).json()["agenda"]
+    assert pausado["coleta"]["pausado"] and pausado["insercao"]["pausado"]
+    assert cliente.get("/api/coleta").json()["agenda"]["coleta"]["pausado"]
+    retomado = cliente.post("/api/agenda/retomar", json={"minutos": 10}).json()["agenda"]
+    assert not retomado["coleta"]["pausado"] and retomado["insercao"]["intervalo_min"] == 10
+    assert cliente.post("/api/agenda/retomar", json={"minutos": 0}).status_code == 400
+    assert cliente.post("/api/agenda/pausar", json={"trabalhos": ["conferencia"]}).status_code == 400
+    with banco.connect() as conn:
+        detalhes = [l["detalhe"] for l in conn.execute("SELECT detalhe FROM log_operacoes ORDER BY id")]
+    assert "Automático pausado (coleta, insercao)." in detalhes
+    assert any(d.startswith("Automático retomado (coleta a cada 10 min") for d in detalhes)

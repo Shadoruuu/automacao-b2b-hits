@@ -348,7 +348,8 @@ def extrair(texto: str, email_remetente: str | None = None) -> dict:
     # escolher no HITS (Luxo e Standard); qualquer outra continua bloqueada.
     for indice, linha in enumerate(linhas):
         if (_norm(linha) in {"luxo", "standard", "std"} and indice > 0 and not dados["acomodacao"]["categoria"]
-                and "hotel" in _norm(" ".join(linhas[max(0, indice - 3):indice]))):
+                and ("hotel" in _norm(" ".join(linhas[max(0, indice - 3):indice]))
+                     or _CIDADE_UF.match(linhas[indice - 1]))):
             dados["auditoria"]["opcoes_candidatas"]["acomodacao.categoria"] = [linha.strip()]
             dados["acomodacao"]["categoria"] = linha.strip()
             dados["auditoria"]["opcoes_candidatas"].pop("acomodacao.categoria", None)
@@ -561,7 +562,9 @@ def _hotel_do_voucher(linhas: list[str], campos: dict, dados: dict) -> None:
 
     blocos: list[tuple[str, str | None, int]] = []
     for indice, linha in enumerate(linhas):
-        if not _norm(linha).startswith("tri hotel") or ":" in linha:
+        # Achado ao vivo em 2026-12-10 (25634309): o portal também escreve
+        # "TRI SMART SANTA / MARIA", sem a palavra HOTEL.
+        if not _norm(linha).startswith(("tri hotel", "tri ")) or ":" in linha:
             continue
         partes = [linha.strip()]
         cidade_uf = None

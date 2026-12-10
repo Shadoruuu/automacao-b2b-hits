@@ -27,7 +27,7 @@ import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 
 from integrations.hits import config as hits_config
 from integrations.hits.adaptador_b2b import adaptar, adaptar_cancelamento, e_cancelamento
@@ -791,11 +791,31 @@ def reservas_inseridas() -> list[dict]:
         except ValueError:
             dados = {}
         vendida, alocada = dados.get("categoria_voucher") or None, dados.get("categoria_alocada") or None
+        check_in = _data_iso(dados.get("data_entrada"))
         saida.append({**{k: v for k, v in linha.items() if k != "dados_json"},
                       "tem_dados": bool(linha.get("dados_json")),
                       "categoria": vendida, "categoria_alocada": alocada,
-                      "categoria_diferente": categoria_diferente(vendida, alocada)})
+                      "categoria_diferente": categoria_diferente(vendida, alocada),
+                      "check_in": check_in,
+                      "check_in_passado": check_in_passado(check_in, linha.get("detalhe"))})
     return saida
+
+
+def _data_iso(texto: str | None) -> str | None:
+    """'07/12/2026' (data do voucher) -> '2026-12-07'; None se não der."""
+    try:
+        return datetime.strptime(str(texto or "").strip(), "%d/%m/%Y").date().isoformat()
+    except ValueError:
+        return None
+
+
+def check_in_passado(check_in: str | None, detalhe: str | None, hoje: date | None = None) -> bool:
+    """Pedido de 2026-12-10: reserva com o check-in já passado (data antes de
+    hoje, ou o HITS já a deu como Realizada) vai para a aba à parte da
+    conferência e não polui a lista principal."""
+    if "Realizada" in (detalhe or ""):
+        return True
+    return bool(check_in) and check_in < (hoje or date.today()).isoformat()
 
 
 def nunca_conferidas() -> list[str]:

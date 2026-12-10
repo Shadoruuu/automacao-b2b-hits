@@ -73,6 +73,12 @@ def resolver_hotel(hotel_bruto: str, hoteis: list[dict]) -> str:
     for hotel in hoteis:
         if normalizar_nome_hotel(hotel.get("nome", "")) == alvo:
             return hotel["nome"]
+    # Achado ao vivo em 2026-12-10 (25634309): o voucher B2B também escreve
+    # "TRI SMART SANTA MARIA", sem "HOTEL". Vale só se casar uma unidade só.
+    sem_hotel = lambda nome: re.sub(r"^tri hotel ", "tri ", normalizar_nome_hotel(nome))
+    iguais = [hotel["nome"] for hotel in hoteis if sem_hotel(hotel.get("nome", "")) == sem_hotel(hotel_bruto)]
+    if len(iguais) == 1:
+        return iguais[0]
     raise ErroValidacao(
         f"Hotel {hotel_bruto!r} não corresponde a nenhuma unidade de hoteis_rede.yaml — reserva não criada."
     )
