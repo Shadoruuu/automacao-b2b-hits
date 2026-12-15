@@ -13,6 +13,7 @@ faturada abre com "FATURAR DIÁRIAS..."; as antigas têm "FATURADO PARA CNPJ").
 """
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from datetime import date, timedelta
@@ -21,7 +22,7 @@ SITUACOES = ("sem_credito", "parcial", "paga")
 A_COBRAR = ("sem_credito", "parcial")
 # "Cobrar agora": check-in de hoje até daqui a 3 dias.
 DIAS_COBRAR_AGORA = 3
-DIAS_PADRAO = 15
+DIAS_PADRAO = 3   # 2026-12-15: o mesmo período de "Cobrar agora" (antes 15)
 DIAS_MAXIMO = 60
 
 TIPOS_MARCA = {"cobrado": "CRÉDITO COBRADO", "cartao_invalido": "CARTÃO INVÁLIDO"}
@@ -106,6 +107,29 @@ def item_da_lista(item: dict, hotel: str) -> dict:
     }
 
 
+# Pedidos de 2026-12-15: o Crédito é das reservas cobradas com crédito (cartão
+# virtual dos canais). Não entram as da CENTRAL DE RESERVAS nem as da
+# RECEPÇÃO, BALCÃO ou WALK-IN — no canal (SalesChannelName) OU na empresa da
+# reserva. Compara sem acento, maiúscula, espaço nem hífen ("Walk in" = "WALK-IN"),
+# por trecho. CREDITO_CANAIS_FORA no .env acrescenta outros, separados por vírgula.
+CANAIS_FORA = ("CENTRAL DE RESERVA", "RECEPCAO", "BALCAO", "WALK-IN")
+
+
+def _compacto(texto) -> str:
+    return re.sub(r"[^A-Z0-9]", "", sem_acento(texto).upper())
+
+
+def canais_fora() -> tuple[str, ...]:
+    extras = os.environ.get("CREDITO_CANAIS_FORA", "").split(",")
+    return tuple(c for c in (_compacto(t) for t in (*CANAIS_FORA, *extras)) if c)
+
+
+def canal_fora(*textos) -> bool:
+    """Algum dos textos (canal, empresa) é da Central, recepção, balcão ou walk-in?"""
+    trechos = canais_fora()
+    return any(t and any(trecho in t for trecho in trechos) for t in (_compacto(x) for x in textos))
+
+
 def entra_no_credito(item: dict) -> str | None:
     """Motivo para a reserva NÃO entrar no Crédito, ou None se entra
     (a faturada só se sabe depois, pela observação)."""
@@ -113,9 +137,29 @@ def entra_no_credito(item: dict) -> str | None:
         return "nao_confirmada"
     if e_grupo(item):
         return "grupo"
+    if canal_fora(item.get("SalesChannelName"), _primeiro(item, "CompanyName", "Company", "CompanyTradeName",
+                                                          "EntityName")):
+        return "canal_fora"
     if situacao_credito(item.get("CreditStateDesc")) is None:
         return "credito_desconhecido"
     return None
+
+
+# O detalhe da reserva (faturada? empresa? quanto foi pago?) fica guardado e só
+# é lido de novo depois disto (pedido de 2026-12-15: o mínimo de requisições).
+DIAS_DETALHE_VALIDO = 7
+
+
+def precisa_ler_detalhe(guardado: dict | None, situacao: str, hoje: date | None = None) -> bool:
+    """Ler a reserva no HITS? Só se nunca foi lida, se virou parcial desde a
+    última leitura (o valor pago mudou) ou se a leitura tem mais de 7 dias."""
+    if not guardado:
+        return True
+    if situacao == "parcial" and guardado.get("situacao") != "parcial":
+        return True
+    lido = str(guardado.get("lido_em") or "")[:10]
+    limite = ((hoje or date.today()) - timedelta(days=DIAS_DETALHE_VALIDO)).isoformat()
+    return not lido or lido < limite
 
 
 def periodo(dias: int | None, hoje: date | None = None) -> tuple[str, str]:

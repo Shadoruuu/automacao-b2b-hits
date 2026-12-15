@@ -555,7 +555,7 @@ function renderCredito(){
   if(!sel.options.length){sel.innerHTML=OPCOES_DIAS.filter(d=>d<=credito.dias.maximo).map(d=>`<option value="${d}">${d} dias</option>`).join("");sel.value=String(credito.dias.padrao);}
   document.getElementById("btnColetarCredito").disabled=Boolean(rc.rodando);
   const a=credito.agenda?.credito;
-  document.getElementById("agendaCredito").innerHTML=!a?"":a.hora?`<span class="agenda-auto">Coleta automática todo dia às ${esc(a.hora)}${a.ultima?` · última em ${dataHora(a.ultima)}`:""}</span>`:`<span class="agenda-auto desligada">Coleta automática desligada</span>`;
+  document.getElementById("agendaCredito").innerHTML=!a?"":a.hora?`<span class="agenda-auto">Coleta automática todo dia às ${esc(a.hora)}${a.ultima?` · última em ${dataHora(a.ultima)}`:""}</span>`:`<span class="agenda-auto desligada">Coleta só pelo botão "Coletar agora"</span>`;
   const u=credito.ultima_coleta;
   document.getElementById("creditoUltimaColeta").textContent=u?`Última coleta em ${dataHora(u.concluida_em)} por ${u.usuario||"—"}: ${u.resumo||""}`:"Nenhuma coleta feita ainda.";
   const falhas=Object.keys(u?.falhas||{});

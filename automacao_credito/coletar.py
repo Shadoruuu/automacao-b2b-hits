@@ -3,25 +3,29 @@
 Para cada hotel, lista as reservas pelo período de check-in
 (ApiHits.reservas_por_checkin, que divide o período quando o HITS corta a
 lista em 150) e fica com as confirmadas que não são de grupo. Das que ainda
-não estão pagas, lê a reserva (ApiHits.resumo_credito) para tirar as
-faturadas e saber a empresa e quanto já foi pago.
+não estão pagas, precisa saber se são faturadas, a empresa e quanto já foi
+pago (ApiHits.resumo_credito).
 
-Hotel que falha (HITS lento, conexão caiu) é tentado de novo; se continuar
-falhando, a coleta termina com os outros e devolve quais ficaram de fora.
+Pedido de 2026-12-15: o menor número de requisições possível. Esse detalhe
+quase não muda, então fica guardado (`conhecidos`) e só é lido de novo quando
+regras.precisa_ler_detalhe manda: reserva nova, que virou parcial, ou leitura
+com mais de 7 dias. Hotel que falha é tentado UMA vez mais, depois de 1 min;
+os detalhes já lidos na primeira tentativa não são lidos de novo.
 """
 from __future__ import annotations
 
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from integrations.hits.erros import ErroTemporario
 
-from .regras import A_COBRAR, entra_no_credito, faturada, item_da_lista
+from .regras import A_COBRAR, canal_fora, entra_no_credito, faturada, item_da_lista, precisa_ler_detalhe
 
 log = logging.getLogger(__name__)
-TENTATIVAS = 3
-ESPERA_S = 10
+TENTATIVAS = 2
+ESPERA_S = 60
 
 
 @dataclass
@@ -31,12 +35,12 @@ class ResultadoColeta:
     hoteis_falha: dict[str, str] = field(default_factory=dict)
     fora: dict[str, int] = field(default_factory=dict)   # motivo -> quantas não entraram
     interrompida: bool = False
+    detalhes_lidos: dict[tuple, dict] = field(default_factory=dict)   # (hotel, voucher) -> detalhe lido agora
+    detalhes_reaproveitados: int = 0
 
-    def contar_fora(self, motivo: str) -> None:
-        self.fora[motivo] = self.fora.get(motivo, 0) + 1
 
-
-def _coletar_hotel(api, hotel: str, inicio: str, fim: str) -> tuple[list[dict], dict[str, int]]:
+def _coletar_hotel(api, hotel: str, inicio: str, fim: str, conhecidos: dict,
+                   resultado: ResultadoColeta) -> tuple[list[dict], dict[str, int]]:
     reservas, fora, vistos = [], {}, set()
     for item in api.reservas_por_checkin(hotel, inicio, fim):
         motivo = entra_no_credito(item)
@@ -52,21 +56,37 @@ def _coletar_hotel(api, hotel: str, inicio: str, fim: str) -> tuple[list[dict], 
         vistos.add(reserva["voucher"])
         reserva["valor_pago"] = reserva["valor"] if reserva["situacao"] == "paga" else 0.0
         if reserva["situacao"] in A_COBRAR:
-            detalhe = api.resumo_credito(hotel, reserva["voucher"])
-            if faturada(detalhe.get("observacao") or ""):
+            chave = (hotel, reserva["voucher"])
+            detalhe = conhecidos.get(chave)
+            if precisa_ler_detalhe(detalhe, reserva["situacao"]):
+                lido = api.resumo_credito(hotel, reserva["voucher"])
+                detalhe = {"faturada": faturada(lido.get("observacao") or ""), "empresa": lido.get("empresa") or "",
+                           "valor_pago": float(lido.get("valor_pago") or 0), "situacao": reserva["situacao"],
+                           "lido_em": datetime.now().isoformat(timespec="seconds")}
+                conhecidos[chave] = detalhe          # uma nova tentativa do hotel não lê de novo
+                resultado.detalhes_lidos[chave] = detalhe
+            else:
+                resultado.detalhes_reaproveitados += 1
+            if detalhe["faturada"]:
                 fora["faturada"] = fora.get("faturada", 0) + 1
                 continue
             reserva["empresa"] = detalhe.get("empresa") or reserva["empresa"]
-            reserva["valor_pago"] = float(detalhe.get("valor_pago") or 0)
+            if canal_fora(reserva["empresa"]):     # empresa RECEPÇÃO, BALCÃO, WALK-IN… só aparece no detalhe
+                fora["canal_fora"] = fora.get("canal_fora", 0) + 1
+                continue
+            reserva["valor_pago"] = float(detalhe.get("valor_pago") or 0) if reserva["situacao"] == "parcial" else 0.0
         reservas.append(reserva)
     return reservas, fora
 
 
-def coletar(api, hoteis: list[str], inicio: str, fim: str, *, tentativas: int = TENTATIVAS,
-            espera_s: float | None = None, parar=lambda: False, aviso=lambda texto: None,
-            progresso=lambda feitos: None, dormir=time.sleep) -> ResultadoColeta:
-    """Coleta os `hoteis` (nomes como no HITS), check-in entre `inicio` e `fim` (AAAA-MM-DD)."""
+def coletar(api, hoteis: list[str], inicio: str, fim: str, *, conhecidos: dict | None = None,
+            tentativas: int | None = None, espera_s: float | None = None, parar=lambda: False,
+            aviso=lambda texto: None, progresso=lambda feitos: None, dormir=time.sleep) -> ResultadoColeta:
+    """Coleta os `hoteis` (nomes como no HITS), check-in entre `inicio` e `fim` (AAAA-MM-DD).
+    `conhecidos`: detalhes guardados de coletas anteriores, (hotel, voucher) -> detalhe."""
+    tentativas = TENTATIVAS if tentativas is None else tentativas
     espera_s = ESPERA_S if espera_s is None else espera_s
+    conhecidos = {} if conhecidos is None else dict(conhecidos)
     resultado = ResultadoColeta()
     for indice, hotel in enumerate(hoteis, start=1):
         if parar():
@@ -75,11 +95,11 @@ def coletar(api, hoteis: list[str], inicio: str, fim: str, *, tentativas: int = 
         aviso(f"{indice}/{len(hoteis)} {hotel}: lendo as reservas…")
         for tentativa in range(1, tentativas + 1):
             try:
-                reservas, fora = _coletar_hotel(api, hotel, inicio, fim)
+                reservas, fora = _coletar_hotel(api, hotel, inicio, fim, conhecidos, resultado)
             except ErroTemporario as erro:
                 if tentativa < tentativas:
-                    log.warning("Crédito: %s falhou (%s); tento de novo (%d de %d).", hotel, erro, tentativa + 1,
-                                tentativas)
+                    log.warning("Crédito: %s falhou (%s); tento de novo em %.0f s (%d de %d).", hotel, erro,
+                                espera_s * tentativa, tentativa + 1, tentativas)
                     dormir(espera_s * tentativa)
                     continue
                 resultado.hoteis_falha[hotel] = str(erro)

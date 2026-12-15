@@ -106,14 +106,61 @@ def test_hotel_que_falha_tenta_de_novo_e_os_outros_terminam():
     d = HOJE.isoformat()
     api = ApiFalsa({"Hotel A": [_item("1", d)], "Hotel B": [_item("2", d)], "Hotel C": [_item("3", d)]},
                    falhas={"Hotel A": [ErroTemporario("lento")],                       # volta na 2ª
-                           "Hotel B": [ErroTemporario("lento")] * 3,                    # não volta
+                           "Hotel B": [ErroTemporario("lento")] * 2,                    # não volta
                            "Hotel C": [ErroSistema("Hotel 'Hotel C' não encontrado")]})  # não adianta repetir
     esperas = []
-    res = coletar(api, ["Hotel A", "Hotel B", "Hotel C"], d, d, espera_s=1, dormir=esperas.append)
+    res = coletar(api, ["Hotel A", "Hotel B", "Hotel C"], d, d, espera_s=60, dormir=esperas.append)
     assert res.hoteis_ok == ["Hotel A"] and [r["voucher"] for r in res.reservas] == ["1"]
     assert set(res.hoteis_falha) == {"Hotel B", "Hotel C"}
     assert [h for h, *_ in api.listas].count("Hotel C") == 1
-    assert esperas == [1, 1, 2]
+    assert [h for h, *_ in api.listas].count("Hotel B") == 2          # uma tentativa a mais, só
+    assert esperas == [60, 60]
+
+
+def test_detalhe_guardado_nao_e_lido_de_novo():
+    d = HOJE.isoformat()
+    api = ApiFalsa({"Hotel A": [_item("1", d), _item("2", d), _item("3", d, credito_desc="Parcial")]},
+                   detalhes={"3": {"observacao": "", "empresa": "E3", "valor_pago": 50.0}})
+    primeira = coletar(api, ["Hotel A"], d, d)
+    assert sorted(api.lidas) == ["1", "2", "3"]
+    api.lidas.clear()
+    segunda = coletar(api, ["Hotel A"], d, d, conhecidos=primeira.detalhes_lidos)
+    assert api.lidas == [] and segunda.detalhes_reaproveitados == 3
+    assert next(r for r in segunda.reservas if r["voucher"] == "3")["valor_pago"] == 50.0
+    # Reserva que virou parcial (pagaram uma parte): lê de novo só ela.
+    api.por_hotel["Hotel A"][0] = _item("1", d, credito_desc="Parcial")
+    coletar(api, ["Hotel A"], d, d, conhecidos=primeira.detalhes_lidos)
+    assert api.lidas == ["1"]
+
+
+def test_detalhe_com_mais_de_7_dias_e_lido_de_novo():
+    guardado = {"situacao": "sem_credito", "lido_em": "2026-12-01T06:00:00"}
+    assert not regras.precisa_ler_detalhe(guardado, "sem_credito", hoje=date(2026, 12, 8))
+    assert regras.precisa_ler_detalhe(guardado, "sem_credito", hoje=date(2026, 12, 9))
+
+
+def test_api_entra_de_novo_uma_vez_so_quando_o_hits_recusa(monkeypatch):
+    from integrations.hits import api as api_mod
+
+    monkeypatch.setattr(api_mod, "INTERVALO_MINIMO_S", 0)
+    hits = api_mod.ApiHits(reusar_sessao=True)
+    logins = []
+    monkeypatch.setattr(hits, "_get_http", lambda caminho, cab: (401, None))
+    monkeypatch.setattr(hits, "__enter__", lambda: logins.append(1) or hits)
+    with pytest.raises(ErroSistema, match="recusou o acesso"):
+        hits._get("Reservation/1")
+    assert logins == [1]
+
+
+def test_api_espera_o_intervalo_entre_chamadas(monkeypatch):
+    from integrations.hits import api as api_mod
+
+    monkeypatch.setattr(api_mod, "INTERVALO_MINIMO_S", 0.2)
+    api_mod._ULTIMA_CHAMADA[0] = 0.0
+    inicio = time.monotonic()
+    for _ in range(3):
+        api_mod._no_ritmo()
+    assert time.monotonic() - inicio >= 0.4
 
 
 # ------------------------------------------------------------------ web
@@ -154,7 +201,7 @@ def ambiente(tmp_path, monkeypatch):
     api = ApiFalsa({"Hotel A": [_item("100", d), _item("101", longe, credito_desc="Parcial"),
                                 _item("102", d, credito_desc="Total")],
                     "Hotel B": [_item("200", d)]},
-                   falhas={"Hotel B": [ErroTemporario("HITS lento")] * 3})
+                   falhas={"Hotel B": [ErroTemporario("HITS lento")] * 2})
     hits = HitsFalso()
     avisos = []
     monkeypatch.setattr(credito, "abrir_api", lambda: api)
@@ -203,6 +250,9 @@ def test_coleta_pela_tela_guarda_lista_e_avisa_hoteis_de_fora(cliente, ambiente)
     assert list(estado["ultima_coleta"]["falhas"]) == ["Hotel B"]
     assert avisos and "Hotel B" in avisos[0][1]
     assert cliente.post("/api/credito/coletar", json={"dias": 61}).status_code == 400
+    # A rede acabou de ser coletada: outra coleta inteira só daqui a 15 min.
+    recusada = cliente.post("/api/credito/coletar", json={})
+    assert recusada.status_code == 400 and "15 min" in recusada.json()["detail"]
 
     # "Refazer só esses hotéis": o Hotel B volta e entra na lista; o A não é lido de novo.
     api.listas.clear()
@@ -295,3 +345,29 @@ def test_coleta_do_credito_roda_todo_dia_as_6h(monkeypatch):
     assert chamadas == ["Automático"]
     assert agenda.estado()["credito"]["proxima"] == "2026-12-17T06:00:00"
     assert agenda_mod.Agenda(credito_hora="").estado()["credito"]["proxima"] is None
+
+
+def test_so_credito_pausa_conferencia_e_cancelamento_pelo_arquivo(tmp_path):
+    # 2026-12-15: "temporariamente vamos usar apenas a função de crédito".
+    arquivo = tmp_path / "agenda.json"
+    agenda_mod.Agenda(arquivo=arquivo).pausar(list(agenda_mod.PAUSAVEIS))
+    estado = agenda_mod.Agenda(arquivo=arquivo, credito_hora="06:00").estado()
+    assert all(estado[n]["pausado"] and estado[n]["proxima"] is None for n in agenda_mod.PAUSAVEIS)
+    assert estado["credito"]["proxima"] is not None                 # o Crédito segue
+
+
+def test_central_de_reservas_e_recepcao_ficam_fora(monkeypatch):
+    # 2026-12-15: o Crédito é das reservas cobradas com crédito; Central, recepção, balcão e
+    # walk-in não entram, pelo canal ou pela empresa.
+    d = HOJE.isoformat()
+    api = ApiFalsa({"Hotel A": [_item("1", d), _item("2", d, SalesChannelName="Central de Reservas"),
+                                _item("3", d, SalesChannelName="RECEPÇÃO"), _item("4", d, SalesChannelName="Balcão"),
+                                _item("5", d, SalesChannelName="Walk In"),
+                                _item("6", d, CompanyName="Recepção Hotel A")]})
+    res = coletar(api, ["Hotel A"], d, d)
+    assert [r["voucher"] for r in res.reservas] == ["1"]
+    assert res.fora == {"canal_fora": 5} and sorted(api.lidas) == ["1"]   # nem lê o detalhe
+    assert regras.canal_fora("", "WALK-IN") and not regras.canal_fora("B2B RESERVAS", "Empresa X")
+    assert not regras.canal_fora("") and not regras.canal_fora("Booking")
+    monkeypatch.setenv("CREDITO_CANAIS_FORA", "Booking")
+    assert regras.canal_fora("BOOKING.COM")

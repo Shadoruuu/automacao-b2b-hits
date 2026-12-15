@@ -6,16 +6,25 @@
 
 Mostra, por hotel, quais reservas estão chegando sem o crédito lançado
 (nenhum pagamento ou só parcial), pra equipe cobrar antes do check-in.
-Reservas de grupo e já faturadas não entram. Evita hóspede chegar sem
+Só entram as reservas cobradas com crédito (cartão virtual dos canais):
+reservas da **Central de Reservas**, da **recepção**, de **balcão** e de **walk-in**
+(pelo canal ou pela empresa da reserva), de grupo e já faturadas não entram. Evita hóspede chegar sem
 garantia de pagamento.
 
 ## Como funciona
 
-- A coleta roda **sozinha todo dia às 6h**, percorrendo a rede no HITS
+- A coleta **só roda quando alguém clica em "Coletar agora"** (padrão: os
+  próximos 3 dias de check-in), percorrendo a rede no HITS
   (hotéis de `integrations/hits/config/hoteis_rede.yaml`). Busca em partes
   quando o HITS corta a lista (sem limite de reservas).
-- Se um hotel falha (HITS lento), o sistema tenta de novo sozinho; se ainda
-  falhar, termina com os outros, avisa por e-mail qual ficou de fora (se
+- Para não pesar no HITS, a coleta faz o mínimo de requisições: as chamadas
+  saem uma por segundo, no máximo; o detalhe de cada reserva (faturada,
+  empresa, valor pago) fica guardado e só é lido de novo se a reserva virar
+  parcial ou a leitura tiver mais de 7 dias; e a rede inteira só pode ser
+  coletada de novo 15 min depois da última coleta. O resumo da coleta diz
+  quantas requisições foram feitas.
+- Se um hotel falha (HITS lento), o sistema tenta de novo sozinho, uma vez,
+  1 min depois; se ainda falhar, termina com os outros, avisa por e-mail qual ficou de fora (se
   `CREDITO_EMAIL_AVISO` estiver preenchido) e mostra **"Refazer só esses
   hotéis"**.
 - **Escreve no HITS** quando a equipe age: ao marcar **"Já cobrei"**,
@@ -29,8 +38,8 @@ garantia de pagamento.
 ## Como usar
 
 1. A tela abre em **"Cobrar agora"** (check-in nos próximos 3 dias sem crédito
-   ou parcial). **"Coletar agora"** atualiza na hora (período de check-in
-   ajustável, até 60 dias).
+   ou parcial). **"Coletar agora"** busca no HITS (período de check-in
+   padrão 3 dias, ajustável até 60). Sem clique, nada é coletado.
 2. **"Já cobrei"** tira a reserva de "Cobrar agora" pra toda a equipe (com seu
    nome e hora) e anota no HITS. Quando o HITS mostrar o crédito, ela vai
    para "Pagas" na próxima coleta.

@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from automacao_credito import regras
 from automacao_credito.coletar import coletar
@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 
 ROTULOS_SITUACAO = {"sem_credito": "sem crédito", "parcial": "parcial(is)", "paga": "paga(s)"}
 ROTULOS_FORA = {"nao_confirmada": "não confirmada(s)", "grupo": "de grupo", "faturada": "faturada(s)",
+                "canal_fora": "da Central de Reservas, recepção, balcão ou walk-in",
                 "credito_desconhecido": "com crédito ilegível", "sem_voucher": "sem voucher"}
 
 
@@ -67,12 +68,32 @@ def iniciar_coleta(usuario: str, dias: int | None = None, hoteis: list[str] | No
                    periodo: tuple[str, str] | None = None) -> int:
     """Dispara a coleta: a rede toda ou só `hoteis`. Devolve quantos hotéis."""
     inicio, fim = periodo or regras.periodo(dias)
+    if hoteis is None:
+        _respeitar_intervalo()
     rede = hoteis_da_rede()
     alvo = rede if hoteis is None else [h for h in rede if h in set(hoteis)]
     if not alvo:
         raise ValueError("Nenhum hotel da rede para coletar.")
     robo.ROBOS["credito"].disparar("credito", usuario, len(alvo), executar_coleta, usuario, alvo, inicio, fim)
     return len(alvo)
+
+
+# Coleta da rede inteira no máximo a cada 15 min (pedido de 2026-12-15: o mínimo
+# de requisições ao HITS). "Refazer só esses hotéis" não entra nessa conta.
+INTERVALO_COLETAS_MIN = 15
+
+
+def _respeitar_intervalo(agora: datetime | None = None) -> None:
+    with connect() as conn:
+        linha = conn.execute("SELECT iniciada_em FROM credito_coletas WHERE hoteis_json = ? "
+                             "ORDER BY id DESC LIMIT 1",
+                             (json.dumps(hoteis_da_rede(), ensure_ascii=False),)).fetchone()
+    if not linha:
+        return
+    liberada = datetime.fromisoformat(linha["iniciada_em"]) + timedelta(minutes=INTERVALO_COLETAS_MIN)
+    if (agora or datetime.now()) < liberada:
+        raise ValueError(f"A rede foi coletada há menos de {INTERVALO_COLETAS_MIN} min. Para não sobrecarregar "
+                         f"o HITS, a próxima coleta pode sair a partir das {liberada:%H:%M}.")
 
 
 def refazer_falhas(usuario: str) -> int:
@@ -97,12 +118,17 @@ def _coletar(usuario: str, hoteis: list[str], inicio: str, fim: str) -> str:
         coleta_id = conn.execute(
             "INSERT INTO credito_coletas(iniciada_em, inicio, fim, usuario, hoteis_json) VALUES (?, ?, ?, ?, ?)",
             (now(), inicio, fim, usuario, json.dumps(hoteis, ensure_ascii=False))).lastrowid
+    requisicoes = 0
     try:
         with robo._vez_no_hits():
             robo._mensagem(f"Entrando no HITS (conta da rede): check-in de {_br(inicio)} a {_br(fim)}…")
             with abrir_api() as api:
-                resultado = coletar(api, hoteis, inicio, fim, parar=robo._parada_pedida, aviso=robo._mensagem,
-                                    progresso=lambda feitos: robo._atualizar(feitos=feitos))
+                try:
+                    resultado = coletar(api, hoteis, inicio, fim, conhecidos=_detalhes_guardados(hoteis),
+                                        parar=robo._parada_pedida, aviso=robo._mensagem,
+                                        progresso=lambda feitos: robo._atualizar(feitos=feitos))
+                finally:
+                    requisicoes = getattr(api, "requisicoes", 0)
     except Exception as erro:  # noqa: BLE001 — login caiu: a rede toda fica de fora
         falhas = {hotel: str(erro) or erro.__class__.__name__ for hotel in hoteis}
         resumo = f"Crédito: coleta não concluída — {erro}"
@@ -112,6 +138,11 @@ def _coletar(usuario: str, hoteis: list[str], inicio: str, fim: str) -> str:
         raise
     agora = now()
     with connect() as conn:
+        conn.executemany("""
+            INSERT OR REPLACE INTO credito_detalhes(hotel, voucher, faturada, empresa, valor_pago, situacao, lido_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            [(h, v, int(d["faturada"]), d["empresa"], d["valor_pago"], d["situacao"], d["lido_em"])
+             for (h, v), d in resultado.detalhes_lidos.items()])
         for hotel in resultado.hoteis_ok:
             conn.execute("DELETE FROM credito_reservas WHERE hotel=?", (hotel,))
         conn.executemany("""
@@ -120,7 +151,9 @@ def _coletar(usuario: str, hoteis: list[str], inicio: str, fim: str) -> str:
             VALUES (:hotel, :voucher, :localizador, :hospede, :empresa, :canal,
                 :check_in, :check_out, :valor, :valor_pago, :situacao, :coletado_em)
         """, [{**r, "coletado_em": agora} for r in resultado.reservas])
-    resumo = _resumo(resultado, inicio, fim)
+    resumo = _resumo(resultado, inicio, fim) + (
+        f" {requisicoes} requisição(ões) ao HITS; {resultado.detalhes_reaproveitados} reserva(s) "
+        f"sem precisar ler de novo." if requisicoes else "")
     _concluir_coleta(coleta_id, resultado.hoteis_falha, resumo)
     registrar_log("credito", resumo, usuario=usuario)
     if resultado.hoteis_falha:
@@ -143,6 +176,13 @@ def _resumo(resultado, inicio: str, fim: str) -> str:
     if resultado.interrompida:
         texto += " Parada a pedido antes do fim."
     return texto
+
+
+def _detalhes_guardados(hoteis: list[str]) -> dict[tuple, dict]:
+    with connect() as conn:
+        linhas = conn.execute(
+            f"SELECT * FROM credito_detalhes WHERE hotel IN ({','.join('?' * len(hoteis))})", hoteis).fetchall()
+    return {(l["hotel"], l["voucher"]): {**dict(l), "faturada": bool(l["faturada"])} for l in linhas}
 
 
 def _concluir_coleta(coleta_id: int, falhas: dict, resumo: str) -> None:
@@ -181,8 +221,10 @@ def listar(hoje: date | None = None) -> list[dict]:
     """Reservas da última coleta de cada hotel, com as marcas ativas e a
     conferência aberta (divergente) da mesma reserva, se houver."""
     with connect() as conn:
+        # Canal fora do Crédito sai da tela já, sem esperar a próxima coleta.
         reservas = [dict(l) for l in conn.execute(
-            "SELECT * FROM credito_reservas ORDER BY check_in, hotel, hospede")]
+            "SELECT * FROM credito_reservas ORDER BY check_in, hotel, hospede")
+            if not regras.canal_fora(l["canal"], l["empresa"])]
         marcas: dict[tuple, dict] = {}
         for l in conn.execute("SELECT * FROM credito_marcas WHERE ativa=1 ORDER BY id"):
             marcas[(l["hotel"], l["voucher"], l["tipo"])] = _marca_publica(l)

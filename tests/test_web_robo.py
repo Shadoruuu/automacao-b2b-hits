@@ -384,7 +384,9 @@ def test_navegador_fechado_interrompe_a_conferencia(ambiente):
     resumo = robo.executar_conferencia("Automático", [localizador, localizador, localizador])
     assert len(hits.conferidas) == 1                       # não insiste nas demais
     assert [c["resultado"] for c in _conferencias()] == ["erro"]
-    assert localizador in robo.nunca_conferidas()           # volta na próxima rodada
+    # 2026-12-15: volta no automático, mas só depois de 1 h (não martela o HITS a cada 5 min).
+    assert localizador not in robo.nunca_conferidas()
+    assert localizador in robo.nunca_conferidas(agora=datetime.now() + _td(minutes=61))
     assert "1 de 3" in resumo
 
 
@@ -499,7 +501,9 @@ def test_nunca_conferidas_ignora_as_ja_conferidas(ambiente):
     localizador = robo.reservas_inseridas()[0]["localizador"]
     assert robo.nunca_conferidas() == [localizador]
     robo._salvar_conferencia("Maria", localizador, "761900", "", "erro", None, "HITS fora")
-    assert robo.nunca_conferidas() == [localizador]      # erro não conta como conferida
+    assert robo.nunca_conferidas() == []                 # erro recente: espera 1 h
+    depois = datetime.now() + _td(minutes=61)
+    assert robo.nunca_conferidas(agora=depois) == [localizador]      # erro não conta como conferida
     robo._salvar_conferencia("Maria", localizador, "761900", "", "divergente", {}, "status")
     assert robo.nunca_conferidas() == []
 
@@ -690,8 +694,9 @@ def test_agenda_padrao_le_insere_e_cancela_a_cada_5_min(monkeypatch):
         monkeypatch.delenv(nome, raising=False)
     estado = agenda_mod.Agenda().estado()
     assert {nome: t["intervalo_min"] for nome, t in estado.items()} == {
-        "coleta": 5, "insercao": 5, "cancelamento": 5, "conferencia": 5, "credito": 24 * 60}
-    assert estado["credito"]["hora"] == "06:00"           # Crédito: uma vez por dia, às 6h
+        "coleta": 5, "insercao": 5, "cancelamento": 5, "conferencia": 5, "credito": 0}
+    assert estado["credito"]["hora"] is None              # Crédito: só quando alguém clica em "Coletar agora"
+    assert estado["credito"]["proxima"] is None
 
 
 def test_insercao_automatica_pega_so_novas_e_paradas_no_meio(ambiente, monkeypatch):
@@ -705,6 +710,10 @@ def test_insercao_automatica_pega_so_novas_e_paradas_no_meio(ambiente, monkeypat
                                      "bloqueada", "concluida")):
         robo._salvar_na_fila({**vazia, "entry_id": f"email-{status}", "tipo": "reserva", "assunto": status,
                               "recebido_em": f"2026-12-10T08:{minuto:02d}:00", "status": status})
+    # 2026-12-15: a parada no meio só volta sozinha 1 h depois da última tentativa; a nova vai na hora.
+    assert robo.pendentes_de_insercao() == ["email-pendente"]
+    with banco.connect() as conn:
+        conn.execute("UPDATE fila SET atualizado_em='2026-12-10T06:00:00'")
     inicio = _dt(2026, 12, 10, 8, 0)
     agenda = agenda_mod.Agenda(0, 0, agora=inicio, cancelamento_min=0, insercao_min=5)
     assert agenda.giro(inicio + _td(minutes=1)) == []
@@ -792,7 +801,7 @@ def test_pausa_no_meio_do_disparo_nao_marca_a_proxima(monkeypatch):
 def test_agenda_recusa_pausar_trabalho_fora_da_tela_e_intervalo_invalido(tmp_path):
     agenda = agenda_mod.Agenda(5, 5, cancelamento_min=0, insercao_min=5)
     with pytest.raises(ValueError):
-        agenda.pausar(["conferencia"])
+        agenda.pausar(["credito"])            # desde 2026-12-15 a conferência pode ser pausada
     with pytest.raises(ValueError):
         agenda.retomar(minutos=0)
 
@@ -804,7 +813,7 @@ def test_api_pausa_e_retoma_o_automatico(cliente):
     retomado = cliente.post("/api/agenda/retomar", json={"minutos": 10}).json()["agenda"]
     assert not retomado["coleta"]["pausado"] and retomado["insercao"]["intervalo_min"] == 10
     assert cliente.post("/api/agenda/retomar", json={"minutos": 0}).status_code == 400
-    assert cliente.post("/api/agenda/pausar", json={"trabalhos": ["conferencia"]}).status_code == 400
+    assert cliente.post("/api/agenda/pausar", json={"trabalhos": ["credito"]}).status_code == 400
     with banco.connect() as conn:
         detalhes = [l["detalhe"] for l in conn.execute("SELECT detalhe FROM log_operacoes ORDER BY id")]
     assert "Automático pausado (coleta, insercao)." in detalhes

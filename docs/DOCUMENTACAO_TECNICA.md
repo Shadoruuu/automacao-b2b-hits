@@ -254,18 +254,27 @@ O robô de inserção não cancela: se um aviso de cancelamento chegar até ele,
 
 ### 3.6 Crédito (lê pela API; grava na Observação Recepção)
 
-Guia de uso: [credito.md](credito.md). Disparo: agenda todo dia às `AUTOMACAO_CREDITO_HORA` (padrão 06:00) ou "Coletar agora" na aba Crédito.
+Guia de uso: [credito.md](credito.md). Disparo: só "Coletar agora" na aba Crédito (padrão 3 dias de check-in); `AUTOMACAO_CREDITO_HORA` (vazio por padrão) liga uma coleta diária nessa hora.
 
 1. **Coleta** (robô `credito`, `web/credito.executar_coleta`): com a vez no HITS, abre `ApiHits(reusar_sessao=True)` e chama `automacao_credito.coletar.coletar` para cada hotel de `hoteis_rede.yaml`.
    - `ApiHits.reservas_por_checkin` lista por período de check-in, dividindo ao meio quando vêm 150.
-   - `regras.entra_no_credito` tira não confirmadas, grupo (`IsGroup` "SIM") e crédito ilegível. `CreditStateDesc` Nenhum/Parcial/Total vira `sem_credito`/`parcial`/`paga`.
-   - Para as não pagas, `ApiHits.resumo_credito` lê a reserva: tira as faturadas (`regras.faturada` na observação) e traz a empresa e o valor pago.
-   - `ErroTemporario` é tentado 3 vezes (espera 10 s, 20 s). Qualquer outro erro, ou a 3ª falha, deixa o hotel de fora.
+   - `regras.entra_no_credito` tira não confirmadas, grupo (`IsGroup` "SIM"), Central de Reservas, recepção, balcão e walk-in (`regras.canal_fora` em `SalesChannelName` e na empresa, sem acento nem pontuação, por trecho; `CREDITO_CANAIS_FORA` acrescenta outros) e crédito ilegível. `CreditStateDesc` Nenhum/Parcial/Total vira `sem_credito`/`parcial`/`paga`.
+   - Para as não pagas, `ApiHits.resumo_credito` lê a reserva: tira as faturadas (`regras.faturada` na observação) e traz a empresa e o valor pago. O resultado fica em `credito_detalhes` e só é lido de novo quando `regras.precisa_ler_detalhe` manda (reserva nova, que virou parcial, ou leitura com mais de 7 dias).
+   - `ErroTemporario` é tentado 2 vezes (espera de 60 s). Qualquer outro erro, ou a 2ª falha, deixa o hotel de fora. Detalhes lidos na 1ª tentativa não são lidos de novo.
+   - A rede inteira só é coletada de novo 15 min depois da última (`INTERVALO_COLETAS_MIN`); "Refazer só esses hotéis" não entra nessa conta. O resumo traz quantas requisições foram feitas.
    - A coleta de um hotel substitui as linhas dele em `credito_reservas`; hotel que falhou mantém as linhas da coleta anterior. Cada rodada fica em `credito_coletas` (período, hotéis, falhas, resumo). Hotéis de fora → e-mail pelo Outlook para `CREDITO_EMAIL_AVISO` e botão "Refazer só esses hotéis" (`/api/credito/refazer`, mesmo período).
 2. **Marcas** (`credito.marcar` / `desfazer`): ficam em `credito_marcas` com quem marcou, quando e um retrato da reserva. A linha é `regras.linha_observacao` ("CRÉDITO COBRADO - dd/mm/aaaa - Nome" ou "CARTÃO INVÁLIDO - …"). "Já cobrei" numa reserva com cartão inválido desfaz o cartão inválido.
 3. **Anotações** (robô `credito_hits`, `credito.executar_escrita`): processa a fila em ordem (`hits` = `anotar` → `anotando` → `anotado`; desfeita: `remover` → `removendo` → `removido`; desfeita antes de ir ao HITS: `descartada`). Chama `SistemaReservas.anotar_observacao_reserva` / `remover_linha_observacao_reserva` com `com_retry`. Erro → `hits='erro'` com o motivo (botão "Tentar de novo"). O robô redispara sozinho ao terminar se entrou algo na fila (`Robo.ao_terminar`), menos depois de erro ou parada. No arranque do servidor, o que estava `anotando`/`removendo` volta para a fila e é retomado.
 4. **Acesso**: `users.credito` (o ADMIN libera em Equipe; o ADMIN sempre tem). Rotas `/api/credito*` exigem `require_credito`.
 5. **Log**: tipo `credito` (coleta e cada anotação); falhas de anotação vão como `ocorrencia`.
+
+### 3.7 Carga no HITS (pedido de 2026-12-15)
+
+O código faz o mínimo de requisições, sem rajadas que pareçam invasão para o provedor:
+
+- **API** (`integrations/hits/api.py`): toda chamada espera pelo menos `HITS_API_INTERVALO_MS` (padrão 1000) depois da anterior, somando todos os robôs do processo (`_no_ritmo`). Queda de conexão é repetida 1 vez, depois de 5 s. Se o HITS recusar o acesso (401/403), entra de novo **uma** vez; se recusar de novo, para com `ErroSistema` (antes, entrava de novo sem limite).
+- **Repetições automáticas** (`web/robo.py`): inserção parada no meio (`criada`, `correcao_pendente`) e conferência que deu `erro` só voltam no automático `ESPERA_REPETICAO_AUTOMATICA_MIN` (60) depois da última tentativa. Pelo botão, na hora. Reserva nova (`pendente`) continua indo na hora.
+- **Um navegador por vez** na conta do HITS (`_vez_no_hits`), e os robôs automáticos só abrem o HITS quando há algo a fazer.
 
 ---
 

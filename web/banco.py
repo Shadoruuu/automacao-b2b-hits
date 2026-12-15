@@ -173,6 +173,18 @@ def _criar_credito(conn) -> None:
         valor REAL,
         situacao TEXT
     );
+    -- Detalhe já lido de cada reserva (faturada, empresa, valor pago): a coleta
+    -- só lê de novo quando precisa (automacao_credito.regras.precisa_ler_detalhe).
+    CREATE TABLE IF NOT EXISTS credito_detalhes (
+        hotel TEXT NOT NULL,
+        voucher TEXT NOT NULL,
+        faturada INTEGER NOT NULL,
+        empresa TEXT,
+        valor_pago REAL,
+        situacao TEXT,
+        lido_em TEXT NOT NULL,
+        PRIMARY KEY (hotel, voucher)
+    );
     CREATE INDEX IF NOT EXISTS credito_marcas_reserva ON credito_marcas(hotel, voucher, tipo, ativa);
     CREATE INDEX IF NOT EXISTS credito_marcas_hits ON credito_marcas(hits, id);
     """)

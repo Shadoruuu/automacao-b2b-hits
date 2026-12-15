@@ -19,8 +19,8 @@ Intervalos em minutos no .env (0 desliga o trabalho):
 - AUTOMACAO_CANCELAMENTO_MIN, padrão 5;
 - AUTOMACAO_CONFERENCIA_MIN, padrão 5.
 
-Crédito (2026-12-15): a coleta roda uma vez por dia, na hora de
-AUTOMACAO_CREDITO_HORA (padrão 06:00; vazio desliga), percorrendo a rede.
+Crédito (2026-12-15): a coleta só roda quando alguém clica em "Coletar agora".
+AUTOMACAO_CREDITO_HORA=06:00 no .env a faz rodar sozinha uma vez por dia nessa hora.
 
 Pedido de 2026-12-10: a leitura e a inserção automáticas podem ser pausadas
 pela tela (botão "Pausar automático") e retomadas escolhendo o intervalo. A
@@ -43,6 +43,9 @@ USUARIO = "Automático"
 GIRO_S = 30
 # Trabalhos que a tela pausa e retoma, e os intervalos oferecidos ao retomar.
 CONTROLAVEIS = ("coleta", "insercao")
+# Trabalhos B2B que podem ficar pausados em data/agenda.json (2026-12-15: "temporariamente
+# vamos usar apenas a função de crédito"). O botão da tela continua mexendo só nos CONTROLAVEIS.
+PAUSAVEIS = ("coleta", "insercao", "cancelamento", "conferencia")
 OPCOES_MIN = (5, 10, 15, 30, 60)
 
 
@@ -99,14 +102,15 @@ class Agenda:
             "cancelamento": trabalho(intervalo(cancelamento_min, "AUTOMACAO_CANCELAMENTO_MIN", 5), 3),
             "conferencia": trabalho(intervalo(conferencia_min, "AUTOMACAO_CONFERENCIA_MIN", 5), 4),
         }
-        hora = _hora(os.environ.get("AUTOMACAO_CREDITO_HORA", "06:00") if credito_hora is None else credito_hora)
+        # 2026-12-15: o Crédito só coleta quando alguém clica em "Coletar agora" (padrão sem hora).
+        hora = _hora(os.environ.get("AUTOMACAO_CREDITO_HORA", "") if credito_hora is None else credito_hora)
         self.trabalhos["credito"] = {
             "intervalo_min": 24 * 60 if hora else 0, "hora": hora, "ultima": None, "resultado": None,
             "pausado": False, "proxima": proxima_na_hora(agora, hora) if hora else None}
         # O que foi escolhido na tela vale sobre o .env.
         for nome, salvo in self._ler().items():
             t = self.trabalhos.get(nome)
-            if t is None or nome not in CONTROLAVEIS:
+            if t is None or nome not in PAUSAVEIS:
                 continue
             minutos = salvo.get("intervalo_min")
             if isinstance(minutos, int) and minutos > 0:
@@ -130,7 +134,7 @@ class Agenda:
         if not self._arquivo:
             return
         dados = {nome: {"pausado": self.trabalhos[nome]["pausado"],
-                        "intervalo_min": self.trabalhos[nome]["intervalo_min"]} for nome in CONTROLAVEIS}
+                        "intervalo_min": self.trabalhos[nome]["intervalo_min"]} for nome in PAUSAVEIS}
         try:
             self._arquivo.parent.mkdir(parents=True, exist_ok=True)
             self._arquivo.write_text(json.dumps(dados, indent=2), encoding="utf-8")
@@ -140,7 +144,7 @@ class Agenda:
     @staticmethod
     def _validar(nomes) -> list[str]:
         nomes = list(nomes or CONTROLAVEIS)
-        fora = [n for n in nomes if n not in CONTROLAVEIS]
+        fora = [n for n in nomes if n not in PAUSAVEIS]
         if fora:
             raise ValueError(f"Trabalho que não se pausa pela tela: {', '.join(fora)}.")
         return nomes

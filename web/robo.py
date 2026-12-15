@@ -351,8 +351,31 @@ def iniciar_insercao(usuario: str, entry_ids: list[str] | None) -> int:
     return len(ids)
 
 
-def pendentes_de_insercao() -> list[str]:
-    return _ids_da_fila("reserva", INSERIVEIS_AUTOMATICO, INSERIVEIS, None)
+# Pedido de 2026-12-15 (o mínimo de requisições ao HITS): o que já falhou não
+# volta sozinho a cada 5 min. A inserção parada no meio (criada, correção
+# pendente) e a conferência que deu erro só voltam no automático depois disto.
+# Pelo botão, voltam na hora.
+ESPERA_REPETICAO_AUTOMATICA_MIN = 60
+
+
+def _faz_tempo(quando: str | None, agora: datetime | None = None) -> bool:
+    if not quando:
+        return True
+    try:
+        passou = (agora or datetime.now()) - datetime.fromisoformat(quando)
+    except ValueError:
+        return True
+    return passou.total_seconds() >= ESPERA_REPETICAO_AUTOMATICA_MIN * 60
+
+
+def pendentes_de_insercao(agora: datetime | None = None) -> list[str]:
+    ids = _ids_da_fila("reserva", INSERIVEIS_AUTOMATICO, INSERIVEIS, None)
+    if not ids:
+        return []
+    with connect() as conn:
+        linhas = {l["entry_id"]: l for l in conn.execute(
+            f"SELECT entry_id, status, atualizado_em FROM fila WHERE entry_id IN ({','.join('?' * len(ids))})", ids)}
+    return [i for i in ids if linhas[i]["status"] == "pendente" or _faz_tempo(linhas[i]["atualizado_em"], agora)]
 
 
 def pendentes_de_cancelamento() -> list[str]:
@@ -829,15 +852,20 @@ def check_in_passado(check_in: str | None, detalhe: str | None, hoje: date | Non
     return bool(check_in) and check_in < (hoje or date.today()).isoformat()
 
 
-def nunca_conferidas() -> list[str]:
+def nunca_conferidas(agora: datetime | None = None) -> list[str]:
     """Reservas conferíveis que nenhuma conferência concluiu ainda (pedido de
     2026-12-07: "se já foi conferida em algum momento, não precisa repassar").
-    Conferência que parou com erro (HITS fora, navegador caiu) não conta."""
+    Conferência que parou com erro (HITS fora, navegador caiu) não conta, mas
+    só volta depois de ESPERA_REPETICAO_AUTOMATICA_MIN (2026-12-15)."""
     with connect() as conn:
         conferidas = {linha["localizador"] for linha in conn.execute(
             "SELECT DISTINCT localizador FROM conferencias WHERE resultado IN ('ok', 'corrigido', 'divergente')")}
+        ultimo_erro = {linha["localizador"]: linha["quando"] for linha in conn.execute(
+            "SELECT localizador, MAX(conferido_em) AS quando FROM conferencias WHERE resultado='erro' "
+            "GROUP BY localizador")}
     return [r["localizador"] for r in reservas_inseridas()
-            if r["status"] in CONFERIVEIS and r["tem_dados"] and r["localizador"] not in conferidas]
+            if r["status"] in CONFERIVEIS and r["tem_dados"] and r["localizador"] not in conferidas
+            and _faz_tempo(ultimo_erro.get(r["localizador"]), agora)]
 
 
 def iniciar_conferencia(usuario: str, localizadores: list[str] | None) -> int:

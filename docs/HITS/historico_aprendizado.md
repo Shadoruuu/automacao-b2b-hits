@@ -330,3 +330,21 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
 - Testado só com HITS falso (testes e navegador headless). Não rodou contra o HITS de
   verdade. Falta confirmar ao vivo: campo de faturada (hoje pela observação), nome da
   empresa na lista e reserva com vários quartos.
+
+## 2026-12-15 — Menos requisições ao HITS
+
+- Pedido do usuário: o mínimo de requisições, para não pesar e não parecer invasão ao
+  provedor. API com intervalo mínimo de 1 s entre chamadas (HITS_API_INTERVALO_MS) e no
+  máximo um novo login por sessão (antes, um 401/403 repetido entrava em laço de logins).
+- Crédito: detalhe da reserva guardado em credito_detalhes (lido de novo só se virar
+  parcial ou tiver mais de 7 dias), hotel com falha tentado só mais uma vez, depois de
+  1 min, e coleta da rede inteira no máximo a cada 15 min.
+- Inserção parada no meio e conferência com erro só voltam no automático depois de 1 h
+  (antes, a cada 5 min). Pelo botão, na hora.
+
+## 2026-12-15 — Crédito só pelo botão; recepção, balcão e walk-in fora
+
+- A coleta do Crédito não roda mais sozinha às 6h: só quando alguém clica em "Coletar agora"
+  (padrão: 3 dias de check-in). AUTOMACAO_CREDITO_HORA religa a coleta diária.
+- Ficam fora as reservas com RECEPÇÃO, BALCÃO, WALK-IN ou CENTRAL DE RESERVAS no canal
+  (SalesChannelName) ou na empresa, sem acento nem pontuação ("Walk In" = "WALK-IN").

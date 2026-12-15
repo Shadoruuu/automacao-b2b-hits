@@ -64,6 +64,23 @@ _SESSAO: dict = {}
 _TRAVA_SESSAO = threading.Lock()
 VALIDADE_SESSAO_S = 30 * 60
 
+# Pedido de 2026-12-15: o menor número de requisições possível, sem rajadas
+# que pareçam invasão para o provedor do HITS. Toda chamada à API espera pelo
+# menos este intervalo depois da anterior (vale para o processo inteiro, todos
+# os robôs juntos). HITS_API_INTERVALO_MS no .env; padrão 1 s.
+INTERVALO_MINIMO_S = max(0, config._env_int("HITS_API_INTERVALO_MS", 1000)) / 1000
+_TRAVA_RITMO = threading.Lock()
+_ULTIMA_CHAMADA = [0.0]
+
+
+def _no_ritmo() -> None:
+    """Segura a chamada até passar INTERVALO_MINIMO_S desde a anterior."""
+    with _TRAVA_RITMO:
+        espera = _ULTIMA_CHAMADA[0] + INTERVALO_MINIMO_S - time.monotonic()
+        if espera > 0:
+            time.sleep(espera)
+        _ULTIMA_CHAMADA[0] = time.monotonic()
+
 
 class ApiHits:
     """Uso:
@@ -82,6 +99,8 @@ class ApiHits:
         self._endereco = ""
         self._propriedades: list[dict] = []
         self._reusar = reusar_sessao
+        self.requisicoes = 0          # chamadas à API feitas por esta sessão (vai para o resumo)
+        self._relogin_feito = False   # no máximo um login de novo por sessão
 
     def __enter__(self) -> "ApiHits":
         if self._reusar:
@@ -156,8 +175,10 @@ class ApiHits:
         import urllib.request
 
         pedido = urllib.request.Request(f"{self._endereco}/api/{caminho}", headers=cabecalhos)
-        for tentativa in range(3):
+        for tentativa in range(2):
             try:
+                _no_ritmo()
+                self.requisicoes += 1
                 with urllib.request.urlopen(pedido, timeout=30) as resposta:
                     corpo = resposta.read()
                     try:
@@ -167,9 +188,9 @@ class ApiHits:
             except urllib.error.HTTPError as erro:
                 return erro.code, None
             except (urllib.error.URLError, OSError) as erro:
-                if tentativa == 2:
+                if tentativa == 1:
                     raise ErroTemporario(f"Conexão com o HITS caiu em {caminho.split('?')[0]}.") from erro
-                time.sleep(1.5 * (tentativa + 1))
+                time.sleep(5)
 
     def _get(self, caminho: str, id_hotel: int | None = None):
         cabecalhos = dict(self._cabecalhos)
@@ -177,9 +198,14 @@ class ApiHits:
             cabecalhos["x-api-property-code"] = str(id_hotel)
         if self._sistema is None:                        # sessão reaproveitada
             status, dados = self._get_http(caminho, cabecalhos)
-            if status in (401, 403):                     # acesso venceu: login de novo e repete
+            if status in (401, 403):                     # acesso venceu: login de novo e repete, UMA vez
                 with _TRAVA_SESSAO:
                     _SESSAO.clear()
+                if self._relogin_feito:
+                    # Já entrou de novo e o HITS continua recusando: parar aqui. Repetir
+                    # o login em laço é exatamente o que parece invasão para o provedor.
+                    raise ErroSistema(f"HITS recusou o acesso (HTTP {status}) mesmo depois de entrar de novo.")
+                self._relogin_feito = True
                 log.info("HITS: acesso reaproveitado venceu — fazendo login de novo.")
                 self.__enter__()
                 return self._get(caminho, id_hotel)
@@ -188,15 +214,17 @@ class ApiHits:
             if not 200 <= status < 300:
                 raise ErroTemporario(f"HITS respondeu HTTP {status} em {caminho.split('?')[0]}.")
             return dados
-        # Conexão que cai no meio (ECONNRESET, achado em 2026-11-18): tenta de novo.
-        for tentativa in range(3):
+        # Conexão que cai no meio (ECONNRESET, achado em 2026-11-18): tenta de novo uma vez.
+        for tentativa in range(2):
             try:
+                _no_ritmo()
+                self.requisicoes += 1
                 resposta = self._sistema._contexto.request.get(f"{self._endereco}/api/{caminho}", headers=cabecalhos)
                 break
             except Exception as erro:  # noqa: BLE001
-                if tentativa == 2:
+                if tentativa == 1:
                     raise ErroTemporario(f"Conexão com o HITS caiu em {caminho.split('?')[0]}.") from erro
-                self._sistema._pagina.wait_for_timeout(1500 * (tentativa + 1))
+                self._sistema._pagina.wait_for_timeout(5000)
         if resposta.status == 404:
             return None
         if not resposta.ok:
