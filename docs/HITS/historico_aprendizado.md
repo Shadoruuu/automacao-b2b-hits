@@ -309,3 +309,13 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
   POST /api/agenda/pausar e /api/agenda/retomar. Cancelamento e conferência seguem no .env.
 - Conferência: reserva cancelada sem conferência aparece como "Cancelada" e não conta
   em "Nunca conferidas" (a conferência automática já não as pegava).
+
+## 2026-12-11 — Faturado sem CNPJ da empresa não bloqueia mais
+
+- Achado ao vivo (25642997, Multicidades → Executive Caxias): voucher FATURADO com a linha
+  "Empresa: ATENDIMENTO - MULTICIDADES MATRIZ" sem CNPJ ficou bloqueado por
+  "Campo ausente no voucher: pagamento.empresa_cnpj".
+- Desde 2026-12-10 a empresa e o CNPJ do HITS são sempre os da agência; o CNPJ do bloco
+  Empresa só fica registrado. A validação não exige mais esse CNPJ (formato inválido,
+  quando ele vem, continua indo para conferência).
+

@@ -206,3 +206,21 @@ def test_hotel_sem_a_palavra_hotel_e_categoria_standard(texto_voucher_pdf):
     assert d["hotel"] == {"nome": "TRI SMART SANTA MARIA", "cidade_uf": "SANTA MARIA, RS"}
     assert d["acomodacao"]["categoria"] == "Standard"
     assert d["validacao"]["campos_ausentes"] == []
+
+
+def test_faturado_sem_cnpj_da_empresa_nao_bloqueia(texto_voucher_pdf):
+    # Voucher 25642997 (2026-12-11): "Empresa: ATENDIMENTO - ..." sem CNPJ. O HITS
+    # usa o CNPJ da agência, então o da empresa não é obrigatório.
+    texto = texto_voucher_pdf.replace("Forma de pagamento: Cartão de Crédito  Token: ZZ99TOK",
+                                      "Forma de pagamento: FATURADO")
+    texto = texto.replace("Despesas autorizadas: DEBITAR SOMENTE DIARIAS E CAFE DA MANHA",
+                          "Despesas autorizadas: DIARIAS")
+    texto = re.sub(r"Itens de Faturamento:.*\nTAXA TURISMO\n", "Itens de Faturamento: DIARIAS\n", texto)
+    texto = texto.replace("  Empresa: EMPRESA FICTICIA S/A  CNPJ: 44555666000177\n",
+                          "  Empresa: ATENDIMENTO - AGENCIA EXEMPLO\n")
+    assert "ATENDIMENTO - AGENCIA EXEMPLO" in texto
+    d = extrair(texto)
+    assert d["pagamento"]["modalidade"] == "FATURADO"
+    assert d["pagamento"]["empresa_cnpj"] is None
+    assert d["hits"]["empresa_cnpj"] == "11222333000181"
+    assert "pagamento.empresa_cnpj" not in d["validacao"]["campos_ausentes"]

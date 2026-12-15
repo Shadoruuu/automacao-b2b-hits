@@ -46,10 +46,12 @@ def validar(dados: dict[str, Any]) -> dict[str, Any]:
     if pagamento.get("instrucoes_cobranca") and not pagamento.get("modalidade"):
         ambiguos.append("pagamento.modalidade (instrucoes de cobranca requerem conferencia)")
     if pagamento.get("modalidade") == "FATURADO":
+        # Desde 2026-12-10 a empresa e o CNPJ do HITS são sempre os da agência
+        # ("Reservado por"); o CNPJ do bloco Empresa só fica registrado. Achado
+        # em 2026-12-11 (25642997, Multicidades): voucher faturado sem CNPJ na
+        # linha "Empresa:" ficava bloqueado à toa. Ausente não bloqueia mais.
         cnpj_empresa = pagamento.get("empresa_cnpj")
-        if not cnpj_empresa:
-            ausentes.append("pagamento.empresa_cnpj")
-        elif (len(re.sub(r"[^A-Za-z0-9]", "", cnpj_empresa)) != 14
+        if cnpj_empresa and (len(re.sub(r"[^A-Za-z0-9]", "", cnpj_empresa)) != 14
               or not re.sub(r"[^A-Za-z0-9]", "", cnpj_empresa)[-2:].isdigit()):
             ambiguos.append("pagamento.empresa_cnpj (formato invalido; conferencia necessaria)")
 
