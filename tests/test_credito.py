@@ -23,7 +23,7 @@ def _item(voucher, check_in, credito_desc="Nenhum", status=1, grupo="NÃO", valo
     return {"IdReservation": voucher, "Status": status, "StatusDesc": "Confirmada" if status == 1 else "Cancelada",
             "IsGroup": grupo, "CreditStateDesc": credito_desc, "CheckIn": f"{check_in}T00:00:00",
             "CheckOut": f"{(date.fromisoformat(check_in) + timedelta(days=2)).isoformat()}T00:00:00",
-            "Amount": valor, "MainGuest": f"Hóspede {voucher}", "SalesChannelName": "B2B",
+            "Amount": valor, "MainGuest": f"Hóspede {voucher}", "SalesChannelName": "BOOKING",
             "IdReservationChannelManager": f"LOC{voucher}", **extra}
 
 
@@ -208,6 +208,7 @@ def ambiente(tmp_path, monkeypatch):
     monkeypatch.setattr(credito, "hoteis_da_rede", lambda: ["Hotel A", "Hotel B"])
     monkeypatch.setattr(credito, "enviar_aviso", lambda assunto, corpo: avisos.append((assunto, corpo)) or True)
     monkeypatch.setattr("automacao_credito.coletar.ESPERA_S", 0)
+    monkeypatch.setenv("CREDITO_ANOTAR_HITS", "true")   # os testes de anotação ligam a gravação
     monkeypatch.setattr(robo, "abrir_hits", lambda: hits)
     monkeypatch.setattr(robo, "validar_configuracao", lambda: [])
     monkeypatch.setattr("integrations.hits.config.ESPERA_INICIAL_SEGUNDOS", 0)
@@ -321,6 +322,27 @@ def test_erro_no_hits_fica_na_linha_e_tenta_de_novo(cliente, ambiente):
     assert _reserva(_esperar(cliente), "100")["cobrada"]["hits"] == "anotado"
 
 
+def test_com_a_anotacao_desligada_a_marca_fica_so_no_sistema(cliente, ambiente, monkeypatch):
+    # 2026-12-15: "não inserir as observações de crédito cobrado e cartão inválido por enquanto".
+    _api, hits, _ = ambiente
+    monkeypatch.delenv("CREDITO_ANOTAR_HITS")
+    cliente.post("/api/credito/coletar", json={})
+    _esperar(cliente)
+    cliente.post("/api/credito/marcar", json={"hotel": "Hotel A", "voucher": "101", "tipo": "cartao_invalido"})
+    cliente.post("/api/credito/marcar", json={"hotel": "Hotel A", "voucher": "101", "tipo": "cobrado"})
+    estado = _esperar(cliente)
+    reserva = _reserva(estado, "101")
+    assert reserva["cobrada"]["hits"] == "descartada" and reserva["cartao_invalido"] is None
+    assert estado["anotar_hits"] is False and estado["pendentes_hits"] == 0
+    assert hits.chamadas == [] and hits.observacoes == {}            # nada foi ao HITS
+    assert cliente.post("/api/credito/desfazer", json={"hotel": "Hotel A", "voucher": "101",
+                                                       "tipo": "cobrado"}).status_code == 200
+    assert hits.chamadas == [] and credito.pendentes_hits() == []
+    assert cliente.post("/api/credito/anotar").status_code == 400
+    relatorio = cliente.get("/api/credito/cobrancas", params={"dia": HOJE.isoformat()}).json()
+    assert relatorio["total"]["quantidade"] == 0                    # desfeita não conta
+
+
 def test_credito_so_para_quem_o_admin_liberou(cliente):
     cliente.post("/api/admin/users", json={"username": "ana", "display_name": "Ana", "password": "senha-forte"})
     with TestClient(webapp.app) as outro:
@@ -371,3 +393,136 @@ def test_central_de_reservas_e_recepcao_ficam_fora(monkeypatch):
     assert not regras.canal_fora("") and not regras.canal_fora("Booking")
     monkeypatch.setenv("CREDITO_CANAIS_FORA", "Booking")
     assert regras.canal_fora("BOOKING.COM")
+
+
+# ---------------------------------------------------------- relatório mensal
+def _resultados(meses):
+    from web import credito_relatorio
+
+    return {r["voucher"]: r["resultado"] for mes in sorted(meses) for r in credito_relatorio.dados(mes)["reservas"]}
+
+
+def test_relatorio_mensal_conta_cobradas_pagas_invalidas_e_as_que_sairam(ambiente, monkeypatch):
+    # 2026-12-15: relatório do dia 10 — cobradas/pagas antes do check-in sobre as identificadas.
+    from web import credito_relatorio
+
+    api, hits, _ = ambiente
+    monkeypatch.delenv("CREDITO_ANOTAR_HITS")
+    d1, d2 = HOJE.isoformat(), (HOJE + timedelta(days=1)).isoformat()
+    meses = {d1[:7], d2[:7]}
+    api.por_hotel["Hotel A"] = [_item("100", d1), _item("101", d2, credito_desc="Parcial"), _item("103", d1),
+                                _item("104", d1), _item("102", d1, credito_desc="Total")]
+    credito._coletar("Arthur", ["Hotel A"], d1, d2)
+    credito.marcar("Arthur", "Hotel A", "100", "cobrado")
+    credito.marcar("Ana", "Hotel A", "101", "cartao_invalido")
+    credito.marcar("Ana", "Hotel A", "104", "cartao_invalido")
+    assert hits.chamadas == []                                       # nada foi ao HITS
+    # Segunda coleta: a 101 aparece paga e a 103 sumiu (cancelada, faturada...).
+    api.por_hotel["Hotel A"] = [_item("100", d1), _item("101", d2, credito_desc="Total"), _item("104", d1),
+                                _item("102", d1, credito_desc="Total")]
+    credito._coletar("Arthur", ["Hotel A"], d1, d2)
+    assert _resultados(meses) == {"100": credito_relatorio.COBRADA, "101": credito_relatorio.PAGA,
+                                  "103": credito_relatorio.SAIU, "104": credito_relatorio.INVALIDO}
+    # A 102 já estava paga na primeira coleta: não era para cobrar, não entra.
+    if len(meses) == 1:
+        t = credito_relatorio.dados(d1[:7])["totais"]
+        assert (t["identificadas"], t["antes_do_check_in"], t["invalidas"], t["sairam"]) == (3, 2, 1, 1)
+        assert t["taxa"] == round(2 / 3, 4)
+        dia = next(x for x in credito_relatorio.dados(d1[:7])["dias"] if x["dia"] == d1)
+        assert (dia["identificadas"], dia["cobradas"], dia["invalidas"]) == (2, 1, 1)
+
+
+def test_resultado_da_reserva_ate_o_check_in():
+    from web import credito_relatorio as rel
+
+    r = {"check_in": "2026-12-20", "paga_em": None, "fora_em": None}
+    assert rel.resultado(r, {"marcada_em": "2026-12-20T09:00:00"}, None) == rel.COBRADA
+    assert rel.resultado(r, {"marcada_em": "2026-12-21T09:00:00"}, None) == rel.TARDE
+    assert rel.resultado({**r, "paga_em": "2026-12-19T06:00:00"}, None, {"marcada_em": "x"}) == rel.PAGA
+    assert rel.resultado({**r, "paga_em": "2026-12-22T06:00:00"}, None, None) == rel.NAO_COBRADA
+    assert rel.resultado({**r, "fora_em": "2026-12-18T06:00:00"}, None, None) == rel.SAIU
+    assert rel.resultado(r, None, {"marcada_em": "2026-12-18T06:00:00"}) == rel.INVALIDO
+    assert rel.mes_anterior(date(2027, 1, 10)) == "2026-12" and rel.mes_anterior(date(2026, 12, 10)) == "2026-11"
+    with pytest.raises(ValueError):
+        rel.periodo_do_mes("2026-13")
+
+
+def test_planilha_tem_formulas_para_preencher_a_mao(ambiente):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from web import credito_relatorio as rel
+
+    conteudo = {"reservas": [{"check_in": "2026-12-05", "hotel": "Hotel A", "voucher": "100", "localizador": "L",
+                              "hospede": "Fulano", "empresa": "Agência", "valor": 500.0, "resultado": rel.COBRADA,
+                              "marcado_por": "Ana", "marcado_em": "2026-12-04T10:00:00",
+                              "identificada_em": "2026-12-01T06:00:00"}]}
+    wb = load_workbook(BytesIO(rel.planilha("2026-12", conteudo, ["Hotel A", "Hotel B"])))
+    assert wb.sheetnames == ["Resumo", "Diário", "Por hotel", "Reservas"]
+    assert wb["Reservas"]["H2"].value == rel.COBRADA and wb["Reservas"]["A2"].value.date() == date(2026, 12, 5)
+    assert any("H2:H" in str(v.sqref) for v in wb["Reservas"].data_validations.dataValidation)
+    diario = wb["Diário"]
+    assert diario["A5"].value.date() == date(2026, 12, 1) and diario["A35"].value.date() == date(2026, 12, 31)
+    assert diario["C5"].value.startswith("=IF($A5") and "COUNTIFS(Reservas!$A:$A" in diario["C5"].value
+    assert diario["A36"].value == "Total" and diario["B36"].value == "=SUM(B5:B35)"
+    assert [wb["Por hotel"].cell(i, 1).value for i in (4, 5)] == ["Hotel A", "Hotel B"]
+    assert wb["Resumo"]["B6"].value == "='Diário'!B36"
+    em_branco = load_workbook(BytesIO(rel.planilha("2026-02", None, ["Hotel A"])))
+    assert em_branco["Reservas"].max_row >= 2 and em_branco["Diário"]["A33"].value == "Total"   # 28 dias: linhas 5 a 32
+
+
+def test_relatorio_sai_sozinho_no_dia_10_e_uma_vez_so(ambiente):
+    from web import credito_relatorio as rel
+
+    assert rel.entregar_se_devido(date(2027, 1, 10)) is None            # nada registrado ainda
+    with banco.connect() as conn:
+        conn.execute("INSERT INTO credito_acompanhamento(hotel, voucher, canal, check_in, identificada_em, "
+                     "situacao_inicial, situacao, atualizado_em) VALUES ('Hotel A', '1', 'EXPEDIA', '2026-12-20', "
+                     "'2026-12-18T10:00:00', 'sem_credito', 'sem_credito', '2026-12-18T10:00:00')")
+    assert rel.entregar_se_devido(date(2026, 12, 10)) is None           # novembro: antes de registrar
+    assert rel.entregar_se_devido(date(2027, 1, 9)) is None
+    assert rel.entregar_se_devido(date(2027, 1, 10), ["Hotel A"]) == "2026-12"
+    assert rel.guardado("2026-12")["totais"]["nao_cobradas"] == 1
+    assert rel.arquivo_guardado("2026-12").exists()
+    assert rel.guardado("2026-12")["usuario"] == "Automático"
+    assert rel.entregar_se_devido(date(2027, 1, 11)) is None           # já guardado
+
+
+def test_relatorio_pela_tela(cliente):
+    resposta = cliente.get("/api/credito/relatorio", params={"mes": "2026-12"})
+    assert resposta.status_code == 200 and len(resposta.json()["dias"]) == 31
+    assert resposta.json()["guardado"] is None
+    assert cliente.get("/api/credito/relatorio", params={"mes": "dez"}).status_code == 400
+    arquivo = cliente.get("/api/credito/relatorio/arquivo", params={"mes": "2026-12"})
+    assert arquivo.status_code == 200 and arquivo.content[:2] == b"PK"
+    assert "credito-2026-12.xlsx" in arquivo.headers["content-disposition"]
+    modelo = cliente.get("/api/credito/relatorio/arquivo", params={"mes": "2026-12", "modelo": "true"})
+    assert "em-branco" in modelo.headers["content-disposition"]
+    assert cliente.post("/api/credito/relatorio/gerar", json={"mes": "2026-12"}).json()["mes"] == "2026-12"
+    assert [g["mes"] for g in cliente.get("/api/credito/relatorio").json()["guardados"]] == ["2026-12"]
+
+
+def test_so_entram_os_canais_do_credito_e_o_motor_com_o_nome_do_hotel(monkeypatch):
+    # 2026-12-15: Booking, motor de reservas (empresa = nome do hotel), Expedia, Decolar,
+    # EZ Link, Canal TMC, Kombie e HRS. O resto (B2B, BestBuy, Coobrastur...) fica de fora.
+    d = HOJE.isoformat()
+    canais = {"1": "BOOKING", "2": "Booking", "3": "EXPEDIA", "4": "DECOLAR", "5": "EZ LINK", "6": "CANAL TMC",
+              "7": "KOMBIE OPERADORA", "8": "HRS", "9": "B2B", "10": "BESTBUY TRAVEL", "11": "COOBRASTUR",
+              "12": "", "13": "PAYTRACK OPERADORA"}
+    motor = {"20": "TRI HOTEL CANELA", "21": "TRI HOTEL E FLAT CAXIAS", "22": "Tri Hotel & Flat Caxias",
+             "23": "TRI HOTEL SÃO JOÃO BATISTA", "24": "WHATSAPP CENTRAL", "25": "TRANSFÊRENCIA ENTRE UNIDADES"}
+    itens = [_item(v, d, SalesChannelName=c) for v, c in canais.items()]
+    itens += [_item(v, d, SalesChannelName="MOTOR DE RESERVAS") for v in motor]
+    api = ApiFalsa({"Hotel A": itens},
+                   detalhes={v: {"observacao": "", "empresa": e, "valor_pago": 0} for v, e in motor.items()})
+    res = coletar(api, ["Hotel A"], d, d)
+    assert sorted(int(r["voucher"]) for r in res.reservas) == [1, 2, 3, 4, 5, 6, 7, 8, 20, 21, 22, 23]
+    assert res.fora == {"canal_nao_considerado": 7}            # 5 canais + 2 do motor sem nome de hotel
+    assert not any(v in api.lidas for v in canais if int(v) >= 9)   # canal de fora nem lê o detalhe
+    assert regras.considerada("MOTOR DE RESERVAS", "")             # paga do motor: empresa não lida
+    assert not regras.considerada("BOOKING", "WHATSAPP RECEPÇÃO")  # recepção continua fora
+    monkeypatch.setenv("CREDITO_EMPRESAS_MOTOR", "HOTEL CANELA")
+    assert regras.considerada("MOTOR DE RESERVAS", "Hotel Canela")
+    monkeypatch.setenv("CREDITO_CANAIS", "B2B")
+    assert regras.considerada("B2B", "") and not regras.considerada("BOOKING", "")

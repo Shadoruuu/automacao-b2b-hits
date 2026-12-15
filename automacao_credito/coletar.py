@@ -21,7 +21,7 @@ from datetime import datetime
 
 from integrations.hits.erros import ErroTemporario
 
-from .regras import A_COBRAR, canal_fora, entra_no_credito, faturada, item_da_lista, precisa_ler_detalhe
+from .regras import A_COBRAR, canal_considerado, canal_fora, entra_no_credito, faturada, item_da_lista, precisa_ler_detalhe
 
 log = logging.getLogger(__name__)
 TENTATIVAS = 2
@@ -73,6 +73,9 @@ def _coletar_hotel(api, hotel: str, inicio: str, fim: str, conhecidos: dict,
             reserva["empresa"] = detalhe.get("empresa") or reserva["empresa"]
             if canal_fora(reserva["empresa"]):     # empresa RECEPÇÃO, BALCÃO, WALK-IN… só aparece no detalhe
                 fora["canal_fora"] = fora.get("canal_fora", 0) + 1
+                continue
+            if not canal_considerado(reserva["canal"], reserva["empresa"]):   # motor sem o nome do hotel
+                fora["canal_nao_considerado"] = fora.get("canal_nao_considerado", 0) + 1
                 continue
             reserva["valor_pago"] = float(detalhe.get("valor_pago") or 0) if reserva["situacao"] == "parcial" else 0.0
         reservas.append(reserva)

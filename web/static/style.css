@@ -194,3 +194,10 @@ tr.linha-invalido td:first-child { box-shadow: inset 4px 0 0 var(--falha-texto);
 }
 #credito .agenda-linha { margin-top: 0.3rem; }
 #creditoUltimaColeta { margin: 0 0 0.4rem; max-width: 62rem; }
+
+/* Relatório mensal do Crédito */
+#relatorioCredito .subtitulo { font-size: 1rem; margin: 1.6rem 0 0.5rem; }
+#relatorioCredito .lista-simples { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.4rem; }
+#relatorioCredito .lista-simples li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+#relatorioDias tr.sem-reserva td { color: var(--texto-suave); }
+@media (max-width: 640px) { #relatorioDias tr.sem-reserva { display: none; } }

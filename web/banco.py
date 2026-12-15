@@ -185,6 +185,35 @@ def _criar_credito(conn) -> None:
         lido_em TEXT NOT NULL,
         PRIMARY KEY (hotel, voucher)
     );
+    -- Relatório mensal (pedido de 2026-12-15): toda reserva que a coleta já viu
+    -- sem crédito ou parcial fica aqui, mesmo depois de sair da lista, com
+    -- quando foi vista paga e quando saiu (cancelada, faturada...).
+    CREATE TABLE IF NOT EXISTS credito_acompanhamento (
+        hotel TEXT NOT NULL,
+        voucher TEXT NOT NULL,
+        localizador TEXT,
+        hospede TEXT,
+        empresa TEXT,
+        canal TEXT,
+        check_in TEXT,
+        valor REAL,
+        identificada_em TEXT NOT NULL,
+        situacao_inicial TEXT NOT NULL,
+        situacao TEXT NOT NULL,
+        paga_em TEXT,
+        fora_em TEXT,
+        atualizado_em TEXT NOT NULL,
+        PRIMARY KEY (hotel, voucher)
+    );
+    CREATE INDEX IF NOT EXISTS credito_acompanhamento_check_in ON credito_acompanhamento(check_in);
+    -- Relatório de cada mês, guardado quando é gerado (sozinho no dia 10 ou pela tela).
+    CREATE TABLE IF NOT EXISTS credito_relatorios (
+        mes TEXT PRIMARY KEY,
+        gerado_em TEXT NOT NULL,
+        usuario TEXT,
+        arquivo TEXT NOT NULL,
+        totais_json TEXT NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS credito_marcas_reserva ON credito_marcas(hotel, voucher, tipo, ativa);
     CREATE INDEX IF NOT EXISTS credito_marcas_hits ON credito_marcas(hits, id);
     """)
@@ -192,6 +221,13 @@ def _criar_credito(conn) -> None:
     # Anotar é seguro de repetir (o robô vê que a linha já está lá) e remover também.
     conn.execute("UPDATE credito_marcas SET hits='anotar' WHERE hits='anotando'")
     conn.execute("UPDATE credito_marcas SET hits='remover' WHERE hits='removendo'")
+    # O acompanhamento começa com o que as coletas anteriores já tinham achado.
+    conn.execute("""
+        INSERT OR IGNORE INTO credito_acompanhamento(hotel, voucher, localizador, hospede, empresa, canal,
+            check_in, valor, identificada_em, situacao_inicial, situacao, atualizado_em)
+        SELECT hotel, voucher, localizador, hospede, empresa, canal, check_in, valor,
+            coletado_em, situacao, situacao, coletado_em
+        FROM credito_reservas WHERE situacao IN ('sem_credito', 'parcial')""")
 
 
 def _sql_log() -> str:

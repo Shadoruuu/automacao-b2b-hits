@@ -1,13 +1,15 @@
 """Crédito na interface web (pedido de 2026-12-15, docs/credito.md).
 
 - coleta (robô "credito"): lê a rede pela API do HITS e guarda a última
-  lista de cada hotel em `credito_reservas`. Roda sozinha às 6h (agenda) e
-  pelo botão "Coletar agora". Hotel que falhou fica de fora, entra no aviso
+  lista de cada hotel em `credito_reservas`. Roda pelo botão "Coletar agora"
+  (e sozinha só se AUTOMACAO_CREDITO_HORA estiver preenchida). Hotel que falhou fica de fora, entra no aviso
   por e-mail (CREDITO_EMAIL_AVISO) e pode ser refeito sozinho.
 - marcas: "Já cobrei" e "Cartão inválido" ficam em `credito_marcas`, com quem
   marcou e quando. A marca vale na tela na hora; a linha na Observação
   Recepção do HITS é escrita depois pelo robô "credito_hits", uma por vez
   (~1 min cada), e o andamento aparece na linha ("Anotando no HITS…").
+  Desde 2026-12-15 a anotação está desligada (CREDITO_ANOTAR_HITS): a marca
+  fica só no sistema.
 - desfazer tira a linha do HITS (ou só descarta, se ainda não tinha ido).
 """
 from __future__ import annotations
@@ -22,7 +24,7 @@ from automacao_credito.coletar import coletar
 from integrations.hits import config as hits_config
 from integrations.hits.retry import com_retry
 
-from . import robo
+from . import credito_relatorio, robo
 from .banco import connect, now, registrar_log
 
 log = logging.getLogger(__name__)
@@ -30,6 +32,7 @@ log = logging.getLogger(__name__)
 ROTULOS_SITUACAO = {"sem_credito": "sem crédito", "parcial": "parcial(is)", "paga": "paga(s)"}
 ROTULOS_FORA = {"nao_confirmada": "não confirmada(s)", "grupo": "de grupo", "faturada": "faturada(s)",
                 "canal_fora": "da Central de Reservas, recepção, balcão ou walk-in",
+                "canal_nao_considerado": "de canais fora do Crédito",
                 "credito_desconhecido": "com crédito ilegível", "sem_voucher": "sem voucher"}
 
 
@@ -57,6 +60,16 @@ def enviar_aviso(assunto: str, corpo: str) -> bool:
     with robo.abrir_outlook() as (reader, _cfg):
         reader.enviar_email(para, assunto, corpo)
     return True
+
+
+def anotar_no_hits() -> bool:
+    """Pedido de 2026-12-15: por enquanto as marcas NÃO vão para a Observação
+    Recepção do HITS (menos requisições). Ficam só no sistema (tela e relatórios)
+    com hits='descartada'. CREDITO_ANOTAR_HITS=true no .env religa a anotação."""
+    return os.environ.get("CREDITO_ANOTAR_HITS", "").strip().lower() in ("1", "true", "sim", "s", "yes")
+
+
+SO_NO_SISTEMA = "Só no sistema: a anotação no HITS está desligada."
 
 
 def _br(iso: str | None) -> str:
@@ -151,6 +164,8 @@ def _coletar(usuario: str, hoteis: list[str], inicio: str, fim: str) -> str:
             VALUES (:hotel, :voucher, :localizador, :hospede, :empresa, :canal,
                 :check_in, :check_out, :valor, :valor_pago, :situacao, :coletado_em)
         """, [{**r, "coletado_em": agora} for r in resultado.reservas])
+        # Relatório mensal: guarda o que foi identificado, pago e o que saiu da lista.
+        credito_relatorio.acompanhar(conn, resultado.hoteis_ok, resultado.reservas, inicio, fim, agora)
     resumo = _resumo(resultado, inicio, fim) + (
         f" {requisicoes} requisição(ões) ao HITS; {resultado.detalhes_reaproveitados} reserva(s) "
         f"sem precisar ler de novo." if requisicoes else "")
@@ -224,7 +239,7 @@ def listar(hoje: date | None = None) -> list[dict]:
         # Canal fora do Crédito sai da tela já, sem esperar a próxima coleta.
         reservas = [dict(l) for l in conn.execute(
             "SELECT * FROM credito_reservas ORDER BY check_in, hotel, hospede")
-            if not regras.canal_fora(l["canal"], l["empresa"])]
+            if regras.considerada(l["canal"], l["empresa"])]
         marcas: dict[tuple, dict] = {}
         for l in conn.execute("SELECT * FROM credito_marcas WHERE ativa=1 ORDER BY id"):
             marcas[(l["hotel"], l["voucher"], l["tipo"])] = _marca_publica(l)
@@ -273,11 +288,12 @@ def marcar(usuario: str, hotel: str, voucher: str, tipo: str, hoje: date | None 
                     raise MarcaOcupada("O robô está anotando o cartão inválido desta reserva no HITS. "
                                        "Espere terminar (cerca de 1 min).")
                 _desfazer(conn, invalido, usuario)
+        hits, detalhe = ("anotar", None) if anotar_no_hits() else ("descartada", SO_NO_SISTEMA)
         marca_id = conn.execute("""
-            INSERT INTO credito_marcas(hotel, voucher, tipo, linha, usuario, marcada_em, hits,
+            INSERT INTO credito_marcas(hotel, voucher, tipo, linha, usuario, marcada_em, hits, hits_detalhe,
                 hospede, empresa, check_in, valor, situacao)
-            VALUES (?, ?, ?, ?, ?, ?, 'anotar', ?, ?, ?, ?, ?)""",
-            (hotel, voucher, tipo, linha, usuario, now(), reserva["hospede"], reserva["empresa"],
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (hotel, voucher, tipo, linha, usuario, now(), hits, detalhe, reserva["hospede"], reserva["empresa"],
              reserva["check_in"], reserva["valor"], reserva["situacao"])).lastrowid
     disparar_escrita(usuario)
     return {"id": marca_id, "linha": linha}
@@ -301,6 +317,8 @@ def repetir(usuario: str, marca_id: int) -> None:
         marca = conn.execute("SELECT * FROM credito_marcas WHERE id=?", (marca_id,)).fetchone()
         if marca is None or marca["hits"] != "erro":
             raise LookupError("Nada a repetir nessa marca.")
+        if not anotar_no_hits():
+            raise ValueError("A anotação no HITS está desligada (CREDITO_ANOTAR_HITS).")
         conn.execute("UPDATE credito_marcas SET hits=?, hits_detalhe=NULL WHERE id=?",
                      ("anotar" if marca["ativa"] else "remover", marca_id))
     disparar_escrita(usuario)
@@ -312,8 +330,8 @@ def _ativa(conn, hotel: str, voucher: str, tipo: str):
 
 
 def _desfazer(conn, marca, usuario: str) -> None:
-    # Ainda não foi ao HITS: só descarta. Já foi (ou deu erro no meio): tira a linha.
-    novo = "descartada" if marca["hits"] == "anotar" else "remover"
+    # Ainda não foi ao HITS (ou nunca iria): só descarta. Já foi (ou deu erro no meio): tira a linha.
+    novo = "descartada" if marca["hits"] in ("anotar", "descartada") else "remover"
     conn.execute("UPDATE credito_marcas SET ativa=0, desfeita_por=?, desfeita_em=?, hits=?, hits_detalhe=NULL "
                  "WHERE id=?", (usuario, now(), novo, marca["id"]))
 
@@ -327,7 +345,10 @@ def pendentes_hits() -> list[int]:
 
 def disparar_escrita(usuario: str) -> bool:
     """Põe o robô das anotações para trabalhar, se houver o que gravar. Se
-    ele já está rodando, ele mesmo pega o que entrou na fila."""
+    ele já está rodando, ele mesmo pega o que entrou na fila. Com a anotação
+    desligada (anotar_no_hits), não abre o HITS."""
+    if not anotar_no_hits():
+        return False
     pendentes = pendentes_hits()
     if not pendentes:
         return False

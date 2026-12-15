@@ -130,6 +130,56 @@ def canal_fora(*textos) -> bool:
     return any(t and any(trecho in t for trecho in trechos) for t in (_compacto(x) for x in textos))
 
 
+# Pedido de 2026-12-15: o Crédito SÓ considera estes canais de venda
+# (SalesChannelName, comparado como em canal_fora: sem acento, espaço nem
+# hífen, por trecho). CREDITO_CANAIS no .env, separado por vírgula, troca a lista.
+CANAIS_CREDITO = ("BOOKING", "EXPEDIA", "DECOLAR", "EZ LINK", "CANAL TMC", "KOMBIE", "HRS")
+# Motor de reservas: o HITS traz canal "MOTOR DE RESERVAS" e o nome do hotel na
+# empresa ("TRI HOTEL CANELA", "TRI HOTEL E FLAT CAXIAS"...). Só entram as que
+# têm o nome de um hotel; no mesmo canal aparecem "WHATSAPP CENTRAL",
+# "TRANSFÊRENCIA ENTRE UNIDADES" etc., que ficam de fora. A empresa vale se
+# começa com um destes trechos; CREDITO_EMPRESAS_MOTOR acrescenta outras grafias.
+CANAL_MOTOR = "MOTOR DE RESERVA"
+EMPRESAS_MOTOR = ("TRI HOTEL",)
+
+
+def _lista_env(nome: str, padrao: tuple[str, ...], substitui: bool) -> tuple[str, ...]:
+    extras = [t for t in os.environ.get(nome, "").split(",") if t.strip()]
+    textos = extras if (substitui and extras) else [*padrao, *extras]
+    return tuple(c for c in (_compacto(t) for t in textos) if c)
+
+
+def tipo_do_canal(canal) -> str | None:
+    """'canal' (da lista), 'motor' (motor de reservas) ou None (não entra)."""
+    texto = _compacto(canal)
+    if not texto:
+        return None
+    if _compacto(CANAL_MOTOR) in texto:
+        return "motor"
+    return "canal" if any(c in texto for c in _lista_env("CREDITO_CANAIS", CANAIS_CREDITO, True)) else None
+
+
+def empresa_do_motor(empresa) -> bool:
+    """A empresa é o nome de um hotel da rede (reserva feita no motor)?"""
+    texto = _compacto(empresa)
+    return bool(texto) and any(texto.startswith(p) for p in _lista_env("CREDITO_EMPRESAS_MOTOR", EMPRESAS_MOTOR, False))
+
+
+def canal_considerado(canal, empresa=None) -> bool:
+    """Canal da lista, ou motor de reservas com o nome do hotel na empresa.
+    Do motor sem empresa conhecida (reserva paga, cujo detalhe não é lido) entra."""
+    tipo = tipo_do_canal(canal)
+    if tipo == "motor":
+        return not _compacto(empresa) or empresa_do_motor(empresa)
+    return tipo == "canal"
+
+
+def considerada(canal, empresa) -> bool:
+    """Uma reserva já guardada entra no Crédito? (tela e relatório: a regra vale
+    na hora, sem esperar a próxima coleta.)"""
+    return not canal_fora(canal, empresa) and canal_considerado(canal, empresa)
+
+
 def entra_no_credito(item: dict) -> str | None:
     """Motivo para a reserva NÃO entrar no Crédito, ou None se entra
     (a faturada só se sabe depois, pela observação)."""
@@ -140,6 +190,8 @@ def entra_no_credito(item: dict) -> str | None:
     if canal_fora(item.get("SalesChannelName"), _primeiro(item, "CompanyName", "Company", "CompanyTradeName",
                                                           "EntityName")):
         return "canal_fora"
+    if not tipo_do_canal(item.get("SalesChannelName")):
+        return "canal_nao_considerado"
     if situacao_credito(item.get("CreditStateDesc")) is None:
         return "credito_desconhecido"
     return None

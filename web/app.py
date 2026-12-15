@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from integrations.hits.limpeza import limpar_capturas_antigas
 
-from . import agenda, banco, credito, robo
+from . import agenda, banco, credito, credito_relatorio, robo
 from .banco import TIPOS_LOG, WEB_DIR, connect, init_db, now, registrar_log
 
 STATIC_DIR = WEB_DIR / "static"
@@ -83,6 +83,10 @@ async def _trabalhos_automaticos() -> None:
             await asyncio.to_thread(agenda.AGENDA.giro)
         except Exception:  # noqa: BLE001
             log.exception("Falha na agenda automática")
+        try:   # Crédito: relatório do mês anterior, todo dia 10 (sem requisição ao HITS)
+            await asyncio.to_thread(credito_relatorio.entregar_se_devido, None, credito.hoteis_da_rede())
+        except Exception:  # noqa: BLE001
+            log.exception("Falha ao gerar o relatório mensal do Crédito")
 
 
 def _estado_agenda() -> dict | None:
@@ -475,6 +479,7 @@ def estado_credito(user=Depends(require_credito)):
     return {"robo": robo.instantaneo("credito"), "robo_hits": robo.instantaneo("credito_hits"),
             "robos": robo.instantaneos(), "agenda": _estado_agenda(), "reservas": credito.listar(),
             "ultima_coleta": credito.ultima_coleta(), "pendentes_hits": len(credito.pendentes_hits()),
+            "anotar_hits": credito.anotar_no_hits(),
             "dias": {"padrao": DIAS_PADRAO, "maximo": DIAS_MAXIMO, "cobrar_agora": DIAS_COBRAR_AGORA}}
 
 
@@ -515,7 +520,7 @@ def desfazer_credito(data: PedidoMarcaCredito, user=Depends(require_credito)):
 def repetir_marca_credito(marca_id: int, user=Depends(require_credito)):
     try:
         credito.repetir(user["display_name"], marca_id)
-    except LookupError as erro:
+    except (LookupError, ValueError) as erro:
         raise _erro_credito(erro) from erro
     return {"ok": True}
 
@@ -523,6 +528,8 @@ def repetir_marca_credito(marca_id: int, user=Depends(require_credito)):
 @app.post("/api/credito/anotar")
 def anotar_pendentes_credito(user=Depends(require_credito)):
     """Retoma as anotações que ficaram na fila (o robô parou com erro)."""
+    if not credito.anotar_no_hits():
+        raise HTTPException(400, "A anotação no HITS está desligada (CREDITO_ANOTAR_HITS).")
     if not credito.pendentes_hits():
         raise HTTPException(400, "Nenhuma anotação esperando para ir ao HITS.")
     if not credito.disparar_escrita(user["display_name"]):
@@ -536,3 +543,51 @@ def cobrancas_credito(dia: str, user=Depends(require_credito)):
         return credito.cobrancas(dia)
     except ValueError as erro:
         raise _erro_credito(erro) from erro
+
+
+# ------------------------------------------------- relatório mensal do Crédito
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+class PedidoRelatorioCredito(BaseModel):
+    mes: str   # AAAA-MM (check-in)
+
+
+@app.get("/api/credito/relatorio")
+def relatorio_credito(mes: str | None = None, user=Depends(require_credito)):
+    """Prévia do mês (totais, por dia e por hotel) e os relatórios já guardados."""
+    from datetime import date
+
+    mes = mes or credito_relatorio.mes_anterior(date.today())
+    try:
+        conteudo = credito_relatorio.dados(mes)
+    except ValueError as erro:
+        raise _erro_credito(erro) from erro
+    conteudo.pop("reservas")
+    return {**conteudo, "guardado": credito_relatorio.guardado(mes),
+            "guardados": credito_relatorio.guardados(), "dia_entrega": credito_relatorio.DIA_ENTREGA}
+
+
+@app.post("/api/credito/relatorio/gerar")
+def gerar_relatorio_credito(data: PedidoRelatorioCredito, user=Depends(require_credito)):
+    try:
+        return credito_relatorio.gerar(data.mes, user["display_name"], credito.hoteis_da_rede())
+    except ValueError as erro:
+        raise _erro_credito(erro) from erro
+
+
+@app.get("/api/credito/relatorio/arquivo")
+def arquivo_relatorio_credito(mes: str, modelo: bool = False, user=Depends(require_credito)):
+    """O Excel do mês: o guardado (se houver), senão gerado na hora; modelo=1 sai em branco."""
+    try:
+        if modelo:
+            conteudo, nome = credito_relatorio.planilha(mes, None, credito.hoteis_da_rede()), \
+                f"credito-{mes}-em-branco.xlsx"
+        else:
+            caminho = credito_relatorio.arquivo_guardado(mes)
+            conteudo = caminho.read_bytes() if caminho else credito_relatorio.planilha(
+                mes, credito_relatorio.dados(mes), credito.hoteis_da_rede())
+            nome = credito_relatorio.nome_arquivo(mes)
+    except ValueError as erro:
+        raise _erro_credito(erro) from erro
+    return Response(conteudo, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{nome}"'})

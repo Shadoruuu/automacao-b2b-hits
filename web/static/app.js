@@ -56,6 +56,7 @@ function showTab(id){
   if(id==="log")carregarLog().catch(e=>toast(e.message));
   if(id==="credito")carregarCredito().catch(e=>toast(e.message));
   if(id==="cobrancas")carregarCobrancas().catch(e=>toast(e.message));
+  if(id==="relatorioCredito")carregarRelatorioCredito().catch(e=>toast(e.message));
 }
 
 function showAuthScreen(firstSetup=false){
@@ -502,7 +503,7 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape")fecharMenuTe
 const SITUACAO_CREDITO = {sem_credito:["Sem crédito","s-erro"],parcial:["Parcial","s-pendente"],paga:["Paga","s-concluida"]};
 const HITS_MARCA = {anotar:["Na fila para o HITS","s-aguardando"],anotando:["Anotando no HITS…","s-inserindo"],anotado:["anotado","s-concluida"],
   remover:["Na fila para tirar do HITS","s-aguardando"],removendo:["Tirando do HITS…","s-inserindo"],removido:["tirado do HITS","s-neutro"],
-  descartada:["descartada","s-neutro"],erro:["Não foi ao HITS","s-erro"]};
+  descartada:["Só no sistema (não vai ao HITS)","s-neutro"],erro:["Não foi ao HITS","s-erro"]};
 const OPCOES_DIAS = [3,7,15,30,45,60];
 let credito = {robo:{rodando:false}, robo_hits:{rodando:false}, reservas:[], dias:{padrao:15,maximo:60,cobrar_agora:3}};
 let creditoAba = "agora";
@@ -563,7 +564,7 @@ function renderCredito(){
   caixa.classList.toggle("hidden",!falhas.length);
   caixa.innerHTML=falhas.length?`<strong>${falhas.length} hotel(is) ficaram de fora da última coleta</strong> (o HITS não respondeu, mesmo tentando de novo): ${falhas.map(esc).join(", ")}. As reservas deles podem estar desatualizadas. <button class="secondary mini" type="button" onclick="refazerCredito()" ${rc.rodando?"disabled":""}>Refazer só esses hotéis</button>`:"";
   const pend=document.getElementById("creditoPendentes");
-  const parado=credito.pendentes_hits&&!rh.rodando;
+  const parado=credito.anotar_hits&&credito.pendentes_hits&&!rh.rodando;
   pend.classList.toggle("hidden",!parado);
   pend.innerHTML=parado?`${credito.pendentes_hits} anotação(ões) esperando para ir ao HITS${rh.erro?` (o robô parou: ${esc(rh.erro)})`:""}. <button class="secondary mini" type="button" onclick="anotarPendentesCredito()">Anotar pendentes no HITS</button>`:"";
   preencherSelect("creditoHotel",[...new Set(todas.map(x=>x.hotel))].sort(),"Todos");
@@ -675,3 +676,58 @@ function exportarCobrancas(formato){
   baixar(`cobrancas-${dia}.doc`,"application/msword",`<html><head><meta charset="utf-8"></head><body><h1>Cobranças de ${dataCurta(dia)}/${dia.slice(0,4)}</h1><table border="1" cellspacing="0" cellpadding="4">${tabela}</table></body></html>`);
 }
 document.getElementById("cobrancasDia").addEventListener("change",()=>carregarCobrancas().catch(e=>toast(e.message)));
+
+// ------------------------------------------------- relatório mensal do crédito
+let relatorioGuardados=[];
+function mesBr(mes){return `${mes.slice(5,7)}/${mes.slice(0,4)}`;}
+function pct(v){return v==null?"—":`${(v*100).toFixed(1).replace(".",",")}%`;}
+async function carregarRelatorioCredito(){
+  const campo=document.getElementById("relatorioMes");
+  const r=await api(`/api/credito/relatorio${campo.value?`?mes=${encodeURIComponent(campo.value)}`:""}`);
+  campo.value=r.mes;relatorioGuardados=r.guardados;
+  const t=r.totais;
+  const cartao=(rotulo,valor,detalhe,classe="")=>`<div class="cartao ${classe}"><div class="rotulo">${rotulo}</div><div class="valor">${valor}</div>${detalhe?`<div class="detalhe">${detalhe}</div>`:""}</div>`;
+  const de=n=>t.identificadas?pct(n/t.identificadas)+" das identificadas":"";
+  document.getElementById("relatorioCartoes").innerHTML=
+    cartao("Identificadas",t.identificadas,"sem crédito ou parcial")
+    +cartao("Cobradas ou pagas antes do check-in",t.antes_do_check_in,de(t.antes_do_check_in),"ok")
+    +cartao("Cobradas pela equipe",t.cobradas,de(t.cobradas))
+    +cartao("Pagas no HITS",t.pagas,de(t.pagas))
+    +cartao("Cartão inválido",t.invalidas,de(t.invalidas),t.invalidas?"falha":"")
+    +cartao("Não cobradas",t.nao_cobradas,de(t.nao_cobradas))
+    +(t.cobradas_tarde?cartao("Cobradas após o check-in",t.cobradas_tarde,""):"")
+    +(t.sairam?cartao("Saíram da lista",t.sairam,"canceladas, faturadas…; fora da conta"):"");
+  const g=r.guardado;
+  document.getElementById("relatorioGuardado").textContent=g
+    ?`Relatório de ${mesBr(r.mes)} guardado em ${dataHora(g.gerado_em)} por ${g.usuario||"—"}. "Baixar Excel" entrega esse arquivo; os números abaixo são os de agora.`
+    :`O relatório de ${mesBr(r.mes)} ainda não foi guardado: sai sozinho no dia ${r.dia_entrega} do mês seguinte, ou pelo botão "Gerar e guardar". "Baixar Excel" gera com os números de agora.`;
+  document.getElementById("relatorioDias").innerHTML=r.dias.map(d=>`<tr class="${d.identificadas||d.sairam?"":"sem-reserva"}">
+    <td data-rotulo="Check-in">${dataCurta(d.dia)}</td>
+    <td data-rotulo="Identificadas">${d.identificadas}</td>
+    <td data-rotulo="Cobradas">${d.cobradas}</td>
+    <td data-rotulo="Pagas no HITS">${d.pagas}</td>
+    <td data-rotulo="Cobradas após o check-in">${d.cobradas_tarde}</td>
+    <td data-rotulo="Cartão inválido">${d.invalidas}</td>
+    <td data-rotulo="Não cobradas">${d.nao_cobradas}</td>
+    <td data-rotulo="% antes do check-in">${pct(d.taxa)}</td></tr>`).join("");
+  document.getElementById("relatorioLista").innerHTML=r.guardados.map(x=>`<li><a href="/api/credito/relatorio/arquivo?mes=${encodeURIComponent(x.mes)}">Crédito ${mesBr(x.mes)}</a>
+    <small>gerado em ${dataHora(x.gerado_em)} por ${esc(x.usuario||"—")} · ${x.totais.antes_do_check_in} de ${x.totais.identificadas} antes do check-in (${pct(x.totais.taxa)}) · ${x.totais.invalidas} cartão(ões) inválido(s)</small></li>`).join("")
+    ||`<li class="peq">Nenhum relatório guardado ainda.</li>`;
+}
+function baixarRelatorioCredito(modelo){
+  const mes=document.getElementById("relatorioMes").value;
+  if(!mes){toast("Escolha o mês.");return;}
+  window.location.href=`/api/credito/relatorio/arquivo?mes=${encodeURIComponent(mes)}${modelo?"&modelo=true":""}`;
+}
+async function gerarRelatorioCredito(){
+  const mes=document.getElementById("relatorioMes").value;
+  if(!mes){toast("Escolha o mês.");return;}
+  const ja=relatorioGuardados.find(x=>x.mes===mes);
+  if(ja&&!await confirmar({titulo:`Substituir o relatório de ${mesBr(mes)}?`,texto:`O guardado em ${dataHora(ja.gerado_em)} por ${ja.usuario||"—"} dá lugar a um novo, com os números de agora.`,ok:"Substituir"}))return;
+  try{
+    await api("/api/credito/relatorio/gerar",{method:"POST",body:JSON.stringify({mes})});
+    toast(`Relatório de ${mesBr(mes)} gerado e guardado.`);
+    await carregarRelatorioCredito();
+  }catch(e){toast(e.message);}
+}
+document.getElementById("relatorioMes").addEventListener("change",()=>carregarRelatorioCredito().catch(e=>toast(e.message)));

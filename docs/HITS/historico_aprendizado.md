@@ -348,3 +348,17 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
   (padrão: 3 dias de check-in). AUTOMACAO_CREDITO_HORA religa a coleta diária.
 - Ficam fora as reservas com RECEPÇÃO, BALCÃO, WALK-IN ou CENTRAL DE RESERVAS no canal
   (SalesChannelName) ou na empresa, sem acento nem pontuação ("Walk In" = "WALK-IN").
+
+## 2026-12-15 — Crédito: sem anotação no HITS e relatório mensal
+
+- As marcas "Já cobrei" e "Cartão inválido" não vão mais para a Observação Recepção
+  (menos requisições). Ficam só no sistema; CREDITO_ANOTAR_HITS=true religa.
+- Relatório mensal entregue todo dia 10 (mês anterior, por check-in), feito só com o que
+  as coletas já viram: nenhuma requisição a mais ao HITS.
+
+## 2026-12-15 — Crédito: só os canais do crédito
+
+- Entram só Booking, Expedia, Decolar, EZ Link, Canal TMC, Kombie, HRS e o motor de reservas.
+  No HITS, o motor vem com canal "MOTOR DE RESERVAS" e o nome do hotel na empresa ("TRI HOTEL
+  CANELA", "TRI HOTEL E FLAT CAXIAS"); no mesmo canal também aparecem "WHATSAPP CENTRAL" e
+  "TRANSFÊRENCIA ENTRE UNIDADES", que ficam de fora. Na coleta de 15/12: 387 de 716 reservas.

@@ -6,10 +6,16 @@
 
 Mostra, por hotel, quais reservas estão chegando sem o crédito lançado
 (nenhum pagamento ou só parcial), pra equipe cobrar antes do check-in.
-Só entram as reservas cobradas com crédito (cartão virtual dos canais):
-reservas da **Central de Reservas**, da **recepção**, de **balcão** e de **walk-in**
-(pelo canal ou pela empresa da reserva), de grupo e já faturadas não entram. Evita hóspede chegar sem
-garantia de pagamento.
+Evita hóspede chegar sem garantia de pagamento.
+
+**Só entram estes canais de venda:** Booking, Expedia, Decolar, EZ Link,
+Canal TMC, Kombie, HRS e o **motor de reservas**. Do motor, só as reservas
+com o nome do hotel na empresa ("TRI HOTEL CANELA", "TRI HOTEL E FLAT
+CAXIAS"…, qualquer grafia que comece com "TRI HOTEL"). As do motor com outra
+empresa ("WHATSAPP CENTRAL", "TRANSFÊRENCIA ENTRE UNIDADES"…) ficam de fora.
+Também não entram, mesmo nesses canais: **Central de Reservas**, **recepção**,
+**balcão** e **walk-in** (pelo canal ou pela empresa), grupo e faturadas.
+B2B, BestBuy, Coobrastur, Paytrack, reservas sem canal e os demais ficam de fora.
 
 ## Como funciona
 
@@ -27,11 +33,12 @@ garantia de pagamento.
   1 min depois; se ainda falhar, termina com os outros, avisa por e-mail qual ficou de fora (se
   `CREDITO_EMAIL_AVISO` estiver preenchido) e mostra **"Refazer só esses
   hotéis"**.
-- **Escreve no HITS** quando a equipe age: ao marcar **"Já cobrei"**,
-  acrescenta "CRÉDITO COBRADO - data - nome" na Observação Recepção da
-  reserva; ao marcar **"Cartão inválido"**, acrescenta "CARTÃO INVÁLIDO -
-  data - nome". Desfazer remove a linha do HITS. Cada gravação leva ~1 min e
-  mostra o andamento ("Anotando no HITS…" → "anotado").
+- **Por enquanto não escreve no HITS** (pedido de 2026-12-15, para evitar
+  requisições): "Já cobrei" e "Cartão inválido" ficam só no sistema (tela,
+  Cobranças e relatório mensal), e a linha mostra "Só no sistema (não vai ao
+  HITS)". Com `CREDITO_ANOTAR_HITS=true` no `.env`, volta a anotar
+  "CRÉDITO COBRADO - data - nome" / "CARTÃO INVÁLIDO - data - nome" na
+  Observação Recepção da reserva (~1 min cada; desfazer tira a linha).
 - A lista fica em abas: **Cobrar agora**, Sem crédito, Parcial, Pagas,
   **Cartão inválido** e Todas.
 
@@ -41,24 +48,64 @@ garantia de pagamento.
    ou parcial). **"Coletar agora"** busca no HITS (período de check-in
    padrão 3 dias, ajustável até 60). Sem clique, nada é coletado.
 2. **"Já cobrei"** tira a reserva de "Cobrar agora" pra toda a equipe (com seu
-   nome e hora) e anota no HITS. Quando o HITS mostrar o crédito, ela vai
+   nome e hora). Quando o HITS mostrar o crédito, ela vai
    para "Pagas" na próxima coleta.
-3. **"Cartão inválido"** marca a reserva e anota no HITS (a linha fica
-   vermelha pra equipe). Quando for cobrada, use "Já cobrei" nela: a linha
-   do cartão inválido sai do HITS e entra a do crédito cobrado.
+3. **"Cartão inválido"** marca a reserva (a linha fica vermelha pra equipe).
+   Quando for cobrada, use "Já cobrei" nela: o cartão inválido sai e fica o
+   crédito cobrado.
 4. Filtre por hotel, empresa e período de check-in. A etiqueta amarela
    **"conferência"** liga pra uma diferença aberta daquela reserva na aba
    Conferência.
 5. **Crédito › Cobranças:** relatório de quem cobrou o quê no dia, com total
    por pessoa e exportação em Excel (CSV), PDF (pela impressão) e Word.
+6. **Crédito › Relatório mensal:** veja a seção abaixo.
+
+## Relatório mensal (entrega todo dia 10)
+
+- **O que mostra:** das reservas que o Crédito **identificou** sem crédito ou
+  com crédito parcial no mês (pela data de check-in), quantas foram
+  **cobradas pela equipe** ("Já cobrei" até o dia do check-in), quantas
+  apareceram **pagas no HITS** antes do check-in, quantas ficaram com
+  **cartão inválido** e quantas **não foram cobradas**. Mostra também as
+  cobradas depois do check-in e as que **saíram da lista** (canceladas,
+  faturadas…), que ficam fora da conta.
+- **Dia 10:** o sistema gera sozinho o relatório do **mês anterior inteiro** e
+  o guarda. Na tela, **"Relatórios guardados"** tem o link para baixar. Se o
+  servidor estiver desligado no dia 10, ele gera assim que voltar.
+- **A qualquer hora:** escolha o mês e use **"Baixar Excel"** (números de
+  agora) ou **"Gerar e guardar"** (substitui o guardado daquele mês).
+- **Como os dados são guardados:** a cada coleta, o sistema registra cada
+  reserva identificada, quando foi vista paga e quando saiu da lista. Isso
+  não faz nenhuma requisição a mais ao HITS. Como a coleta só roda pelo
+  botão, "Paga no HITS" só aparece se alguém coletou entre o pagamento e o
+  check-in. O registro começou em 15/12/2026: o relatório de dezembro cobre
+  só a partir daí.
+- **A planilha (Excel):** abas **Resumo** (o fluxo do mês), **Diário** (um
+  dia por linha, com gráfico), **Por hotel** e **Reservas** (uma linha por
+  reserva, com o resultado).
+
+### Preencher à mão
+
+A planilha funciona sem o sistema. **"Planilha em branco"** baixa o modelo
+do mês escolhido:
+
+- digite as reservas na aba **Reservas** (data de check-in, hotel e o
+  **Resultado**, escolhido na lista: Cobrada, Paga no HITS, Cobrada após o
+  check-in, Cartão inválido, Não cobrada, Saiu da lista). O Diário, o Por
+  hotel e o Resumo se refazem sozinhos; **ou**
+- digite só os números no **Diário** (colunas Identificadas a Cartão
+  inválido). "Não cobradas", o percentual e o Resumo se refazem.
+
+O mesmo vale para corrigir o relatório gerado pelo sistema.
 
 ## Acesso e observações
 
 - **Acesso:** o ADMIN libera por pessoa, em **Equipe** (caixa "Crédito"). O
-  ADMIN sempre tem. Como o módulo **escreve no HITS**, convém liberar só a
-  quem cobra.
+  ADMIN sempre tem. Com a anotação ligada o módulo **escreve no HITS**, então
+  convém liberar só a quem cobra.
 - **Código:** `automacao_credito/` (regras e coleta) e `web/credito.py`
-  (tela, marcas e anotações no HITS).
+  (tela, marcas e anotações no HITS) e `web/credito_relatorio.py` (relatório
+  mensal).
 - Se uma anotação der erro, a linha mostra "Não foi ao HITS" com o motivo e o
   botão "Tentar de novo". Se o robô parar (HITS fora do ar), as anotações
   esperam na fila e a tela mostra "Anotar pendentes no HITS".
