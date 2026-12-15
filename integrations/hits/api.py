@@ -410,6 +410,21 @@ class ApiHits:
             "valor_pago": round(sum(float(c.get("Value") or 0) for c in det.get("Credits") or []), 2),
         }
 
+    def resumo_credito(self, hotel: str, voucher) -> dict:
+        """Crédito (2026-12-15): numa leitura só, as observações (para saber
+        se a reserva é faturada), a empresa e quanto já foi pago (Credits[])."""
+        det = self._get(f"Reservation/{_digitos(voucher)}", self.id_hotel(hotel)) or {}
+        textos = [str(n.get("Note") or "") for n in det.get("NoteTypes") or []]
+        for grupo in det.get("GroupedRooms") or []:
+            textos += [str(r.get("Note") or "") for r in grupo.get("ResRooms") or []]
+        empresa = det.get("Company") or {}
+        return {
+            "observacao": "\n".join(t for t in textos if t.strip()),
+            "empresa": " ".join(str(empresa.get("CompanyName")
+                                    or (empresa.get("EntityCompany") or {}).get("Name") or "").split()),
+            "valor_pago": round(sum(float(c.get("Value") or 0) for c in det.get("Credits") or []), 2),
+        }
+
     # -------------------------------------------------------------- hotel
     def reserva_por_localizador(self, hotel: str, localizador: str) -> dict | None:
         """Reserva pelo localizador do canal, no MESMO formato de

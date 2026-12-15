@@ -639,7 +639,8 @@ def test_api_parar_por_robo(cliente):
         assert robo.ROBOS["conferencia"].estado["parar"] and not robo.ROBOS["insercao"].estado["parar"]
     finally:
         robo.ROBOS["conferencia"].estado.update(rodando=False, parar=False)
-    assert set(cliente.get("/api/robos").json()["robos"]) == {"leitura", "insercao", "conferencia", "cancelamento"}
+    assert set(cliente.get("/api/robos").json()["robos"]) == {"leitura", "insercao", "conferencia", "cancelamento",
+                                                              "credito", "credito_hits"}
 
 
 def test_robos_se_revezam_no_hits(monkeypatch):
@@ -685,11 +686,12 @@ def test_parada_pedida_na_espera_nao_abre_o_hits(monkeypatch):
 
 def test_agenda_padrao_le_insere_e_cancela_a_cada_5_min(monkeypatch):
     for nome in ("AUTOMACAO_COLETA_MIN", "AUTOMACAO_INSERCAO_MIN", "AUTOMACAO_CANCELAMENTO_MIN",
-                 "AUTOMACAO_CONFERENCIA_MIN"):
+                 "AUTOMACAO_CONFERENCIA_MIN", "AUTOMACAO_CREDITO_HORA"):
         monkeypatch.delenv(nome, raising=False)
     estado = agenda_mod.Agenda().estado()
     assert {nome: t["intervalo_min"] for nome, t in estado.items()} == {
-        "coleta": 5, "insercao": 5, "cancelamento": 5, "conferencia": 5}
+        "coleta": 5, "insercao": 5, "cancelamento": 5, "conferencia": 5, "credito": 24 * 60}
+    assert estado["credito"]["hora"] == "06:00"           # Crédito: uma vez por dia, às 6h
 
 
 def test_insercao_automatica_pega_so_novas_e_paradas_no_meio(ambiente, monkeypatch):

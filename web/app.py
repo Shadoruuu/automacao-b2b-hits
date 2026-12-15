@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from integrations.hits.limpeza import limpar_capturas_antigas
 
-from . import agenda, banco, robo
+from . import agenda, banco, credito, robo
 from .banco import TIPOS_LOG, WEB_DIR, connect, init_db, now, registrar_log
 
 STATIC_DIR = WEB_DIR / "static"
@@ -54,7 +54,10 @@ def token_hash(token: str) -> str:
 
 
 def public_user(row) -> dict:
-    return {"username": row["username"], "display_name": row["display_name"], "role": row["role"]}
+    # Crédito escreve no HITS: só para quem o ADMIN liberou (o ADMIN sempre tem).
+    credito_liberado = row["role"] == "admin" or bool(row["credito"])
+    return {"username": row["username"], "display_name": row["display_name"], "role": row["role"],
+            "credito": credito_liberado}
 
 
 log = logging.getLogger(__name__)
@@ -100,6 +103,10 @@ def _agenda_ou_503() -> agenda.Agenda:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    try:   # anotações do Crédito que ficaram na fila quando o servidor parou
+        credito.disparar_escrita("Automático")
+    except Exception:  # noqa: BLE001 — nunca impede o servidor de subir
+        log.exception("Falha ao retomar as anotações do Crédito")
     tarefas = [asyncio.create_task(_limpeza_diaria()), asyncio.create_task(_trabalhos_automaticos())]
     yield
     for tarefa in tarefas:
@@ -139,7 +146,7 @@ def require_user(request: Request) -> dict:
         raise HTTPException(401, "Faça login para continuar.")
     with connect() as conn:
         row = conn.execute("""
-            SELECT u.username, u.display_name, u.role
+            SELECT u.username, u.display_name, u.role, u.credito
             FROM sessions s JOIN users u ON u.username = s.username
             WHERE s.token_hash = ? AND s.expires_at > ?
         """, (token_hash(token), now())).fetchone()
@@ -151,6 +158,12 @@ def require_user(request: Request) -> dict:
 def require_admin(user=Depends(require_user)) -> dict:
     if user["role"] != "admin":
         raise HTTPException(403, "Acesso exclusivo ao ADMIN.")
+    return user
+
+
+def require_credito(user=Depends(require_user)) -> dict:
+    if not user["credito"]:
+        raise HTTPException(403, "Seu acesso não inclui o Crédito. Peça ao ADMIN para liberar.")
     return user
 
 
@@ -213,9 +226,27 @@ def logout(request: Request, response: Response):
 def list_users(user=Depends(require_admin)):
     with connect() as conn:
         rows = conn.execute(
-            "SELECT username, display_name, role, created_at FROM users ORDER BY role, display_name COLLATE NOCASE"
+            "SELECT username, display_name, role, credito, created_at FROM users "
+            "ORDER BY role, display_name COLLATE NOCASE"
         ).fetchall()
-    return [dict(row) for row in rows]
+    return [{**dict(row), "credito": row["role"] == "admin" or bool(row["credito"])} for row in rows]
+
+
+class AcessoCredito(BaseModel):
+    liberado: bool
+
+
+@app.put("/api/admin/users/{username}/credito")
+def liberar_credito(username: str, data: AcessoCredito, user=Depends(require_admin)):
+    with connect() as conn:
+        target = conn.execute("SELECT username, role FROM users WHERE username = ? COLLATE NOCASE",
+                              (username,)).fetchone()
+        if target is None:
+            raise HTTPException(404, "Usuário não encontrado.")
+        if target["role"] != "operador":
+            raise HTTPException(403, "O ADMIN sempre tem acesso ao Crédito.")
+        conn.execute("UPDATE users SET credito = ? WHERE username = ?", (int(data.liberado), target["username"]))
+    return {"ok": True}
 
 
 @app.post("/api/admin/users", status_code=201)
@@ -414,3 +445,94 @@ def iniciar_conferencia(data: PedidoConferencia, user=Depends(require_user)):
     except ValueError as erro:
         raise HTTPException(400, str(erro))
     return {"ok": True, "quantidade": quantidade}
+
+
+# ------------------------------------------------------------- crédito
+class PedidoColetaCredito(BaseModel):
+    dias: int | None = None   # período de check-in a partir de hoje (1 a 60); None = padrão
+
+
+class PedidoMarcaCredito(BaseModel):
+    hotel: str
+    voucher: str
+    tipo: str   # 'cobrado' (Já cobrei) ou 'cartao_invalido'
+
+
+def _erro_credito(erro: Exception) -> HTTPException:
+    if isinstance(erro, robo.RoboOcupado):
+        return HTTPException(409, str(erro))
+    if isinstance(erro, credito.MarcaOcupada):
+        return HTTPException(409, str(erro))
+    if isinstance(erro, LookupError):
+        return HTTPException(404, str(erro))
+    return HTTPException(400, str(erro))
+
+
+@app.get("/api/credito")
+def estado_credito(user=Depends(require_credito)):
+    from automacao_credito.regras import DIAS_COBRAR_AGORA, DIAS_MAXIMO, DIAS_PADRAO
+
+    return {"robo": robo.instantaneo("credito"), "robo_hits": robo.instantaneo("credito_hits"),
+            "robos": robo.instantaneos(), "agenda": _estado_agenda(), "reservas": credito.listar(),
+            "ultima_coleta": credito.ultima_coleta(), "pendentes_hits": len(credito.pendentes_hits()),
+            "dias": {"padrao": DIAS_PADRAO, "maximo": DIAS_MAXIMO, "cobrar_agora": DIAS_COBRAR_AGORA}}
+
+
+@app.post("/api/credito/coletar", status_code=202)
+def coletar_credito(data: PedidoColetaCredito, user=Depends(require_credito)):
+    try:
+        return {"ok": True, "hoteis": credito.iniciar_coleta(user["display_name"], data.dias)}
+    except (robo.RoboOcupado, ValueError) as erro:
+        raise _erro_credito(erro) from erro
+
+
+@app.post("/api/credito/refazer", status_code=202)
+def refazer_credito(user=Depends(require_credito)):
+    try:
+        return {"ok": True, "hoteis": credito.refazer_falhas(user["display_name"])}
+    except (robo.RoboOcupado, ValueError) as erro:
+        raise _erro_credito(erro) from erro
+
+
+@app.post("/api/credito/marcar")
+def marcar_credito(data: PedidoMarcaCredito, user=Depends(require_credito)):
+    try:
+        return credito.marcar(user["display_name"], data.hotel, data.voucher, data.tipo)
+    except (LookupError, ValueError, credito.MarcaOcupada) as erro:
+        raise _erro_credito(erro) from erro
+
+
+@app.post("/api/credito/desfazer")
+def desfazer_credito(data: PedidoMarcaCredito, user=Depends(require_credito)):
+    try:
+        credito.desfazer(user["display_name"], data.hotel, data.voucher, data.tipo)
+    except (LookupError, ValueError, credito.MarcaOcupada) as erro:
+        raise _erro_credito(erro) from erro
+    return {"ok": True}
+
+
+@app.post("/api/credito/marcas/{marca_id}/repetir")
+def repetir_marca_credito(marca_id: int, user=Depends(require_credito)):
+    try:
+        credito.repetir(user["display_name"], marca_id)
+    except LookupError as erro:
+        raise _erro_credito(erro) from erro
+    return {"ok": True}
+
+
+@app.post("/api/credito/anotar")
+def anotar_pendentes_credito(user=Depends(require_credito)):
+    """Retoma as anotações que ficaram na fila (o robô parou com erro)."""
+    if not credito.pendentes_hits():
+        raise HTTPException(400, "Nenhuma anotação esperando para ir ao HITS.")
+    if not credito.disparar_escrita(user["display_name"]):
+        raise HTTPException(409, "O robô das anotações já está trabalhando.")
+    return {"ok": True}
+
+
+@app.get("/api/credito/cobrancas")
+def cobrancas_credito(dia: str, user=Depends(require_credito)):
+    try:
+        return credito.cobrancas(dia)
+    except ValueError as erro:
+        raise _erro_credito(erro) from erro

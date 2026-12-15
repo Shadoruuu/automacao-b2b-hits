@@ -19,6 +19,9 @@ Intervalos em minutos no .env (0 desliga o trabalho):
 - AUTOMACAO_CANCELAMENTO_MIN, padrão 5;
 - AUTOMACAO_CONFERENCIA_MIN, padrão 5.
 
+Crédito (2026-12-15): a coleta roda uma vez por dia, na hora de
+AUTOMACAO_CREDITO_HORA (padrão 06:00; vazio desliga), percorrendo a rede.
+
 Pedido de 2026-12-10: a leitura e a inserção automáticas podem ser pausadas
 pela tela (botão "Pausar automático") e retomadas escolhendo o intervalo. A
 escolha fica em data/agenda.json e vale também depois de reiniciar o servidor
@@ -50,6 +53,21 @@ def _minutos(nome: str, padrao: int) -> int:
         return padrao
 
 
+def _hora(texto: str | None) -> tuple[int, int] | None:
+    """'06:00' -> (6, 0); vazio ou inválido -> None (desligado)."""
+    try:
+        horas, minutos = (int(p) for p in str(texto or "").strip().split(":"))
+    except ValueError:
+        return None
+    return (horas, minutos) if 0 <= horas < 24 and 0 <= minutos < 60 else None
+
+
+def proxima_na_hora(agora: datetime, hora: tuple[int, int]) -> datetime:
+    """Próxima vez em que o relógio marca `hora`, depois de `agora`."""
+    alvo = agora.replace(hour=hora[0], minute=hora[1], second=0, microsecond=0)
+    return alvo if alvo > agora else alvo + timedelta(days=1)
+
+
 class Agenda:
     """Quando roda cada trabalho.
 
@@ -61,7 +79,8 @@ class Agenda:
 
     def __init__(self, coleta_min: int | None = None, conferencia_min: int | None = None,
                  agora: datetime | None = None, cancelamento_min: int | None = None,
-                 insercao_min: int | None = None, arquivo: Path | None = None) -> None:
+                 insercao_min: int | None = None, arquivo: Path | None = None,
+                 credito_hora: str | None = None) -> None:
         agora = agora or datetime.now()
         self._arquivo = arquivo
 
@@ -80,6 +99,10 @@ class Agenda:
             "cancelamento": trabalho(intervalo(cancelamento_min, "AUTOMACAO_CANCELAMENTO_MIN", 5), 3),
             "conferencia": trabalho(intervalo(conferencia_min, "AUTOMACAO_CONFERENCIA_MIN", 5), 4),
         }
+        hora = _hora(os.environ.get("AUTOMACAO_CREDITO_HORA", "06:00") if credito_hora is None else credito_hora)
+        self.trabalhos["credito"] = {
+            "intervalo_min": 24 * 60 if hora else 0, "hora": hora, "ultima": None, "resultado": None,
+            "pausado": False, "proxima": proxima_na_hora(agora, hora) if hora else None}
         # O que foi escolhido na tela vale sobre o .env.
         for nome, salvo in self._ler().items():
             t = self.trabalhos.get(nome)
@@ -156,8 +179,13 @@ class Agenda:
             if resultado == "ocupado":
                 continue                      # tenta de novo no próximo giro
             with self._trava:
-                t.update(ultima=agora, resultado=resultado,
-                         proxima=None if t["pausado"] else agora + timedelta(minutes=t["intervalo_min"]))
+                if t["pausado"]:
+                    proxima = None
+                elif t.get("hora"):
+                    proxima = proxima_na_hora(agora, t["hora"])
+                else:
+                    proxima = agora + timedelta(minutes=t["intervalo_min"])
+                t.update(ultima=agora, resultado=resultado, proxima=proxima)
             if resultado == "disparado":
                 disparados.append(nome)
         return disparados
@@ -179,6 +207,11 @@ class Agenda:
                     return "nada a cancelar"
                 robo.iniciar_cancelamento(USUARIO, None)
                 return "disparado"
+            if nome == "credito":
+                from . import credito
+
+                credito.iniciar_coleta(USUARIO)
+                return "disparado"
             pendentes = robo.nunca_conferidas()
             if not pendentes:
                 return "nada a conferir"
@@ -194,6 +227,7 @@ class Agenda:
         with self._trava:
             return {nome: {"intervalo_min": t["intervalo_min"], "resultado": t["resultado"],
                            "pausado": t["pausado"],
+                           "hora": "%02d:%02d" % t["hora"] if t.get("hora") else None,
                            "ultima": t["ultima"].isoformat(timespec="seconds") if t["ultima"] else None,
                            "proxima": t["proxima"].isoformat(timespec="seconds") if t["proxima"] else None}
                     for nome, t in self.trabalhos.items()}

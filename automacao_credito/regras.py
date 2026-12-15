@@ -1,0 +1,145 @@
+"""Regras do Crédito, sem navegador nem banco (dá para testar isoladas).
+
+Campos da lista de reservas da API do HITS (GET api/Reservation?Status[]=1..4
+&CheckInStartDate=&CheckInEndDate=), mapeados no projeto de origem
+(mapeamento-hits-insercao/LEIA-ME.md): IdReservation (voucher), Status
+(1 = Confirmada) / StatusDesc, IsGroup (texto "SIM"/"NÃO"), CreditStateDesc
+(crédito Nenhum/Parcial/Total), CheckIn, CheckOut, Amount, MainGuest,
+SalesChannelName e IdReservationChannelManager (localizador do canal).
+
+A lista não traz se a reserva é faturada: isso sai da observação da reserva
+(modelo da equipe, docs/HITS/historico_aprendizado.md: a observação da
+faturada abre com "FATURAR DIÁRIAS..."; as antigas têm "FATURADO PARA CNPJ").
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from datetime import date, timedelta
+
+SITUACOES = ("sem_credito", "parcial", "paga")
+A_COBRAR = ("sem_credito", "parcial")
+# "Cobrar agora": check-in de hoje até daqui a 3 dias.
+DIAS_COBRAR_AGORA = 3
+DIAS_PADRAO = 15
+DIAS_MAXIMO = 60
+
+TIPOS_MARCA = {"cobrado": "CRÉDITO COBRADO", "cartao_invalido": "CARTÃO INVÁLIDO"}
+
+
+def sem_acento(texto) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", str(texto or "")) if not unicodedata.combining(c))
+
+
+def situacao_credito(texto) -> str | None:
+    """CreditStateDesc do HITS -> 'sem_credito' | 'parcial' | 'paga' (None se desconhecido)."""
+    t = sem_acento(texto).strip().casefold()
+    if t in {"nenhum", "nenhuma", "sem credito"}:
+        return "sem_credito"
+    if t.startswith("parcial"):
+        return "parcial"
+    if t in {"total", "integral", "pago", "paga"}:
+        return "paga"
+    return None
+
+
+def e_grupo(item: dict) -> bool:
+    valor = item.get("IsGroup")
+    if isinstance(valor, bool):
+        return valor
+    return sem_acento(valor).strip().casefold() in {"sim", "s", "true", "1"}
+
+
+def confirmada(item: dict) -> bool:
+    if str(item.get("Status") or "").strip() == "1":
+        return True
+    return sem_acento(item.get("StatusDesc")).strip().casefold().startswith("confirmad")
+
+
+def faturada(observacao: str) -> bool:
+    """A observação da reserva diz que ela é faturada (FATURAR / FATURADO / FATURADA)."""
+    return bool(re.search(r"\bFATURA(R|DO|DA)\b", sem_acento(observacao).upper()))
+
+
+def _data(texto) -> str | None:
+    """'2026-12-15T00:00:00' / '15/12/2026' -> '2026-12-15'."""
+    t = str(texto or "")
+    if re.match(r"\d{4}-\d{2}-\d{2}", t):
+        return t[:10]
+    m = re.match(r"(\d{2})/(\d{2})/(\d{4})", t)
+    return f"{m[3]}-{m[2]}-{m[1]}" if m else None
+
+
+def _numero(valor) -> float:
+    try:
+        return round(float(valor or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _primeiro(item: dict, *chaves) -> str:
+    for chave in chaves:
+        valor = item.get(chave)
+        if isinstance(valor, dict):
+            valor = valor.get("CompanyName") or valor.get("Name")
+        if valor not in (None, ""):
+            return " ".join(str(valor).split())
+    return ""
+
+
+def item_da_lista(item: dict, hotel: str) -> dict:
+    """Uma linha da lista do HITS no formato do Crédito."""
+    return {
+        "hotel": hotel,
+        "voucher": str(item.get("IdReservation") or item.get("Voucher") or "").strip(),
+        "localizador": _primeiro(item, "IdReservationChannelManager"),
+        "hospede": _primeiro(item, "MainGuest"),
+        # O nome da empresa na lista não foi mapeado ao vivo: tenta os nomes
+        # prováveis e, para as reservas a cobrar, a coleta completa com o
+        # detalhe da reserva (Company.CompanyName).
+        "empresa": _primeiro(item, "CompanyName", "Company", "CompanyTradeName", "EntityName"),
+        "canal": _primeiro(item, "SalesChannelName"),
+        "check_in": _data(item.get("CheckIn")),
+        "check_out": _data(item.get("CheckOut")),
+        "valor": _numero(item.get("Amount")),
+        "situacao": situacao_credito(item.get("CreditStateDesc")),
+    }
+
+
+def entra_no_credito(item: dict) -> str | None:
+    """Motivo para a reserva NÃO entrar no Crédito, ou None se entra
+    (a faturada só se sabe depois, pela observação)."""
+    if not confirmada(item):
+        return "nao_confirmada"
+    if e_grupo(item):
+        return "grupo"
+    if situacao_credito(item.get("CreditStateDesc")) is None:
+        return "credito_desconhecido"
+    return None
+
+
+def periodo(dias: int | None, hoje: date | None = None) -> tuple[str, str]:
+    """Check-in de hoje até hoje + `dias` (1 a 60)."""
+    hoje = hoje or date.today()
+    dias = DIAS_PADRAO if dias is None else dias
+    if not 1 <= dias <= DIAS_MAXIMO:
+        raise ValueError(f"O período de check-in vai de 1 a {DIAS_MAXIMO} dias.")
+    return hoje.isoformat(), (hoje + timedelta(days=dias)).isoformat()
+
+
+def cobrar_agora(reserva: dict, cobrada: bool, hoje: date | None = None) -> bool:
+    """Check-in nos próximos 3 dias, sem crédito ou parcial, e ninguém marcou "Já cobrei"."""
+    hoje = hoje or date.today()
+    if cobrada or reserva.get("situacao") not in A_COBRAR or not reserva.get("check_in"):
+        return False
+    return hoje.isoformat() <= reserva["check_in"] <= (hoje + timedelta(days=DIAS_COBRAR_AGORA)).isoformat()
+
+
+def linha_observacao(tipo: str, quando: date, nome: str) -> str:
+    """Linha que vai na Observação Recepção: 'CRÉDITO COBRADO - 15/12/2026 - Nome'."""
+    if tipo not in TIPOS_MARCA:
+        raise ValueError(f"Marca desconhecida: {tipo}")
+    nome = " ".join(str(nome or "").split())
+    if not nome:
+        raise ValueError("Falta o nome de quem marcou.")
+    return f"{TIPOS_MARCA[tipo]} - {quando.strftime('%d/%m/%Y')} - {nome}"

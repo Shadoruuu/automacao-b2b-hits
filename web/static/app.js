@@ -54,6 +54,8 @@ function showTab(id){
   if(id==="conferencia")carregarConferencia().catch(e=>toast(e.message));
   if(id==="cancelamento")carregarCancelamento().catch(e=>toast(e.message));
   if(id==="log")carregarLog().catch(e=>toast(e.message));
+  if(id==="credito")carregarCredito().catch(e=>toast(e.message));
+  if(id==="cobrancas")carregarCobrancas().catch(e=>toast(e.message));
 }
 
 function showAuthScreen(firstSetup=false){
@@ -72,6 +74,7 @@ function enterApp(user){
   document.getElementById("authScreen").classList.add("hidden");
   document.getElementById("appShell").hidden=false;
   document.querySelectorAll("[data-admin-only]").forEach(el=>el.classList.toggle("role-hidden",!isAdmin));
+  document.querySelectorAll("[data-credito-only]").forEach(el=>el.classList.toggle("role-hidden",!user.credito));
   document.getElementById("userName").textContent=user.display_name;
   document.getElementById("userRole").textContent=isAdmin?"Admin":"Operador";
   showTab("coleta");
@@ -86,7 +89,11 @@ async function logout(){pararAtualizacao();try{await api("/api/auth/logout",{met
 
 async function renderUsers(){
   const users=await api("/api/admin/users");
-  document.getElementById("userList").innerHTML=users.filter(u=>u.role==="operador").map(u=>`<article class="user-row"><div><strong>${esc(u.display_name)}</strong><small>Usuário: ${esc(u.username)}</small></div><button class="danger-button" data-delete-username="${esc(u.username)}" data-delete-name="${esc(u.display_name)}">Excluir acesso</button></article>`).join("")||'<p class="muted empty-users">Nenhum acesso de operador cadastrado.</p>';
+  document.getElementById("userList").innerHTML=users.filter(u=>u.role==="operador").map(u=>`<article class="user-row"><div><strong>${esc(u.display_name)}</strong><small>Usuário: ${esc(u.username)}</small></div><div class="acao-botoes"><label class="acesso-credito" title="O Crédito escreve no HITS: libere só a quem cobra."><input type="checkbox" data-credito-username="${esc(u.username)}" ${u.credito?"checked":""}> Crédito</label><button class="danger-button" data-delete-username="${esc(u.username)}" data-delete-name="${esc(u.display_name)}">Excluir acesso</button></div></article>`).join("")||'<p class="muted empty-users">Nenhum acesso de operador cadastrado.</p>';
+}
+async function liberarCredito(username,liberado){
+  try{await api(`/api/admin/users/${encodeURIComponent(username)}/credito`,{method:"PUT",body:JSON.stringify({liberado})});toast(liberado?"Crédito liberado.":"Crédito retirado.");}
+  catch(e){toast(e.message);await renderUsers();}
 }
 async function createAccount(event){
   event.preventDefault();const form=event.currentTarget;const values=Object.fromEntries(new FormData(form));
@@ -112,6 +119,7 @@ document.getElementById("setupForm").addEventListener("submit",async event=>{
 });
 document.getElementById("createUserForm").addEventListener("submit",createAccount);
 document.getElementById("userList").addEventListener("click",event=>{const button=event.target.closest("[data-delete-username]");if(button)deleteUser(button.dataset.deleteUsername,button.dataset.deleteName);});
+document.getElementById("userList").addEventListener("change",event=>{const c=event.target.closest("[data-credito-username]");if(c)liberarCredito(c.dataset.creditoUsername,c.checked);});
 document.addEventListener("keydown",event=>{if(event.key==="Escape")toggleMobileMenu(false);});
 document.getElementById("conferenciaFiltros").addEventListener("click",event=>{const b=event.target.closest("[data-filtro]");if(!b)return;conferenciaFiltro=b.dataset.filtro;document.querySelectorAll("#conferenciaFiltros .log-tipo").forEach(x=>x.classList.toggle("active",x===b));renderConferencia();});
 document.getElementById("conferenciaBusca").addEventListener("input",()=>renderConferencia());
@@ -138,11 +146,11 @@ const STATUS = {
   cancelando:["Cancelando…","s-inserindo"]
 };
 const ETAPAS = ["leitura","criacao","correcao","conferencia"];
-const TITULOS_ROBO = {coleta:["Coletando e-mails…","Coleta finalizada","e-mail(s)"], insercao:["Inserindo no HITS…","Inserção finalizada","reserva(s)"], conferencia:["Conferindo no HITS…","Conferência finalizada","reserva(s)"], cancelamento:["Cancelando no HITS…","Cancelamento finalizado","e-mail(s)"]};
-// Os três robôs da tela e a aba de cada um (a leitura dos e-mails é um trabalho à parte).
-const ROBOS_TELA = [["insercao","Inserção e conferência","coleta"],["conferencia","Conferência","conferencia"],["cancelamento","Cancelamento","cancelamento"]];
-const ABAS_ROBO = ["coleta","conferencia","cancelamento"];
-const ROBO_DA_ABA = {coleta:"insercao",conferencia:"conferencia",cancelamento:"cancelamento"};
+const TITULOS_ROBO = {coleta:["Coletando e-mails…","Coleta finalizada","e-mail(s)"], insercao:["Inserindo no HITS…","Inserção finalizada","reserva(s)"], conferencia:["Conferindo no HITS…","Conferência finalizada","reserva(s)"], cancelamento:["Cancelando no HITS…","Cancelamento finalizado","e-mail(s)"], credito:["Coletando o crédito na rede…","Coleta do crédito finalizada","hotel(is)"], credito_hits:["Anotando no HITS…","Anotações do crédito finalizadas","anotação(ões)"]};
+// Os robôs da tela e a aba de cada um (a leitura dos e-mails é um trabalho à parte).
+const ROBOS_TELA = [["insercao","Inserção e conferência","coleta"],["conferencia","Conferência","conferencia"],["cancelamento","Cancelamento","cancelamento"],["credito","Crédito","credito"]];
+const ABAS_ROBO = ["coleta","conferencia","cancelamento","credito"];
+const ROBO_DA_ABA = {coleta:"insercao",conferencia:"conferencia",cancelamento:"cancelamento",credito:"credito"};
 let robos = {};
 let coleta = {robo:{rodando:false}, reservas:[], inseriveis:[], inseriveis_em_lote:[]};
 let coletaTimer = null;
@@ -172,7 +180,7 @@ function agendarAtualizacao(){
   clearTimeout(coletaTimer);
   const aba=abaAtual();
   if(!currentUser||!ABAS_ROBO.includes(aba))return;
-  const carregar={coleta:carregarColeta,conferencia:carregarConferencia,cancelamento:carregarCancelamento}[aba];
+  const carregar={coleta:carregarColeta,conferencia:carregarConferencia,cancelamento:carregarCancelamento,credito:carregarCredito}[aba];
   coletaTimer=setTimeout(()=>carregar().catch(()=>agendarAtualizacao()),algumRodando()?1500:10000);
 }
 // Faixa com os três robôs: o que cada um está fazendo agora.
@@ -187,8 +195,10 @@ function situacaoRobo(r){
 }
 function renderRobos(){
   const leitura=robos.leitura;
-  document.getElementById("robosStatus").innerHTML=ROBOS_TELA.map(([nome,titulo,aba])=>{
-    const [texto,classe]=situacaoRobo(robos[nome]);
+  document.getElementById("robosStatus").innerHTML=ROBOS_TELA.filter(([nome])=>nome!=="credito"||currentUser?.credito).map(([nome,titulo,aba])=>{
+    // Crédito: coleta e anotações no HITS aparecem juntas, mostrando a que estiver trabalhando.
+    const r=nome==="credito"&&robos.credito_hits?.rodando?robos.credito_hits:robos[nome];
+    const [texto,classe]=situacaoRobo(r);
     return `<a href="#${aba}" class="robo-chip${abaAtual()===aba?" atual":""}" onclick="showTab('${aba}');return false;"><span class="robo-nome">Robô de ${esc(titulo.toLowerCase())}</span><span class="status ${classe}">${esc(texto)}</span></a>`;
   }).join("")+(leitura?.rodando?`<span class="robo-chip leitura"><span class="robo-nome">Leitura dos e-mails</span><span class="status s-inserindo">${esc(leitura.total?`Lendo · ${leitura.feitos} de ${leitura.total}`:"Lendo…")}</span></span>`:"");
 }
@@ -263,7 +273,7 @@ async function coletar(){
 }
 function recarregarAba(){
   const aba=abaAtual();
-  return aba==="cancelamento"?carregarCancelamento():aba==="conferencia"?carregarConferencia():carregarColeta();
+  return aba==="cancelamento"?carregarCancelamento():aba==="conferencia"?carregarConferencia():aba==="credito"?carregarCredito():carregarColeta();
 }
 async function inserir(ids){
   const qtd=ids?ids.length:coleta.reservas.filter(x=>coleta.inseriveis_em_lote.includes(x.status)).length;
@@ -274,14 +284,15 @@ async function inserir(ids){
   catch(e){toast(e.message);}
 }
 async function pararRobo(){
-  const nome=ROBO_DA_ABA[abaAtual()]||"insercao";
+  const aba=abaAtual();
+  const nome=aba==="credito"?creditoRoboMostrado:(ROBO_DA_ABA[aba]||"insercao");
   try{await api(`/api/robos/${nome}/parar`,{method:"POST"});await recarregarAba();}
   catch(e){toast(e.message);}
 }
 document.getElementById("reservasCorpo").addEventListener("click",event=>{const b=event.target.closest("[data-inserir]");if(b)inserir([b.dataset.inserir]);});
 
 // ------------------------------------------------------------ log
-const TIPOS_LOG = {insercao:["Inserção","s-concluida"],alteracao:["Alteração","s-conferir"],cancelamento:["Cancelamento","s-erro"],conferencia:["Conferência","s-aguardando"],ocorrencia:["Ocorrência","s-neutro"],coleta:["Coleta","s-pendente"]};
+const TIPOS_LOG = {insercao:["Inserção","s-concluida"],alteracao:["Alteração","s-conferir"],cancelamento:["Cancelamento","s-erro"],conferencia:["Conferência","s-aguardando"],ocorrencia:["Ocorrência","s-neutro"],coleta:["Coleta","s-pendente"],credito:["Crédito","s-conferir"]};
 let logTipo = "";
 let logBuscaTimer = null;
 async function carregarLog(){
@@ -485,3 +496,182 @@ function fecharMenuTempo(){
 document.getElementById("menuTempoAutomatico").addEventListener("click",event=>{const b=event.target.closest("[data-minutos]");if(b)definirTempoAutomatico(Number(b.dataset.minutos));});
 document.addEventListener("click",event=>{if(!event.target.closest("#controleAutomatico"))fecharMenuTempo();});
 document.addEventListener("keydown",event=>{if(event.key==="Escape")fecharMenuTempo();});
+
+// ------------------------------------------------------------ crédito
+// Pedido de 2026-12-15 (docs/credito.md): reservas chegando sem o crédito lançado.
+const SITUACAO_CREDITO = {sem_credito:["Sem crédito","s-erro"],parcial:["Parcial","s-pendente"],paga:["Paga","s-concluida"]};
+const HITS_MARCA = {anotar:["Na fila para o HITS","s-aguardando"],anotando:["Anotando no HITS…","s-inserindo"],anotado:["anotado","s-concluida"],
+  remover:["Na fila para tirar do HITS","s-aguardando"],removendo:["Tirando do HITS…","s-inserindo"],removido:["tirado do HITS","s-neutro"],
+  descartada:["descartada","s-neutro"],erro:["Não foi ao HITS","s-erro"]};
+const OPCOES_DIAS = [3,7,15,30,45,60];
+let credito = {robo:{rodando:false}, robo_hits:{rodando:false}, reservas:[], dias:{padrao:15,maximo:60,cobrar_agora:3}};
+let creditoAba = "agora";
+let creditoRoboMostrado = "credito";
+
+function brl(v){return Number(v||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});}
+async function carregarCredito(){
+  credito=await api("/api/credito");
+  robos=credito.robos||{};
+  // O painel mostra as anotações enquanto elas rodam (ou se foram as últimas); senão, a coleta.
+  const hits=credito.robo_hits, col=credito.robo;
+  const mostrar=hits.rodando||(!col.rodando&&hits.concluido_em&&(!col.concluido_em||hits.concluido_em>col.concluido_em))?hits:col;
+  creditoRoboMostrado=mostrar.nome||"credito";
+  roboAtual=mostrar;
+  renderRobos();
+  renderProgresso(mostrar);
+  renderCredito();
+  agendarAtualizacao();
+}
+function preencherSelect(id,valores,rotuloVazio){
+  const sel=document.getElementById(id),atual=sel.value;
+  sel.innerHTML=`<option value="">${rotuloVazio}</option>`+valores.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  if(valores.includes(atual))sel.value=atual;
+}
+function filtroCreditoAba(x,aba){
+  if(aba==="agora")return x.cobrar_agora;
+  if(aba==="invalido")return Boolean(x.cartao_invalido);
+  if(aba==="todas")return true;
+  return x.situacao===aba;
+}
+function filtroCredito(x){
+  const hotel=document.getElementById("creditoHotel").value;
+  const empresa=document.getElementById("creditoEmpresa").value.trim().toLowerCase();
+  const de=document.getElementById("creditoDe").value,ate=document.getElementById("creditoAte").value;
+  const busca=document.getElementById("creditoBusca").value.trim().toLowerCase();
+  if(hotel&&x.hotel!==hotel)return false;
+  if(empresa&&!String(x.empresa||"").toLowerCase().includes(empresa))return false;
+  if(de&&(!x.check_in||x.check_in<de))return false;
+  if(ate&&(!x.check_in||x.check_in>ate))return false;
+  return !busca||[x.hospede,x.voucher,x.localizador].some(v=>String(v||"").toLowerCase().includes(busca));
+}
+function marcaCredito(m,rotulo){
+  if(!m)return "";
+  const [texto,classe]=HITS_MARCA[m.hits]||[m.hits,"s-neutro"];
+  return `<div class="marca-credito"><strong>${esc(rotulo)}</strong> · ${esc(m.usuario)} · ${dataHora(m.marcada_em)}<br><span class="status ${classe}">${esc(texto)}</span>${m.hits==="erro"&&m.hits_detalhe?`<small class="detalhe">${esc(m.hits_detalhe)}</small>`:""}${m.hits==="erro"?` <button class="secondary mini" type="button" data-repetir="${m.id}">Tentar de novo</button>`:""}</div>`;
+}
+function renderCredito(){
+  const todas=credito.reservas, rc=credito.robo, rh=credito.robo_hits;
+  const sel=document.getElementById("creditoDias");
+  if(!sel.options.length){sel.innerHTML=OPCOES_DIAS.filter(d=>d<=credito.dias.maximo).map(d=>`<option value="${d}">${d} dias</option>`).join("");sel.value=String(credito.dias.padrao);}
+  document.getElementById("btnColetarCredito").disabled=Boolean(rc.rodando);
+  const a=credito.agenda?.credito;
+  document.getElementById("agendaCredito").innerHTML=!a?"":a.hora?`<span class="agenda-auto">Coleta automática todo dia às ${esc(a.hora)}${a.ultima?` · última em ${dataHora(a.ultima)}`:""}</span>`:`<span class="agenda-auto desligada">Coleta automática desligada</span>`;
+  const u=credito.ultima_coleta;
+  document.getElementById("creditoUltimaColeta").textContent=u?`Última coleta em ${dataHora(u.concluida_em)} por ${u.usuario||"—"}: ${u.resumo||""}`:"Nenhuma coleta feita ainda.";
+  const falhas=Object.keys(u?.falhas||{});
+  const caixa=document.getElementById("creditoFalhas");
+  caixa.classList.toggle("hidden",!falhas.length);
+  caixa.innerHTML=falhas.length?`<strong>${falhas.length} hotel(is) ficaram de fora da última coleta</strong> (o HITS não respondeu, mesmo tentando de novo): ${falhas.map(esc).join(", ")}. As reservas deles podem estar desatualizadas. <button class="secondary mini" type="button" onclick="refazerCredito()" ${rc.rodando?"disabled":""}>Refazer só esses hotéis</button>`:"";
+  const pend=document.getElementById("creditoPendentes");
+  const parado=credito.pendentes_hits&&!rh.rodando;
+  pend.classList.toggle("hidden",!parado);
+  pend.innerHTML=parado?`${credito.pendentes_hits} anotação(ões) esperando para ir ao HITS${rh.erro?` (o robô parou: ${esc(rh.erro)})`:""}. <button class="secondary mini" type="button" onclick="anotarPendentesCredito()">Anotar pendentes no HITS</button>`:"";
+  preencherSelect("creditoHotel",[...new Set(todas.map(x=>x.hotel))].sort(),"Todos");
+  document.getElementById("creditoEmpresas").innerHTML=[...new Set(todas.map(x=>x.empresa).filter(Boolean))].sort().map(v=>`<option value="${esc(v)}">`).join("");
+  const filtradas=todas.filter(filtroCredito);
+  document.querySelectorAll("#creditoAbas [data-aba]").forEach(b=>{b.querySelector("span").textContent=filtradas.filter(x=>filtroCreditoAba(x,b.dataset.aba)).length;});
+  const visiveis=filtradas.filter(x=>filtroCreditoAba(x,creditoAba));
+  const corpo=document.getElementById("creditoCorpo");
+  if(!visiveis.length){corpo.innerHTML=`<tr><td colspan="7" class="vazio">${!u?"Clique em “Coletar agora” para buscar as reservas no HITS.":creditoAba==="agora"?"Nada a cobrar agora: nenhuma reserva com check-in nos próximos dias sem crédito.":"Nenhuma reserva nesta lista."}</td></tr>`;return;}
+  const atual=rh.rodando?rh.atual?.localizador:null;
+  corpo.innerHTML=visiveis.map(x=>{
+    const [st,cs]=SITUACAO_CREDITO[x.situacao]||[x.situacao,"s-neutro"];
+    const ocupada=[x.cobrada,x.cartao_invalido].some(m=>m&&["anotando","removendo"].includes(m.hits));
+    const aCobrar=x.situacao!=="paga";
+    const botoes=[];
+    if(x.cobrada)botoes.push(`<button class="secondary mini" type="button" data-desfazer="cobrado" ${ocupada?"disabled":""}>Desfazer</button>`);
+    else if(aCobrar)botoes.push(`<button class="mini" type="button" data-marcar="cobrado" ${ocupada?"disabled":""}>Já cobrei</button>`);
+    if(x.cartao_invalido)botoes.push(`<button class="secondary mini" type="button" data-desfazer="cartao_invalido" ${ocupada?"disabled":""}>Desfazer cartão inválido</button>`);
+    else if(aCobrar&&!x.cobrada)botoes.push(`<button class="danger-button mini" type="button" data-marcar="cartao_invalido" ${ocupada?"disabled":""}>Cartão inválido</button>`);
+    const conf=x.conferencia?`<a href="#conferencia" class="tag-conferencia" data-conferencia="${esc(x.conferencia.localizador)}" title="${esc(x.conferencia.detalhe||"Diferença aberta na conferência")}">conferência</a>`:"";
+    const desfeita=x.desfeita?`<small>Desfeita por ${esc(x.desfeita.usuario)}: <span class="status ${(HITS_MARCA[x.desfeita.hits]||[])[1]||"s-neutro"}">${esc((HITS_MARCA[x.desfeita.hits]||[x.desfeita.hits])[0])}</span></small>`:"";
+    return `<tr class="${x.cartao_invalido?"linha-invalido":""} ${atual===x.voucher?"linha-atual":""}" data-hotel="${esc(x.hotel)}" data-voucher="${esc(x.voucher)}">
+      <td data-rotulo="Check-in"><strong>${dataCurta(x.check_in)}</strong><small>até ${dataCurta(x.check_out)}</small></td>
+      <td data-rotulo="Hotel">${esc(x.hotel)}</td>
+      <td data-rotulo="Reserva"><strong>${esc(x.hospede||"—")}</strong><small>Voucher ${esc(x.voucher)}${x.localizador?` · ${esc(x.localizador)}`:""}</small>${x.canal?`<small>${esc(x.canal)}</small>`:""}${conf}</td>
+      <td data-rotulo="Empresa">${esc(x.empresa||"—")}</td>
+      <td data-rotulo="Crédito"><span class="status ${cs}">${st}</span><small>${x.situacao==="parcial"?`${brl(x.valor_pago)} de ${brl(x.valor)}`:brl(x.valor)}</small></td>
+      <td data-rotulo="Cobrança">${marcaCredito(x.cartao_invalido,"Cartão inválido")}${marcaCredito(x.cobrada,"Cobrado")}${desfeita}${!x.cobrada&&!x.cartao_invalido&&!desfeita?"—":""}</td>
+      <td class="acao"><div class="acao-botoes">${botoes.join("")}</div></td>
+    </tr>`;}).join("");
+}
+async function coletarCredito(){
+  const dias=Number(document.getElementById("creditoDias").value)||credito.dias.padrao;
+  try{const r=await api("/api/credito/coletar",{method:"POST",body:JSON.stringify({dias})});toast(`Coleta do crédito iniciada: ${r.hoteis} hotel(is), check-in nos próximos ${dias} dias.`);await carregarCredito();}
+  catch(e){toast(e.message);}
+}
+async function refazerCredito(){
+  try{const r=await api("/api/credito/refazer",{method:"POST"});toast(`Refazendo ${r.hoteis} hotel(is).`);await carregarCredito();}
+  catch(e){toast(e.message);}
+}
+async function anotarPendentesCredito(){
+  try{await api("/api/credito/anotar",{method:"POST"});toast("Anotações enviadas ao HITS.");await carregarCredito();}
+  catch(e){toast(e.message);}
+}
+async function marcarCredito(hotel,voucher,tipo,desfazer){
+  const x=credito.reservas.find(r=>r.hotel===hotel&&r.voucher===voucher)||{};
+  if(tipo==="cartao_invalido"&&!desfazer&&!await confirmar({titulo:"Marcar cartão inválido?",texto:`O robô vai acrescentar “CARTÃO INVÁLIDO - data - seu nome” na Observação Recepção da reserva ${voucher} (${x.hospede||hotel}) no HITS. A linha fica vermelha para a equipe.`,ok:"Marcar cartão inválido",perigo:true}))return;
+  if(desfazer&&!await confirmar({titulo:"Desfazer a marca?",texto:"Se a linha já foi anotada no HITS, o robô tira essa linha da Observação Recepção (o resto da observação fica como está).",ok:"Desfazer"}))return;
+  try{
+    await api(`/api/credito/${desfazer?"desfazer":"marcar"}`,{method:"POST",body:JSON.stringify({hotel,voucher,tipo})});
+    toast(desfazer?"Marca desfeita.":tipo==="cobrado"?"Marcada como cobrada. Anotando no HITS…":"Cartão inválido marcado. Anotando no HITS…");
+    await carregarCredito();
+  }catch(e){toast(e.message);await carregarCredito().catch(()=>{});}
+}
+async function repetirMarcaCredito(id){
+  try{await api(`/api/credito/marcas/${id}/repetir`,{method:"POST"});toast("Tentando de novo no HITS.");await carregarCredito();}
+  catch(e){toast(e.message);}
+}
+document.getElementById("creditoAbas").addEventListener("click",event=>{const b=event.target.closest("[data-aba]");if(!b)return;creditoAba=b.dataset.aba;document.querySelectorAll("#creditoAbas [data-aba]").forEach(x=>{x.classList.toggle("active",x===b);x.setAttribute("aria-selected",String(x===b));});renderCredito();});
+["creditoHotel","creditoEmpresa","creditoDe","creditoAte","creditoBusca"].forEach(id=>document.getElementById(id).addEventListener("input",()=>renderCredito()));
+document.getElementById("creditoCorpo").addEventListener("click",event=>{
+  const linha=event.target.closest("tr[data-voucher]");
+  const conf=event.target.closest("[data-conferencia]");
+  if(conf){event.preventDefault();document.getElementById("conferenciaBusca").value=conf.dataset.conferencia;showTab("conferencia");return;}
+  const rep=event.target.closest("[data-repetir]");if(rep){repetirMarcaCredito(rep.dataset.repetir);return;}
+  const m=event.target.closest("[data-marcar]");if(m&&linha){marcarCredito(linha.dataset.hotel,linha.dataset.voucher,m.dataset.marcar,false);return;}
+  const d=event.target.closest("[data-desfazer]");if(d&&linha)marcarCredito(linha.dataset.hotel,linha.dataset.voucher,d.dataset.desfazer,true);
+});
+
+// ------------------------------------------------------------ cobranças
+let cobrancas = {cobrancas:[],por_pessoa:[],total:{quantidade:0,valor:0}};
+function hojeIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;}
+async function carregarCobrancas(){
+  const campo=document.getElementById("cobrancasDia");
+  if(!campo.value)campo.value=hojeIso();
+  cobrancas=await api(`/api/credito/cobrancas?dia=${encodeURIComponent(campo.value)}`);
+  document.getElementById("cobrancasPessoas").innerHTML=cobrancas.por_pessoa.map(p=>`<div class="cartao"><div class="rotulo">${esc(p.usuario)}</div><div class="valor">${p.quantidade}</div><div class="detalhe">${brl(p.valor)}</div></div>`).join("")
+    +`<div class="cartao ok"><div class="rotulo">Total do dia</div><div class="valor">${cobrancas.total.quantidade}</div><div class="detalhe">${brl(cobrancas.total.valor)}</div></div>`;
+  document.getElementById("cobrancasCorpo").innerHTML=cobrancas.cobrancas.map(c=>{const [t,cl]=HITS_MARCA[c.hits]||[c.hits,"s-neutro"];return `<tr>
+    <td data-rotulo="Hora">${new Date(c.marcada_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}</td>
+    <td data-rotulo="Quem cobrou">${esc(c.usuario)}</td>
+    <td data-rotulo="Hotel">${esc(c.hotel)}</td>
+    <td data-rotulo="Reserva"><strong>${esc(c.hospede||"—")}</strong><small>Voucher ${esc(c.voucher)}${c.empresa?` · ${esc(c.empresa)}`:""}</small></td>
+    <td data-rotulo="Check-in">${dataCurta(c.check_in)}</td>
+    <td data-rotulo="Valor">${brl(c.valor)}</td>
+    <td data-rotulo="No HITS"><span class="status ${cl}">${esc(t)}</span></td></tr>`;}).join("")||`<tr><td colspan="7" class="vazio">Ninguém marcou “Já cobrei” neste dia.</td></tr>`;
+}
+function linhasCobrancas(){
+  const valor=v=>Number(v||0).toFixed(2).replace(".",",");
+  return [["Hora","Quem cobrou","Hotel","Hóspede","Voucher","Empresa","Check-in","Valor"],
+    ...cobrancas.cobrancas.map(c=>[new Date(c.marcada_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}),c.usuario,c.hotel,c.hospede||"",c.voucher,c.empresa||"",dataCurta(c.check_in),valor(c.valor)]),
+    [],["Quem cobrou","Reservas","Valor"],
+    ...cobrancas.por_pessoa.map(p=>[p.usuario,String(p.quantidade),valor(p.valor)]),
+    ["Total",String(cobrancas.total.quantidade),valor(cobrancas.total.valor)]];
+}
+function baixar(nome,tipo,conteudo){
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([conteudo],{type:tipo}));a.download=nome;
+  document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
+}
+function exportarCobrancas(formato){
+  const dia=document.getElementById("cobrancasDia").value||hojeIso();
+  if(formato==="pdf"){window.print();return;}   // "Salvar como PDF" na janela de impressão
+  const linhas=linhasCobrancas();
+  if(formato==="excel"){   // CSV com ";" e BOM: o Excel abre com acentos e colunas certas
+    const csv=linhas.map(l=>l.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(";")).join("\r\n");
+    baixar(`cobrancas-${dia}.csv`,"text/csv;charset=utf-8",String.fromCharCode(0xFEFF)+csv);return;
+  }
+  const tabela=linhas.map(l=>l.length?`<tr>${l.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`:`<tr><td>&nbsp;</td></tr>`).join("");
+  baixar(`cobrancas-${dia}.doc`,"application/msword",`<html><head><meta charset="utf-8"></head><body><h1>Cobranças de ${dataCurta(dia)}/${dia.slice(0,4)}</h1><table border="1" cellspacing="0" cellpadding="4">${tabela}</table></body></html>`);
+}
+document.getElementById("cobrancasDia").addEventListener("change",()=>carregarCobrancas().catch(e=>toast(e.message)));

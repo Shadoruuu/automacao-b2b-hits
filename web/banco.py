@@ -11,7 +11,7 @@ WEB_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("AUTOMACAO_WEB_DB", WEB_DIR.parent / "automacao.db"))
 ROLES = {"admin": "ADMIN", "operador": "OPERADOR"}
 # Tipos do log de operações (aba Log).
-TIPOS_LOG = ("coleta", "insercao", "alteracao", "cancelamento", "conferencia", "ocorrencia")
+TIPOS_LOG = ("coleta", "insercao", "alteracao", "cancelamento", "conferencia", "ocorrencia", "credito")
 
 
 @contextmanager
@@ -69,6 +69,10 @@ def init_db() -> None:
         """)
         _criar_ou_migrar_conferencias(conn)
         _criar_ou_migrar_log(conn)
+        _criar_credito(conn)
+        usuarios = {linha[1] for linha in conn.execute("PRAGMA table_info(users)")}
+        if "credito" not in usuarios:   # 2026-12-15: acesso ao Crédito (escreve no HITS) por pessoa
+            conn.execute("ALTER TABLE users ADD COLUMN credito INTEGER NOT NULL DEFAULT 0")
         existentes = {linha[1] for linha in conn.execute("PRAGMA table_info(fila)")}
         for coluna in ("categoria", "categoria_alocada"):   # filas criadas antes de 2026-12-07
             if coluna not in existentes:
@@ -110,6 +114,72 @@ def _criar_ou_migrar_conferencias(conn) -> None:
         conn.execute("INSERT INTO conferencias SELECT * FROM conferencias_antigo")
         conn.execute("DROP TABLE conferencias_antigo")
     conn.execute("CREATE INDEX IF NOT EXISTS conferencias_localizador ON conferencias(localizador, id)")
+
+
+# Crédito (automacao_credito/, 2026-12-15).
+# Estado da anotação no HITS de cada marca ("Já cobrei" / "Cartão inválido"):
+# anotar -> anotando -> anotado; ao desfazer, remover -> removendo -> removido.
+# "descartada" = desfeita antes de chegar ao HITS; "erro" = o robô não conseguiu.
+ESTADOS_HITS_CREDITO = ("anotar", "anotando", "anotado", "remover", "removendo", "removido", "descartada", "erro")
+
+
+def _criar_credito(conn) -> None:
+    conn.executescript(f"""
+    -- Última coleta de cada hotel (a coleta de um hotel substitui as linhas dele).
+    CREATE TABLE IF NOT EXISTS credito_reservas (
+        hotel TEXT NOT NULL,
+        voucher TEXT NOT NULL,
+        localizador TEXT,
+        hospede TEXT,
+        empresa TEXT,
+        canal TEXT,
+        check_in TEXT,
+        check_out TEXT,
+        valor REAL,
+        valor_pago REAL,
+        situacao TEXT NOT NULL,
+        coletado_em TEXT NOT NULL,
+        PRIMARY KEY (hotel, voucher)
+    );
+    CREATE TABLE IF NOT EXISTS credito_coletas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        iniciada_em TEXT NOT NULL,
+        concluida_em TEXT,
+        inicio TEXT NOT NULL,
+        fim TEXT NOT NULL,
+        usuario TEXT,
+        hoteis_json TEXT,
+        falhas_json TEXT,
+        resumo TEXT
+    );
+    CREATE TABLE IF NOT EXISTS credito_marcas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        hotel TEXT NOT NULL,
+        voucher TEXT NOT NULL,
+        tipo TEXT NOT NULL CHECK(tipo IN ('cobrado', 'cartao_invalido')),
+        linha TEXT NOT NULL,
+        usuario TEXT NOT NULL,
+        marcada_em TEXT NOT NULL,
+        ativa INTEGER NOT NULL DEFAULT 1,
+        desfeita_por TEXT,
+        desfeita_em TEXT,
+        hits TEXT NOT NULL CHECK(hits IN ({", ".join(repr(e) for e in ESTADOS_HITS_CREDITO)})),
+        hits_detalhe TEXT,
+        hits_em TEXT,
+        -- retrato da reserva no momento da marca (relatório de cobranças)
+        hospede TEXT,
+        empresa TEXT,
+        check_in TEXT,
+        valor REAL,
+        situacao TEXT
+    );
+    CREATE INDEX IF NOT EXISTS credito_marcas_reserva ON credito_marcas(hotel, voucher, tipo, ativa);
+    CREATE INDEX IF NOT EXISTS credito_marcas_hits ON credito_marcas(hits, id);
+    """)
+    # Gravação que estava no meio quando o servidor caiu: volta para a fila.
+    # Anotar é seguro de repetir (o robô vê que a linha já está lá) e remover também.
+    conn.execute("UPDATE credito_marcas SET hits='anotar' WHERE hits='anotando'")
+    conn.execute("UPDATE credito_marcas SET hits='remover' WHERE hits='removendo'")
 
 
 def _sql_log() -> str:

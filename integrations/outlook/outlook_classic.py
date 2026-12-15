@@ -283,6 +283,18 @@ class OutlookClassicReader:
         except Exception as exc:
             raise OutlookClassicError("Não consegui marcar o e-mail como lido no Outlook Classic.") from exc
 
+    def enviar_email(self, para: str, assunto: str, corpo: str) -> None:
+        """Envia um e-mail de texto simples pela conta padrão do Outlook
+        (aviso do Crédito, 2026-12-15). `para`: endereços separados por ';'."""
+        try:
+            item = self._outlook.CreateItem(0)   # 0 = olMailItem
+            item.To = para
+            item.Subject = assunto
+            item.Body = corpo
+            item.Send()
+        except Exception as exc:
+            raise OutlookClassicError("Não consegui enviar o e-mail pelo Outlook Classic.") from exc
+
     def fechar(self) -> None:
         try:
             self._pythoncom.CoUninitialize()

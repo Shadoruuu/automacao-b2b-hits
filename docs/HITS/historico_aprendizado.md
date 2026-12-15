@@ -319,3 +319,14 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
   Empresa só fica registrado. A validação não exige mais esse CNPJ (formato inválido,
   quando ele vem, continua indo para conferência).
 
+## 2026-12-15 — Crédito trazido para cá
+
+- Módulo Crédito implementado neste projeto a partir da descrição do módulo de origem
+  (docs/credito.md): `automacao_credito/` (regras e coleta) e `web/credito.py` (tela,
+  marcas, anotações). Aba Crédito e Crédito › Cobranças; acesso por pessoa em Equipe.
+- Leitura pela API interna do HITS (`ApiHits.reservas_por_checkin` e o novo
+  `resumo_credito`). Escrita pela tela, com os métodos que já tinham vindo do Crédito
+  (`anotar_observacao_reserva` / `remover_linha_observacao_reserva`).
+- Testado só com HITS falso (testes e navegador headless). Não rodou contra o HITS de
+  verdade. Falta confirmar ao vivo: campo de faturada (hoje pela observação), nome da
+  empresa na lista e reserva com vários quartos.

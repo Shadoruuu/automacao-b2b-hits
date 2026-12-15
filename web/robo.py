@@ -104,6 +104,9 @@ class Robo:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"robo-{nome}")
         self._trava = threading.Lock()
         self.estado = _estado_inicial()
+        # Chamado depois que o trabalho terminou e o robô ficou livre (Crédito:
+        # pega a anotação pedida no instante em que o robô terminava).
+        self.ao_terminar = None
 
     def instantaneo(self) -> dict:
         with self._trava:
@@ -146,6 +149,11 @@ class Robo:
             _ATUAL.robo = None
             self.liberar_fila()
             self.atualizar(rodando=False, atual=None, etapa=None, intervencao=None, concluido_em=now())
+            if self.ao_terminar:
+                try:
+                    self.ao_terminar()
+                except Exception:  # noqa: BLE001
+                    log.exception("Falha depois do trabalho do robô de %s", self.titulo)
 
     def liberar_fila(self) -> None:
         """Nada fica preso como "na fila" se o trabalho parou no meio."""
@@ -166,6 +174,9 @@ ROBOS: dict[str, Robo] = {
     "insercao": Robo("insercao", "inserção e conferência"),
     "conferencia": Robo("conferencia", "conferência"),
     "cancelamento": Robo("cancelamento", "cancelamento"),
+    # Crédito (web/credito.py): coleta pela API e anotações na Observação Recepção.
+    "credito": Robo("credito", "coleta do crédito"),
+    "credito_hits": Robo("credito_hits", "anotações do crédito"),
 }
 _ATUAL = threading.local()
 

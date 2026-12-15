@@ -12,7 +12,7 @@
     (function(){var t=localStorage.getItem("tema")||(matchMedia("(prefers-color-scheme: dark)").matches?"escuro":"claro");document.documentElement.setAttribute("data-tema",t);})();
   </script>
   <link rel="stylesheet" href="/static/base.css?v=9">
-  <link rel="stylesheet" href="/static/style.css?v=9">
+  <link rel="stylesheet" href="/static/style.css?v=10">
 </head>
 <body>
 <section id="authScreen" class="tela-login">
@@ -61,6 +61,11 @@
         <a href="#cancelamento" class="tab" data-tab="cancelamento" onclick="showTab('cancelamento');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/></svg><span>Cancelamento</span></a>
         <a href="#log" class="tab" data-tab="log" onclick="showTab('log');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Log</span></a>
       </details>
+      <details class="grupo-menu" open data-credito-only>
+        <summary>Cr&eacute;dito</summary>
+        <a href="#credito" class="tab" data-tab="credito" onclick="showTab('credito');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3 9.5h18M6.5 14.5h4"/></svg><span>Cr&eacute;dito</span></a>
+        <a href="#cobrancas" class="tab" data-tab="cobrancas" onclick="showTab('cobrancas');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4M9.5 12.5h6M9.5 16h6"/></svg><span>Cobran&ccedil;as</span></a>
+      </details>
       <details class="grupo-menu" open data-admin-only>
         <summary>Administra&ccedil;&atilde;o</summary>
         <a href="#users" class="tab" data-tab="users" onclick="showTab('users');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19v-1.5A4.5 4.5 0 0 1 8 13h2a4.5 4.5 0 0 1 4.5 4.5V19ZM16 5.2a3.1 3.1 0 0 1 0 5.8M17 13h.5a3.5 3.5 0 0 1 3.5 3.5V19h-4"/></svg><span>Equipe</span></a>
@@ -82,6 +87,8 @@
         <a href="#conferencia" class="tab" data-tab="conferencia" onclick="showTab('conferencia');return false;">Confer&ecirc;ncia</a>
         <a href="#cancelamento" class="tab" data-tab="cancelamento" onclick="showTab('cancelamento');return false;">Cancelamento</a>
         <a href="#log" class="tab" data-tab="log" onclick="showTab('log');return false;">Log</a>
+        <a href="#credito" class="tab" data-tab="credito" data-credito-only onclick="showTab('credito');return false;">Cr&eacute;dito</a>
+        <a href="#cobrancas" class="tab" data-tab="cobrancas" data-credito-only onclick="showTab('cobrancas');return false;">Cobran&ccedil;as</a>
         <a href="#users" class="tab" data-tab="users" data-admin-only onclick="showTab('users');return false;">Equipe</a>
       </nav>
 
@@ -193,6 +200,89 @@
         </div>
       </section>
 
+      <section id="credito" class="panel hidden" data-credito-only aria-labelledby="creditoTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="creditoTitulo">Cr&eacute;dito</h1>
+            <p class="resumo">Reservas confirmadas com check-in pr&oacute;ximo que ainda n&atilde;o t&ecirc;m o pagamento (cart&atilde;o virtual) lan&ccedil;ado. Reservas de grupo e faturadas n&atilde;o entram.</p>
+            <p id="agendaCredito" class="agenda-linha"></p>
+            <p id="creditoUltimaColeta" class="peq">Nenhuma coleta feita ainda.</p>
+          </div>
+          <div class="acoes-cabecalho">
+            <div class="campo estreito">
+              <label for="creditoDias">Check-in nos pr&oacute;ximos</label>
+              <select id="creditoDias"></select>
+            </div>
+            <button id="btnColetarCredito" type="button" onclick="coletarCredito()">&#8635; Coletar agora</button>
+          </div>
+        </div>
+        <div id="creditoFalhas" class="aviso hidden" role="alert"></div>
+        <div id="creditoPendentes" class="aviso hidden"></div>
+        <div id="creditoAbas" class="chips abas-conferencia" role="tablist" aria-label="Listas do cr&eacute;dito">
+          <button type="button" class="chip log-tipo active" role="tab" aria-selected="true" data-aba="agora">Cobrar agora <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="sem_credito">Sem cr&eacute;dito <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="parcial">Parcial <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="paga">Pagas <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="invalido">Cart&atilde;o inv&aacute;lido <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="todas">Todas <span></span></button>
+        </div>
+        <div class="progresso-slot"></div>
+        <div class="barra-filtros">
+          <div class="campo">
+            <label for="creditoHotel">Hotel</label>
+            <select id="creditoHotel"><option value="">Todos</option></select>
+          </div>
+          <div class="campo">
+            <label for="creditoEmpresa">Empresa</label>
+            <input id="creditoEmpresa" type="search" list="creditoEmpresas" placeholder="Todas">
+            <datalist id="creditoEmpresas"></datalist>
+          </div>
+          <div class="campo estreito">
+            <label for="creditoDe">Check-in de</label>
+            <input id="creditoDe" type="date">
+          </div>
+          <div class="campo estreito">
+            <label for="creditoAte">at&eacute;</label>
+            <input id="creditoAte" type="date">
+          </div>
+          <div class="campo largo">
+            <label for="creditoBusca">Buscar</label>
+            <input id="creditoBusca" type="search" placeholder="H&oacute;spede, voucher ou localizador">
+          </div>
+        </div>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-reservas tabela-credito">
+            <thead><tr><th>Check-in</th><th>Hotel</th><th>Reserva</th><th>Empresa</th><th>Cr&eacute;dito</th><th>Cobran&ccedil;a</th><th></th></tr></thead>
+            <tbody id="creditoCorpo"><tr><td colspan="7" class="vazio">Clique em &ldquo;Coletar agora&rdquo; para buscar as reservas no HITS.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="cobrancas" class="panel hidden" data-credito-only aria-labelledby="cobrancasTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="cobrancasTitulo">Cobran&ccedil;as</h1>
+            <p class="resumo">Quem marcou &ldquo;J&aacute; cobrei&rdquo; em cada reserva no dia, com o total por pessoa.</p>
+          </div>
+          <div class="acoes-cabecalho nao-imprimir">
+            <div class="campo estreito">
+              <label for="cobrancasDia">Dia</label>
+              <input id="cobrancasDia" type="date">
+            </div>
+            <button class="btn-secundario" type="button" onclick="exportarCobrancas('excel')">Excel</button>
+            <button class="btn-secundario" type="button" onclick="exportarCobrancas('pdf')">PDF</button>
+            <button class="btn-secundario" type="button" onclick="exportarCobrancas('word')">Word</button>
+          </div>
+        </div>
+        <div id="cobrancasPessoas" class="cartoes"></div>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-reservas">
+            <thead><tr><th>Hora</th><th>Quem cobrou</th><th>Hotel</th><th>Reserva</th><th>Check-in</th><th>Valor</th><th>No HITS</th></tr></thead>
+            <tbody id="cobrancasCorpo"></tbody>
+          </table>
+        </div>
+      </section>
+
       <section id="log" class="panel hidden" aria-labelledby="logTitulo">
         <div class="cabecalho-pagina">
           <div>
@@ -211,6 +301,7 @@
               <button type="button" class="chip log-tipo" data-tipo="conferencia">Confer&ecirc;ncias <span></span></button>
               <button type="button" class="chip log-tipo" data-tipo="ocorrencia">Ocorr&ecirc;ncias <span></span></button>
               <button type="button" class="chip log-tipo" data-tipo="coleta">Coletas <span></span></button>
+              <button type="button" class="chip log-tipo" data-tipo="credito">Cr&eacute;dito <span></span></button>
             </div>
           </div>
           <div class="campo largo">
@@ -263,6 +354,6 @@
     </main>
   </div>
 </div>
-<script src="/static/app.js?v=13"></script>
+<script src="/static/app.js?v=14"></script>
 </body>
 </html>

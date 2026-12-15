@@ -170,3 +170,27 @@ a.robo-chip:hover { border-color: var(--laranja-suave); }
 .menu-tempo-titulo { padding: 0.35rem 0.6rem; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--texto-suave); }
 .menu-tempo button { width: 100%; justify-content: flex-start; text-align: left; background: transparent; border: 0; box-shadow: none; color: inherit; padding: 0.45rem 0.6rem; border-radius: 6px; font-weight: 500; }
 .menu-tempo button:hover, .menu-tempo button:focus-visible { background: var(--laranja-suave); color: var(--laranja-texto); }
+
+/* ------------------------------------------------------------ crédito (2026-12-15) */
+tr.linha-invalido td { background: var(--falha-fundo); }
+tr.linha-invalido td:first-child { box-shadow: inset 4px 0 0 var(--falha-texto); }
+.marca-credito { font-size: 0.8rem; line-height: 1.45; }
+.marca-credito + .marca-credito { margin-top: 0.45rem; }
+.marca-credito .status { margin-top: 0.15rem; }
+.tag-conferencia {
+  display: inline-block; margin-top: 0.3rem; padding: 0.08rem 0.55rem; border-radius: 999px;
+  font-size: 0.72rem; font-weight: 700; text-decoration: none;
+  background: var(--parcial-fundo); color: var(--parcial-texto); border: 1px solid var(--parcial-linha);
+}
+.tag-conferencia:hover { border-color: var(--parcial-texto); }
+#creditoFalhas, #creditoPendentes { margin: 0 0 1rem; }
+.acesso-credito { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; font-weight: 600; color: var(--texto-suave); }
+
+/* Cobranças: "PDF" imprime só o relatório (Salvar como PDF na janela de impressão). */
+@media print {
+  .sidebar, .subnav, .robos-status, .nao-imprimir, .toast, #progresso { display: none !important; }
+  .panel:not(#cobrancas) { display: none !important; }
+  .area-principal, .conteudo-pagina { margin: 0 !important; padding: 0 !important; }
+}
+#credito .agenda-linha { margin-top: 0.3rem; }
+#creditoUltimaColeta { margin: 0 0 0.4rem; max-width: 62rem; }

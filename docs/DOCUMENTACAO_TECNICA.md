@@ -84,7 +84,8 @@ Situação: **núcleo** = usado em produção; **apoio** = usado só pela linha 
 |---|---|---|
 | `app.py` | núcleo | App FastAPI: autenticação (PBKDF2 + cookie de sessão), endpoints, tarefas de fundo (limpeza diária, agenda) |
 | `robo.py` | núcleo | Classe `Robo` e `ROBOS` (leitura, inserção, conferência, cancelamento): disparo, execução, estado de progresso e parada de cada robô; revezamento no HITS; gravação em `fila`, `conferencias` e `log_operacoes` |
-| `agenda.py` | núcleo | Trabalhos automáticos (coleta, inserção, cancelamento e conferência) com intervalos do `.env` |
+| `agenda.py` | núcleo | Trabalhos automáticos (coleta, inserção, cancelamento e conferência) com intervalos do `.env`; coleta do Crédito uma vez por dia |
+| `credito.py` | núcleo | Crédito: coleta da rede, marcas "Já cobrei"/"Cartão inválido", anotações na Observação Recepção e relatório de cobranças (seção 3.6) |
 | `banco.py` | núcleo | Conexão SQLite, criação e migração do esquema, `registrar_log` |
 | `static/index.html`, `app.js`, `style.css`, `base.css` | núcleo | Tela: faixa dos três robôs; abas Inserção, Conferência, Cancelamento, Log e Equipe; visual da TRI Central de Automações |
 
@@ -250,6 +251,21 @@ Código: `robo.executar_cancelamento` → `_cancelar_da_fila` → `_cancelar_um`
 6. **Tela, log e e-mail**: a linha da fila vai para `cancelada`; o log ganha um registro `cancelamento`; o e-mail é marcado como lido.
 
 O robô de inserção não cancela: se um aviso de cancelamento chegar até ele, a linha passa para `tipo='cancelamento'` e fica com o robô de cancelamento.
+
+### 3.6 Crédito (lê pela API; grava na Observação Recepção)
+
+Guia de uso: [credito.md](credito.md). Disparo: agenda todo dia às `AUTOMACAO_CREDITO_HORA` (padrão 06:00) ou "Coletar agora" na aba Crédito.
+
+1. **Coleta** (robô `credito`, `web/credito.executar_coleta`): com a vez no HITS, abre `ApiHits(reusar_sessao=True)` e chama `automacao_credito.coletar.coletar` para cada hotel de `hoteis_rede.yaml`.
+   - `ApiHits.reservas_por_checkin` lista por período de check-in, dividindo ao meio quando vêm 150.
+   - `regras.entra_no_credito` tira não confirmadas, grupo (`IsGroup` "SIM") e crédito ilegível. `CreditStateDesc` Nenhum/Parcial/Total vira `sem_credito`/`parcial`/`paga`.
+   - Para as não pagas, `ApiHits.resumo_credito` lê a reserva: tira as faturadas (`regras.faturada` na observação) e traz a empresa e o valor pago.
+   - `ErroTemporario` é tentado 3 vezes (espera 10 s, 20 s). Qualquer outro erro, ou a 3ª falha, deixa o hotel de fora.
+   - A coleta de um hotel substitui as linhas dele em `credito_reservas`; hotel que falhou mantém as linhas da coleta anterior. Cada rodada fica em `credito_coletas` (período, hotéis, falhas, resumo). Hotéis de fora → e-mail pelo Outlook para `CREDITO_EMAIL_AVISO` e botão "Refazer só esses hotéis" (`/api/credito/refazer`, mesmo período).
+2. **Marcas** (`credito.marcar` / `desfazer`): ficam em `credito_marcas` com quem marcou, quando e um retrato da reserva. A linha é `regras.linha_observacao` ("CRÉDITO COBRADO - dd/mm/aaaa - Nome" ou "CARTÃO INVÁLIDO - …"). "Já cobrei" numa reserva com cartão inválido desfaz o cartão inválido.
+3. **Anotações** (robô `credito_hits`, `credito.executar_escrita`): processa a fila em ordem (`hits` = `anotar` → `anotando` → `anotado`; desfeita: `remover` → `removendo` → `removido`; desfeita antes de ir ao HITS: `descartada`). Chama `SistemaReservas.anotar_observacao_reserva` / `remover_linha_observacao_reserva` com `com_retry`. Erro → `hits='erro'` com o motivo (botão "Tentar de novo"). O robô redispara sozinho ao terminar se entrou algo na fila (`Robo.ao_terminar`), menos depois de erro ou parada. No arranque do servidor, o que estava `anotando`/`removendo` volta para a fila e é retomado.
+4. **Acesso**: `users.credito` (o ADMIN libera em Equipe; o ADMIN sempre tem). Rotas `/api/credito*` exigem `require_credito`.
+5. **Log**: tipo `credito` (coleta e cada anotação); falhas de anotação vão como `ocorrencia`.
 
 ---
 
