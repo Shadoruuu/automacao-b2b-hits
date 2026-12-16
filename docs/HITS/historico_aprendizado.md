@@ -362,3 +362,29 @@ A interface apresenta um controle chamado "Motivo do cancelamento" e uma lista d
   No HITS, o motor vem com canal "MOTOR DE RESERVAS" e o nome do hotel na empresa ("TRI HOTEL
   CANELA", "TRI HOTEL E FLAT CAXIAS"); no mesmo canal também aparecem "WHATSAPP CENTRAL" e
   "TRANSFÊRENCIA ENTRE UNIDADES", que ficam de fora. Na coleta de 15/12: 387 de 716 reservas.
+
+## 2026-12-15 — Lista de hotéis que não vem com a sessão salva
+
+- Coleta do Crédito das 12:11 parou em "HITS abriu, mas não consegui ler a lista de hotéis da conta
+  de rede". Às 10:43 (login completo) funcionou. Com a sessão salva ainda válida, o HITS abre direto
+  em #/home e não chama GetUserProperties, que só vem na escolha de hotel (#/login).
+- ApiHits agora abre #/login uma vez quando a lista não vem em 15 s; guarda a lista em
+  storage_state_rede_hoteis.json e a usa se ela não vier de jeito nenhum. A mensagem de erro diz o que
+  faltou (acesso ou lista) e em que tela parou.
+- O Crédito tenta entrar de novo uma vez, 1 min depois; coleta que não entrou no HITS não conta na
+  trava de 15 min. A confirmar na próxima coleta ao vivo.
+- Coleta seguinte (13:4x) falhou de novo, já em #/login: ir de #/home para #/login só troca a âncora,
+  a página não recarrega e o HITS mostra os cartões de hotel sem pedir a lista ao servidor. A sessão
+  salva (localStorage) não tem a lista. Agora: recarrega a página em #/login; se ainda não vier,
+  procura a lista no sessionStorage/localStorage da aba; e, se falhar, o log registra as chamadas de API
+  que o HITS fez (para saber o nome da chamada certa).
+- Diagnóstico ao vivo (14:00, só leitura): ao recarregar #/login o HITS chama User/GetAuth e
+  User/GetUserBrands/<usuário>/ — NÃO chama mais GetUserProperties. GetUserBrands devolve as marcas,
+  cada uma com "Properties" (IdProperty, Name, City...): 24 hotéis. ApiHits lê as duas respostas.
+  Entrada real conferida: 31 s, 24 hotéis, os 22 do Crédito com id.
+- Coleta das 14:04 (id 6) deu 0 reservas: a API (versão 2026.9.365) passou a responder em INGLÊS
+  ("None"/"Full"/"Partially", "Confirmed", "YES") nas chamadas diretas, que não mandavam
+  Accept-Language. As regras leem português e descartaram tudo como crédito ilegível; o acompanhamento
+  marcou as 598 reservas como "saiu da lista" (desfeito no banco, com backup em data/backup/).
+  Com `accept-language: pt-BR` volta em português (conferido ao vivo). ApiHits manda sempre; as regras
+  aceitam também o inglês; e o hotel cuja maioria vem com crédito ilegível vira falha, sem trocar dados.

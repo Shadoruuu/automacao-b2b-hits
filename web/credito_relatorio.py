@@ -1,18 +1,21 @@
-"""Relatório mensal do Crédito (pedido de 2026-12-15).
+"""Relatórios do Crédito (pedidos de 2026-12-15).
 
-Todo dia 10 sai o relatório do mês anterior (pela data de check-in): de todas
-as reservas que o Crédito identificou sem crédito ou com crédito parcial,
-quantas foram cobradas pela equipe ("Já cobrei") ou apareceram pagas no HITS
-antes do check-in, quantas ficaram com cartão inválido e quantas não foram
-cobradas. O arquivo fica guardado (data/relatorios/credito) e é baixado pela tela.
+Extrator de qualquer período (planilha_periodo) e, todo dia 10, o do mês
+anterior, guardado em data/relatorios/credito. Conta de duas formas:
+- pelo check-in: das reservas que o Crédito identificou sem crédito ou com
+  crédito parcial, quantas foram cobradas pela equipe ("Já cobrei") ou
+  apareceram pagas no HITS antes do check-in, quantas ficaram com cartão
+  inválido e quantas não foram cobradas;
+- pelo dia da cobrança: cada "Já cobrei"/"Cartão inválido" conta no dia em que
+  foi feito, seja qual for o check-in; por membro da equipe; e as cobranças da
+  recepção, digitadas à mão na aba Recepção.
 
 - acompanhar(): chamado a cada coleta; guarda em `credito_acompanhamento`
   cada reserva identificada, quando foi vista paga e quando saiu da lista
   (cancelada, faturada, mudou de canal...). Não faz requisição nenhuma ao HITS.
-- A planilha tem fórmulas: o "Diário", o "Por hotel" e o "Resumo" contam a
-  aba "Reservas". Se precisar preencher à mão, basta digitar as reservas na
-  aba "Reservas" (o Resultado tem lista), ou digitar os números direto no
-  "Diário"; os totais e percentuais se refazem sozinhos.
+- A planilha tem fórmulas: Resumo, Por check-in, Por dia da cobrança, Equipe e
+  Por hotel contam as abas de dados (Reservas, Cobranças, Recepção). Digitar
+  ou corrigir linhas nelas refaz os totais, percentuais e gráficos.
 """
 from __future__ import annotations
 
@@ -116,16 +119,67 @@ def _totais(linhas: list[dict]) -> dict:
     return t
 
 
-def dados(mes: str) -> dict:
-    """Reservas do mês (check-in) com o resultado de cada uma, por dia e por hotel."""
-    inicio, fim = periodo_do_mes(mes)
+MAX_DIAS = 366
+TIPO_COBRADA = "Cobrada"           # marca "Já cobrei" (aba Cobranças)
+TIPO_INVALIDO = INVALIDO           # marca "Cartão inválido"
+TIPOS_MARCA = {"cobrado": TIPO_COBRADA, "cartao_invalido": TIPO_INVALIDO}
+ANTES = "Antes do check-in"
+DEPOIS = "Depois do check-in"
+
+
+def periodo(de: str, ate: str) -> tuple[date, date]:
+    """'AAAA-MM-DD', 'AAAA-MM-DD' -> (início, fim), no máximo MAX_DIAS dias."""
+    try:
+        inicio, fim = date.fromisoformat(str(de)), date.fromisoformat(str(ate))
+    except ValueError as erro:
+        raise ValueError("Data inválida (use AAAA-MM-DD).") from erro
+    if fim < inicio:
+        raise ValueError("A data final é antes da inicial.")
+    if (fim - inicio).days + 1 > MAX_DIAS:
+        raise ValueError(f"Período longo demais (no máximo {MAX_DIAS} dias).")
+    return inicio, fim
+
+
+def _dias(inicio: date, fim: date) -> list[str]:
+    return [date.fromordinal(n).isoformat() for n in range(inicio.toordinal(), fim.toordinal() + 1)]
+
+
+def _momento(dia: str, check_in: str | None) -> str:
+    if not check_in:
+        return ""
+    return ANTES if dia <= check_in else DEPOIS
+
+
+def _totais_cobranca(linhas: list[dict]) -> dict:
+    cobradas = [l for l in linhas if l["tipo"] == TIPO_COBRADA]
+    return {"cobradas": len(cobradas),
+            "antes": sum(1 for l in cobradas if l["momento"] == ANTES),
+            "depois": sum(1 for l in cobradas if l["momento"] == DEPOIS),
+            "invalidas": sum(1 for l in linhas if l["tipo"] == TIPO_INVALIDO),
+            "valor": round(sum(float(l["valor"] or 0) for l in cobradas), 2)}
+
+
+def dados_periodo(inicio: date, fim: date) -> dict:
+    """Tudo do período, pelas duas datas:
+    - pelo check-in (`reservas`, `dias`, `hoteis`, `totais`): as reservas que o
+      Crédito identificou com check-in no período e o que aconteceu com cada uma;
+    - pelo dia da cobrança (`cobrancas`, `por_cobranca`, `equipe`,
+      `totais_cobranca`): as marcas "Já cobrei" e "Cartão inválido" feitas no
+      período, seja qual for o check-in (no dia 15 cobrei reservas do dia 31:
+      contam como cobradas no dia 15)."""
+    de, ate = inicio.isoformat(), fim.isoformat()
     with connect() as conn:
         reservas = [dict(l) for l in conn.execute(
             "SELECT * FROM credito_acompanhamento WHERE check_in BETWEEN ? AND ? "
-            "ORDER BY check_in, hotel, hospede", (inicio.isoformat(), fim.isoformat()))]
+            "ORDER BY check_in, hotel, hospede", (de, ate))]
         marcas: dict[tuple, dict] = {}
         for l in conn.execute("SELECT * FROM credito_marcas WHERE ativa=1 ORDER BY id"):
             marcas[(l["hotel"], l["voucher"], l["tipo"])] = dict(l)
+        feitas = [dict(l) for l in conn.execute(
+            "SELECT m.*, a.localizador AS localizador, a.canal AS canal FROM credito_marcas m "
+            "LEFT JOIN credito_acompanhamento a ON a.hotel=m.hotel AND a.voucher=m.voucher "
+            "WHERE m.ativa=1 AND substr(m.marcada_em, 1, 10) BETWEEN ? AND ? ORDER BY m.marcada_em, m.id",
+            (de, ate))]
     linhas = []
     for r in reservas:
         if not regras.considerada(r["canal"], r["empresa"]):
@@ -136,183 +190,437 @@ def dados(mes: str) -> dict:
         linhas.append({**r, "resultado": resultado(r, cobrada, invalida),
                        "marcado_por": marca["usuario"] if marca else None,
                        "marcado_em": marca["marcada_em"] if marca else None})
-    dias = []
-    for numero in range(1, fim.day + 1):
-        dia = date(inicio.year, inicio.month, numero).isoformat()
-        dias.append({"dia": dia, **_totais([l for l in linhas if l["check_in"] == dia])})
+    dias = _dias(inicio, fim)
     hoteis = sorted({l["hotel"] for l in linhas})
-    return {"mes": mes, "inicio": inicio.isoformat(), "fim": fim.isoformat(), "reservas": linhas,
-            "dias": dias, "hoteis": [{"hotel": h, **_totais([l for l in linhas if l["hotel"] == h])}
-                                     for h in hoteis],
-            "totais": _totais(linhas)}
+    # Todas as cobranças feitas no período (a marca guarda o retrato da reserva).
+    cobrancas = []
+    for m in feitas:
+        dia = m["marcada_em"][:10]
+        cobrancas.append({"dia": dia, "hora": m["marcada_em"][11:16], "tipo": TIPOS_MARCA.get(m["tipo"], m["tipo"]),
+                          "usuario": m["usuario"], "hotel": m["hotel"], "voucher": m["voucher"],
+                          "localizador": m.get("localizador") or "", "hospede": m.get("hospede") or "",
+                          "empresa": m.get("empresa") or "", "check_in": m.get("check_in"),
+                          "valor": m.get("valor"), "momento": _momento(dia, m.get("check_in"))})
+    equipe = []
+    for usuario in sorted({c["usuario"] for c in cobrancas}):
+        equipe.append({"usuario": usuario, **_totais_cobranca([c for c in cobrancas if c["usuario"] == usuario])})
+    equipe.sort(key=lambda e: (-e["cobradas"], -e["invalidas"], e["usuario"]))
+    return {"inicio": de, "fim": ate, "reservas": linhas,
+            "dias": [{"dia": d, **_totais([l for l in linhas if l["check_in"] == d])} for d in dias],
+            "hoteis": [{"hotel": h, **_totais([l for l in linhas if l["hotel"] == h])} for h in hoteis],
+            "totais": _totais(linhas),
+            "cobrancas": cobrancas,
+            "por_cobranca": [{"dia": d, **_totais_cobranca([c for c in cobrancas if c["dia"] == d])} for d in dias],
+            "equipe": equipe,
+            "totais_cobranca": _totais_cobranca(cobrancas)}
+
+
+def dados(mes: str) -> dict:
+    """O mês (check-in e cobranças feitas no mês)."""
+    return {**dados_periodo(*periodo_do_mes(mes)), "mes": mes}
 
 
 # ------------------------------------------------------------------ planilha
-COLUNAS_CONTA = ("Identificadas", COBRADA, PAGA, TARDE, INVALIDO, NAO_COBRADA,
+COLUNAS_CONTA = ("Identificadas", "Cobradas pela equipe", PAGA, TARDE, INVALIDO, NAO_COBRADA,
                  "Cobradas ou pagas antes do check-in", "% antes do check-in")
-LINHAS_RESERVAS = 2000   # linhas com a lista de Resultado na aba Reservas (preenchimento à mão)
+LINHAS_RESERVAS = 2000   # linhas com fórmulas/listas nas abas de dados (preenchimento à mão)
+LINHAS_EQUIPE_EM_BRANCO = 8
+R, C, P = "Reservas!", "'Cobranças'!", "'Recepção'!"
 
 
 def planilha(mes: str, conteudo: dict | None = None, hoteis_rede: list[str] | None = None) -> bytes:
     """Excel do mês. Sem `conteudo`, sai em branco (para preencher à mão)."""
+    inicio, fim = periodo_do_mes(mes)
+    return planilha_periodo(inicio, fim, conteudo, hoteis_rede, f"{inicio:%m/%Y}")
+
+
+def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
+                     hoteis_rede: list[str] | None = None, nome: str | None = None) -> bytes:
+    """Relatório completo do período. As abas de conta são fórmulas sobre as
+    abas de dados (Reservas, Cobranças, Recepção): digitar ou corrigir ali
+    refaz tudo, gráficos inclusive. Sem `conteudo`, sai em branco."""
     from openpyxl import Workbook
-    from openpyxl.chart import BarChart, Reference
+    from openpyxl.chart import BarChart, PieChart, Reference
+    from openpyxl.chart.label import DataLabelList
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.datavalidation import DataValidation
 
-    inicio, fim = periodo_do_mes(mes)
-    reservas = (conteudo or {}).get("reservas", [])
-    titulo = f"Crédito — {inicio:%m/%Y}"
+    conteudo = conteudo or {}
+    reservas, cobrancas = conteudo.get("reservas", []), conteudo.get("cobrancas", [])
+    nome = nome or f"{inicio:%d/%m/%Y} a {fim:%d/%m/%Y}"
+    titulo = f"Crédito — {nome}"
+    dias = _dias(inicio, fim)
     negrito, cabecalho = Font(bold=True), PatternFill("solid", fgColor="DDE7F0")
+    manual = PatternFill("solid", fgColor="FFF4D6")
+    data_fmt, moeda, pct_fmt = "DD/MM/YYYY", '"R$" #,##0.00', "0.0%"
 
     def cabecalhos(ws, linha: int, nomes) -> None:
-        for col, nome in enumerate(nomes, 1):
-            c = ws.cell(linha, col, nome)
+        for col, texto in enumerate(nomes, 1):
+            c = ws.cell(linha, col, texto)
             c.font, c.fill = negrito, cabecalho
             c.alignment = Alignment(wrap_text=True, vertical="center")
+        ws.row_dimensions[linha].height = 32
+
+    def larguras(ws, valores) -> None:
+        for col, largura in enumerate(valores, 1):
+            ws.column_dimensions[get_column_letter(col)].width = largura
+
+    def titulo_aba(ws, texto: str, nota: str = "") -> None:
+        ws["A1"], ws["A1"].font = texto, Font(bold=True, size=13)
+        if nota:
+            ws["A2"] = nota
+            ws["A2"].alignment = Alignment(wrap_text=False)
+
+    def total(ws, linha: int, primeira: int, ultima: int, colunas) -> None:
+        ws.cell(linha, 1, "Total").font = negrito
+        for col in colunas:
+            letra = get_column_letter(col)
+            ws.cell(linha, col, f"=SUM({letra}{primeira}:{letra}{ultima})").font = negrito
+
+    def lista(ws, opcoes: str, faixa: str, titulo_erro: str) -> None:
+        dv = DataValidation(type="list", formula1=opcoes, allow_blank=True, showErrorMessage=True,
+                            errorTitle=titulo_erro, error="Escolha um valor da lista.")
+        ws.add_data_validation(dv)
+        dv.add(faixa)
 
     wb = Workbook()
     resumo = wb.active
     resumo.title = "Resumo"
-    diario = wb.create_sheet("Diário")
+    por_checkin = wb.create_sheet("Por check-in")
+    por_cobranca = wb.create_sheet("Por dia da cobrança")
+    equipe = wb.create_sheet("Equipe")
     por_hotel = wb.create_sheet("Por hotel")
-    aba = wb.create_sheet("Reservas")
+    aba_res = wb.create_sheet("Reservas")
+    aba_cob = wb.create_sheet("Cobranças")
+    aba_rec = wb.create_sheet("Recepção")
+    listas = wb.create_sheet("Listas")
+    listas.sheet_state = "hidden"
 
-    # ---- Reservas: uma linha por reserva; é daqui que as outras abas contam.
-    cabecalhos(aba, 1, ("Check-in", "Hotel", "Voucher", "Localizador", "Hóspede", "Empresa", "Valor",
-                        "Resultado", "Marcado por", "Marcado em", "Identificada em"))
+    hoteis = list(dict.fromkeys([*(hoteis_rede or []),
+                                 *sorted({r["hotel"] for r in reservas} | {c["hotel"] for c in cobrancas})]))
+    for i, hotel in enumerate(hoteis, 1):
+        listas.cell(i, 1, hotel)
+    faixa_hoteis = f"=Listas!$A$1:$A${max(len(hoteis), 1)}"
+
+    # ---- Reservas: as identificadas com check-in no período (base do "Por check-in").
+    cabecalhos(aba_res, 1, ("Check-in", "Hotel", "Voucher", "Localizador", "Hóspede", "Empresa", "Canal", "Valor",
+                            "Resultado", "Marcado por", "Marcado em", "Identificada em"))
     for i, r in enumerate(reservas, 2):
-        aba.cell(i, 1, date.fromisoformat(r["check_in"]))
-        for col, chave in enumerate(("hotel", "voucher", "localizador", "hospede", "empresa"), 2):
-            aba.cell(i, col, r.get(chave) or "")
-        aba.cell(i, 7, float(r["valor"]) if r.get("valor") is not None else None)
-        aba.cell(i, 8, r["resultado"])
-        aba.cell(i, 9, r.get("marcado_por") or "")
-        aba.cell(i, 10, datetime.fromisoformat(r["marcado_em"]) if r.get("marcado_em") else None)
-        aba.cell(i, 11, datetime.fromisoformat(r["identificada_em"]) if r.get("identificada_em") else None)
-    ultima = max(LINHAS_RESERVAS, len(reservas) + 200)
-    for linha in range(2, ultima + 1):
-        aba.cell(linha, 1).number_format = "DD/MM/YYYY"
-        aba.cell(linha, 7).number_format = '"R$" #,##0.00'
-        aba.cell(linha, 10).number_format = "DD/MM/YYYY HH:MM"
-        aba.cell(linha, 11).number_format = "DD/MM/YYYY HH:MM"
-    lista = DataValidation(type="list", formula1='"' + ",".join(RESULTADOS) + '"', allow_blank=True,
-                           showErrorMessage=True, errorTitle="Resultado",
-                           error="Escolha um resultado da lista.")
-    aba.add_data_validation(lista)
-    lista.add(f"H2:H{ultima}")
-    for col, largura in enumerate((12, 30, 12, 16, 30, 30, 12, 24, 16, 17, 17), 1):
-        aba.column_dimensions[get_column_letter(col)].width = largura
-    aba.freeze_panes = "A2"
+        aba_res.cell(i, 1, date.fromisoformat(r["check_in"]))
+        for col, chave in enumerate(("hotel", "voucher", "localizador", "hospede", "empresa", "canal"), 2):
+            aba_res.cell(i, col, r.get(chave) or "")
+        aba_res.cell(i, 8, float(r["valor"]) if r.get("valor") is not None else None)
+        aba_res.cell(i, 9, r["resultado"])
+        aba_res.cell(i, 10, r.get("marcado_por") or "")
+        aba_res.cell(i, 11, datetime.fromisoformat(r["marcado_em"]) if r.get("marcado_em") else None)
+        aba_res.cell(i, 12, datetime.fromisoformat(r["identificada_em"]) if r.get("identificada_em") else None)
+    ultima_res = max(LINHAS_RESERVAS, len(reservas) + 200)
+    for linha in range(2, ultima_res + 1):
+        aba_res.cell(linha, 1).number_format = data_fmt
+        aba_res.cell(linha, 8).number_format = moeda
+        aba_res.cell(linha, 11).number_format = "DD/MM/YYYY HH:MM"
+        aba_res.cell(linha, 12).number_format = "DD/MM/YYYY HH:MM"
+    lista(aba_res, '"' + ",".join(RESULTADOS) + '"', f"I2:I{ultima_res}", "Resultado")
+    lista(aba_res, faixa_hoteis, f"B2:B{ultima_res}", "Hotel")
+    larguras(aba_res, (12, 30, 12, 16, 30, 30, 18, 12, 24, 16, 17, 17))
+    aba_res.freeze_panes = "A2"
+    aba_res.auto_filter.ref = f"A1:L{max(len(reservas) + 1, 2)}"
+
+    # ---- Cobranças: cada "Já cobrei" e "Cartão inválido" feito no período, pelo dia em que foi feito.
+    cabecalhos(aba_cob, 1, ("Dia da cobrança", "Hora", "Tipo", "Membro da equipe", "Hotel", "Voucher", "Hóspede",
+                            "Check-in", "Valor da reserva", "Dias até o check-in", "Momento"))
+    for i, c in enumerate(cobrancas, 2):
+        aba_cob.cell(i, 1, date.fromisoformat(c["dia"]))
+        aba_cob.cell(i, 2, c.get("hora") or "")
+        aba_cob.cell(i, 3, c["tipo"])
+        for col, chave in enumerate(("usuario", "hotel", "voucher", "hospede"), 4):
+            aba_cob.cell(i, col, c.get(chave) or "")
+        aba_cob.cell(i, 8, date.fromisoformat(c["check_in"]) if c.get("check_in") else None)
+        aba_cob.cell(i, 9, float(c["valor"]) if c.get("valor") is not None else None)
+    ultima_cob = max(LINHAS_RESERVAS, len(cobrancas) + 200)
+    for linha in range(2, ultima_cob + 1):
+        aba_cob.cell(linha, 1).number_format = data_fmt
+        aba_cob.cell(linha, 8).number_format = data_fmt
+        aba_cob.cell(linha, 9).number_format = moeda
+        aba_cob.cell(linha, 10, f'=IF(OR($A{linha}="",$H{linha}=""),"",$H{linha}-$A{linha})').number_format = "0"
+        aba_cob.cell(linha, 11, f'=IF(OR($A{linha}="",$H{linha}=""),"",'
+                                f'IF($A{linha}<=$H{linha},"{ANTES}","{DEPOIS}"))')
+    lista(aba_cob, f'"{TIPO_COBRADA},{TIPO_INVALIDO}"', f"C2:C{ultima_cob}", "Tipo")
+    lista(aba_cob, faixa_hoteis, f"E2:E{ultima_cob}", "Hotel")
+    larguras(aba_cob, (14, 8, 16, 20, 30, 12, 30, 12, 15, 12, 19))
+    aba_cob.freeze_panes = "A2"
+    aba_cob.auto_filter.ref = f"A1:K{max(len(cobrancas) + 1, 2)}"
+
+    # ---- Recepção: à mão (quantas reservas a recepção cobrou, por dia).
+    aba_rec["A1"], aba_rec["A1"].font = "Cobranças feitas pela recepção (preencher à mão)", Font(bold=True, size=13)
+    aba_rec["A2"] = ("Uma linha por dia (e por hotel, se quiser separar). Só \"Reservas cobradas\" é obrigatório; "
+                     "o resto da planilha soma esta aba sozinho.")
+    cabecalhos(aba_rec, 4, ("Dia da cobrança", "Hotel", "Check-in (opcional)", "Reservas cobradas",
+                            "Valor cobrado (opcional)", "Observação"))
+    primeira_rec = 5
+    for i, dia in enumerate(dias):
+        aba_rec.cell(primeira_rec + i, 1, date.fromisoformat(dia))
+    ultima_rec = primeira_rec + len(dias) + 300
+    for linha in range(primeira_rec, ultima_rec + 1):
+        aba_rec.cell(linha, 1).number_format = data_fmt
+        aba_rec.cell(linha, 3).number_format = data_fmt
+        aba_rec.cell(linha, 5).number_format = moeda
+        for col in (2, 3, 4, 5, 6):
+            aba_rec.cell(linha, col).fill = manual
+    numero = DataValidation(type="whole", operator="greaterThanOrEqual", formula1="0", allow_blank=True,
+                            showErrorMessage=True, errorTitle="Reservas cobradas", error="Digite um número inteiro.")
+    aba_rec.add_data_validation(numero)
+    numero.add(f"D{primeira_rec}:D{ultima_rec}")
+    lista(aba_rec, faixa_hoteis, f"B{primeira_rec}:B{ultima_rec}", "Hotel")
+    larguras(aba_rec, (15, 30, 15, 14, 16, 40))
+    aba_rec.freeze_panes = f"A{primeira_rec}"
+    rec_total = f"SUM({P}$D${primeira_rec}:$D${ultima_rec})"
 
     def contas(ws, linha: int, criterio: str) -> None:
-        """B..I da linha: contam a aba Reservas pelo critério (data ou hotel)."""
+        """B..I da linha: contam a aba Reservas pelo critério (check-in ou hotel)."""
         def conta(resultado_txt: str | None = None) -> str:
-            extra = f',Reservas!$H:$H,"{resultado_txt}"' if resultado_txt else ',Reservas!$H:$H,"<>"'
+            extra = f',{R}$I:$I,"{resultado_txt}"' if resultado_txt else f',{R}$I:$I,"<>"'
             return f"COUNTIFS({criterio}{extra})"
-        # Linha sem dia/hotel na coluna A (preenchimento à mão) conta zero.
-        def se_tem(formula: str) -> str:
+
+        def se_tem(formula: str) -> str:   # linha sem dia/hotel (preenchimento à mão) conta zero
             return f'=IF($A{linha}="",0,{formula})'
         ws.cell(linha, 2, se_tem(f"{conta()}-{conta(SAIU)}"))
-        for col, nome in enumerate((COBRADA, PAGA, TARDE, INVALIDO), 3):
-            ws.cell(linha, col, se_tem(conta(nome)))
+        for col, nome_r in enumerate((COBRADA, PAGA, TARDE, INVALIDO), 3):
+            ws.cell(linha, col, se_tem(conta(nome_r)))
         ws.cell(linha, 7, f"=MAX(0,B{linha}-C{linha}-D{linha}-E{linha}-F{linha})")
         ws.cell(linha, 8, f"=C{linha}+D{linha}")
-        ws.cell(linha, 9, f'=IF(B{linha}>0,H{linha}/B{linha},"")').number_format = "0.0%"
+        ws.cell(linha, 9, f'=IF(B{linha}>0,H{linha}/B{linha},"")').number_format = pct_fmt
 
-    # ---- Diário: um dia por linha (o mês inteiro, mesmo sem reservas).
-    diario["A1"], diario["A1"].font = f"{titulo}: por dia de check-in", Font(bold=True, size=13)
-    diario["A2"] = ("Conta a aba Reservas. Para preencher à mão sem a lista de reservas, digite os números "
-                    "por cima das colunas B a F; \"Não cobradas\" e o percentual se refazem.")
-    cabecalhos(diario, 4, ("Dia", *COLUNAS_CONTA))
-    primeira_dia = 5
-    for i in range(fim.day):
-        linha = primeira_dia + i
-        diario.cell(linha, 1, date(inicio.year, inicio.month, i + 1)).number_format = "DD/MM/YYYY"
-        contas(diario, linha, f"Reservas!$A:$A,$A{linha}")
-    ultima_dia = primeira_dia + fim.day - 1
-    total_dia = ultima_dia + 1
-    diario.cell(total_dia, 1, "Total").font = negrito
-    for col in range(2, 9):
-        letra = get_column_letter(col)
-        diario.cell(total_dia, col, f"=SUM({letra}{primeira_dia}:{letra}{ultima_dia})").font = negrito
-    diario.cell(total_dia, 9, f'=IF(B{total_dia}>0,H{total_dia}/B{total_dia},"")').number_format = "0.0%"
-    for col, largura in enumerate((12, 13, 11, 13, 13, 13, 13, 16, 13), 1):
-        diario.column_dimensions[get_column_letter(col)].width = largura
-    diario.freeze_panes = "B5"
-    grafico = BarChart()
-    grafico.type, grafico.grouping, grafico.overlap = "col", "stacked", 100
-    grafico.title = "Reservas identificadas por dia de check-in"
-    grafico.y_axis.title, grafico.x_axis.title = "Reservas", "Dia"
-    for col in (3, 4, 5, 6, 7):
-        grafico.add_data(Reference(diario, min_col=col, min_row=4, max_row=ultima_dia), titles_from_data=True)
-    grafico.set_categories(Reference(diario, min_col=1, min_row=primeira_dia, max_row=ultima_dia))
-    grafico.width, grafico.height = 26, 10
-    diario.add_chart(grafico, "K4")
+    def _rotulos(percentual: bool = False):
+        """RÃ³tulo sÃ³ com o nÃºmero (ou sÃ³ o %); zero nÃ£o aparece."""
+        r = DataLabelList()
+        r.showVal, r.showPercent = not percentual, percentual
+        r.showSerName = r.showCatName = r.showLegendKey = r.showLeaderLines = False
+        r.numFmt = "0%;-0%;;@" if percentual else "0;-0;;@"
+        return r
 
-    # ---- Por hotel: os hotéis da rede (e qualquer outro com reserva no mês).
-    hoteis = list(dict.fromkeys([*(hoteis_rede or []), *sorted({r["hotel"] for r in reservas})]))
-    por_hotel["A1"], por_hotel["A1"].font = f"{titulo}: por hotel", Font(bold=True, size=13)
-    cabecalhos(por_hotel, 3, ("Hotel", *COLUNAS_CONTA))
-    for i, hotel in enumerate(hoteis or [""] * 25):
-        linha = 4 + i
-        por_hotel.cell(linha, 1, hotel)
-        contas(por_hotel, linha, f"Reservas!$B:$B,$A{linha}")
-    total_hotel = 4 + max(len(hoteis), 25 if not hoteis else 0)
-    por_hotel.cell(total_hotel, 1, "Total").font = negrito
-    for col in range(2, 9):
-        letra = get_column_letter(col)
-        por_hotel.cell(total_hotel, col, f"=SUM({letra}4:{letra}{total_hotel - 1})").font = negrito
-    por_hotel.cell(total_hotel, 9, f'=IF(B{total_hotel}>0,H{total_hotel}/B{total_hotel},"")').number_format = "0.0%"
-    por_hotel.column_dimensions["A"].width = 34
-    for col in range(2, 10):
-        por_hotel.column_dimensions[get_column_letter(col)].width = 14
-    por_hotel.freeze_panes = "B4"
+    def _arrumar(g):
+        """Barras de uma cor sÃ³ por sÃ©rie e eixos com os nomes/dias visÃ­veis
+        (no openpyxl 3.1 os eixos saem ocultos)."""
+        g.varyColors = False
+        g.x_axis.delete = g.y_axis.delete = False
+        if g.title is not None:
+            g.title.overlay = False       # sem isto, título e legenda se sobrepõem
+        return g
 
-    # ---- Resumo: o fluxo do mês, tirado dos totais do Diário.
+    def grafico_barras(ws, titulo_g: str, colunas, linha_cab: int, primeira: int, ultima: int, onde: str,
+                       empilhado: bool = True, largura: float = 26) -> None:
+        g = BarChart()
+        g.type = "col"
+        if empilhado:
+            g.grouping, g.overlap = "stacked", 100
+        g.title = titulo_g
+        g.legend.position, g.legend.overlay = "t", False
+        for col in colunas:
+            g.add_data(Reference(ws, min_col=col, min_row=linha_cab, max_row=ultima), titles_from_data=True)
+        g.set_categories(Reference(ws, min_col=1, min_row=primeira, max_row=ultima))
+        g.width, g.height = largura, 10
+        ws.add_chart(_arrumar(g), onde)
+
+    # ---- Por check-in: um dia por linha.
+    titulo_aba(por_checkin, f"{titulo}: pelo dia do check-in",
+               "Das reservas identificadas com check-in em cada dia, o que aconteceu com elas (conta a aba Reservas).")
+    cabecalhos(por_checkin, 4, ("Check-in", *COLUNAS_CONTA))
+    p1 = 5
+    for i, dia in enumerate(dias):
+        por_checkin.cell(p1 + i, 1, date.fromisoformat(dia)).number_format = data_fmt
+        contas(por_checkin, p1 + i, f"{R}$A:$A,$A{p1 + i}")
+    p_ult = p1 + len(dias) - 1
+    p_tot = p_ult + 1
+    total(por_checkin, p_tot, p1, p_ult, range(2, 9))
+    por_checkin.cell(p_tot, 9, f'=IF(B{p_tot}>0,H{p_tot}/B{p_tot},"")').number_format = pct_fmt
+    larguras(por_checkin, (12, 13, 13, 13, 13, 13, 13, 16, 13))
+    por_checkin.freeze_panes = "B5"
+    grafico_barras(por_checkin, "Reservas identificadas, pelo dia do check-in", (3, 4, 5, 6, 7), 4, p1, p_ult, "K4")
+
+    # ---- Por dia da cobrança: o que a equipe e a recepção cobraram em cada dia.
+    titulo_aba(por_cobranca, f"{titulo}: pelo dia em que a cobrança foi feita",
+               "Cobrou no dia 15 uma reserva do dia 31: conta no dia 15. Conta as abas Cobranças e Recepção.")
+    cabecalhos(por_cobranca, 4, ("Dia da cobrança", "Cobradas pela equipe", "Equipe: antes do check-in",
+                                 "Equipe: depois do check-in", "Cartão inválido marcado", "Cobradas pela recepção",
+                                 "Total cobradas (equipe + recepção)", "Valor das reservas cobradas pela equipe"))
+    c1 = 5
+    for i, dia in enumerate(dias):
+        l = c1 + i
+        por_cobranca.cell(l, 1, date.fromisoformat(dia)).number_format = data_fmt
+        se = f'=IF($A{l}="",0,'
+        base = f'{C}$A:$A,$A{l},{C}$C:$C,"{TIPO_COBRADA}"'
+        por_cobranca.cell(l, 2, f"{se}COUNTIFS({base}))")
+        por_cobranca.cell(l, 3, f'{se}COUNTIFS({base},{C}$K:$K,"{ANTES}"))')
+        por_cobranca.cell(l, 4, f"=B{l}-C{l}")
+        por_cobranca.cell(l, 5, f'{se}COUNTIFS({C}$A:$A,$A{l},{C}$C:$C,"{TIPO_INVALIDO}"))')
+        por_cobranca.cell(l, 6, f"{se}SUMIFS({P}$D:$D,{P}$A:$A,$A{l}))")
+        por_cobranca.cell(l, 7, f"=B{l}+F{l}")
+        por_cobranca.cell(l, 8, f"{se}SUMIFS({C}$I:$I,{base}))").number_format = moeda
+    c_ult = c1 + len(dias) - 1
+    c_tot = c_ult + 1
+    total(por_cobranca, c_tot, c1, c_ult, range(2, 9))
+    por_cobranca.cell(c_tot, 8).number_format = moeda
+    larguras(por_cobranca, (14, 13, 13, 13, 13, 13, 16, 18))
+    por_cobranca.freeze_panes = "B5"
+    grafico_barras(por_cobranca, "Reservas cobradas, pelo dia da cobrança", (3, 4, 6), 4, c1, c_ult, "J4")
+
+    # ---- Equipe: quantas cada membro cobrou (e a recepção, da aba manual).
+    titulo_aba(equipe, f"{titulo}: por membro da equipe",
+               "Cobranças feitas no período (aba Cobranças). Para incluir alguém à mão, digite o nome numa linha vazia.")
+    cabecalhos(equipe, 4, ("Membro da equipe", "Cobradas", "Antes do check-in", "Depois do check-in",
+                           "Cartão inválido", "Valor das reservas cobradas", "% das cobranças"))
+    membros = [e["usuario"] for e in conteudo.get("equipe", [])]
+    e1 = 5
+    linhas_equipe = len(membros) + LINHAS_EQUIPE_EM_BRANCO
+    e_rec = e1 + linhas_equipe            # linha da recepção
+    e_tot = e_rec + 1
+    for i in range(linhas_equipe):
+        l = e1 + i
+        if i < len(membros):
+            equipe.cell(l, 1, membros[i])
+        se = f'=IF($A{l}="",0,'
+        base = f'{C}$D:$D,$A{l},{C}$C:$C,"{TIPO_COBRADA}"'
+        equipe.cell(l, 2, f"{se}COUNTIFS({base}))")
+        equipe.cell(l, 3, f'{se}COUNTIFS({base},{C}$K:$K,"{ANTES}"))')
+        equipe.cell(l, 4, f"=B{l}-C{l}")
+        equipe.cell(l, 5, f'{se}COUNTIFS({C}$D:$D,$A{l},{C}$C:$C,"{TIPO_INVALIDO}"))')
+        equipe.cell(l, 6, f"{se}SUMIFS({C}$I:$I,{base}))").number_format = moeda
+        equipe.cell(l, 7, f'=IF($B${e_tot}>0,B{l}/$B${e_tot},"")').number_format = pct_fmt
+    equipe.cell(e_rec, 1, "Recepção (aba Recepção)")
+    equipe.cell(e_rec, 2, f"={rec_total}")
+    equipe.cell(e_rec, 6, f"=SUM({P}$E${primeira_rec}:$E${ultima_rec})").number_format = moeda
+    equipe.cell(e_rec, 7, f'=IF($B${e_tot}>0,B{e_rec}/$B${e_tot},"")').number_format = pct_fmt
+    total(equipe, e_tot, e1, e_rec, range(2, 7))
+    equipe.cell(e_tot, 6).number_format = moeda
+    larguras(equipe, (28, 12, 14, 14, 13, 18, 14))
+    g = BarChart()
+    g.type, g.title = "bar", "Reservas cobradas por membro da equipe"
+    g.add_data(Reference(equipe, min_col=2, min_row=4, max_row=e_rec), titles_from_data=True)
+    g.set_categories(Reference(equipe, min_col=1, min_row=e1, max_row=e_rec))
+    g.legend = None
+    g.dataLabels = _rotulos()
+    g.width, g.height = 18, max(8, 0.7 * (linhas_equipe + 1))
+    equipe.add_chart(_arrumar(g), "I4")
+
+    # ---- Por hotel.
+    titulo_aba(por_hotel, f"{titulo}: por hotel",
+               "B a I: reservas com check-in no período. J e K: cobranças feitas no período.")
+    cabecalhos(por_hotel, 4, ("Hotel", *COLUNAS_CONTA, "Cobradas pela equipe no período",
+                              "Cobradas pela recepção no período"))
+    h1 = 5
+    linhas_hotel = hoteis or [""] * 25
+    for i, hotel in enumerate(linhas_hotel):
+        l = h1 + i
+        por_hotel.cell(l, 1, hotel or None)
+        contas(por_hotel, l, f"{R}$B:$B,$A{l}")
+        por_hotel.cell(l, 10, f'=IF($A{l}="",0,COUNTIFS({C}$E:$E,$A{l},{C}$C:$C,"{TIPO_COBRADA}"))')
+        por_hotel.cell(l, 11, f'=IF($A{l}="",0,SUMIFS({P}$D:$D,{P}$B:$B,$A{l}))')
+    h_ult = h1 + len(linhas_hotel) - 1
+    h_tot = h_ult + 1
+    total(por_hotel, h_tot, h1, h_ult, (*range(2, 9), 10, 11))
+    por_hotel.cell(h_tot, 9, f'=IF(B{h_tot}>0,H{h_tot}/B{h_tot},"")').number_format = pct_fmt
+    larguras(por_hotel, (34, 13, 13, 13, 13, 13, 13, 16, 13, 16, 16))
+    por_hotel.freeze_panes = "B5"
+    grafico_barras(por_hotel, "Identificadas × cobradas ou pagas antes do check-in, por hotel", (2, 8), 4, h1, h_ult,
+                   "M4", empilhado=False, largura=30)
+
+    # ---- Resumo.
     resumo["A1"], resumo["A1"].font = f"Relatório do {titulo}", Font(bold=True, size=14)
-    resumo["A2"] = f"Reservas com check-in de {inicio:%d/%m/%Y} a {fim:%d/%m/%Y}."
-    resumo["A3"] = (f"Gerado em {datetime.now():%d/%m/%Y %H:%M}." if conteudo is not None
+    resumo["A2"] = f"Período: {inicio:%d/%m/%Y} a {fim:%d/%m/%Y}."
+    resumo["A3"] = (f"Gerado em {datetime.now():%d/%m/%Y %H:%M}." if conteudo
                     else "Planilha em branco para preencher à mão.")
-    cabecalhos(resumo, 5, ("Fluxo", "Reservas", "% das identificadas"))
-    d = "'Diário'!"
-    fluxo = (("Identificadas pelo Crédito (sem crédito ou parcial)", "B"),
-             ("Cobradas pela equipe antes do check-in", "C"),
-             ("Pagas no HITS antes do check-in", "D"),
-             ("Cobradas ou pagas antes do check-in", "H"),
-             ("Cobradas depois do check-in", "E"),
-             ("Cartão inválido", "F"),
-             ("Não cobradas", "G"))
-    for i, (rotulo, letra) in enumerate(fluxo, 6):
+    pc = "'Por check-in'!"
+    pd = "'Por dia da cobrança'!"
+    cabecalhos(resumo, 5, ("Reservas com check-in no período", "Reservas", "% das identificadas"))
+    bloco1 = (("Entraram para cobrar (identificadas sem crédito ou parcial)", f"={pc}B{p_tot}"),
+              ("Cobradas pela equipe antes do check-in", f"={pc}C{p_tot}"),
+              ("Pagas no HITS antes do check-in", f"={pc}D{p_tot}"),
+              ("Cobradas depois do check-in", f"={pc}E{p_tot}"),
+              ("Cartão inválido", f"={pc}F{p_tot}"),
+              ("Não cobradas", f"={pc}G{p_tot}"),
+              ("Cobradas ou pagas antes do check-in", f"={pc}H{p_tot}"))
+    for i, (rotulo, formula) in enumerate(bloco1, 6):
         resumo.cell(i, 1, rotulo)
-        resumo.cell(i, 2, f"={d}{letra}{total_dia}")
-        if letra != "B":
-            resumo.cell(i, 3, f'=IF($B$6>0,B{i}/$B$6,"")').number_format = "0.0%"
-    for celula in ("A9", "B9", "C9"):
-        resumo[celula].font = negrito
-    linha_saiu = 6 + len(fluxo) + 1
-    resumo.cell(linha_saiu, 1, "Saíram da lista antes do check-in (canceladas, faturadas…), fora da conta")
-    resumo.cell(linha_saiu, 2, f'=COUNTIFS(Reservas!$H:$H,"{SAIU}")')
+        resumo.cell(i, 2, formula)
+        if i > 6:
+            resumo.cell(i, 3, f'=IF($B$6>0,B{i}/$B$6,"")').number_format = pct_fmt
+    for col in (1, 2, 3):
+        resumo.cell(6, col).font = negrito
+        resumo.cell(12, col).font = negrito
+    resumo.cell(13, 1, "Saíram da lista antes do check-in (canceladas, faturadas…), fora da conta")
+    resumo.cell(13, 2, f'=COUNTIFS({R}$I:$I,"{SAIU}")')
+
+    cabecalhos(resumo, 15, ("Cobranças feitas no período (pelo dia da cobrança)", "Reservas", "% do total cobrado"))
+    bloco2 = (("Cobradas pela equipe", f"={pd}B{c_tot}"),
+              ("   antes do check-in", f"={pd}C{c_tot}"),
+              ("   depois do check-in", f"={pd}D{c_tot}"),
+              ("Cobradas pela recepção (aba Recepção)", f"={pd}F{c_tot}"),
+              ("Total cobradas (equipe + recepção)", f"={pd}G{c_tot}"),
+              ("Cartões inválidos marcados", f"={pd}E{c_tot}"),
+              ("Valor das reservas cobradas pela equipe", f"={pd}H{c_tot}"))
+    for i, (rotulo, formula) in enumerate(bloco2, 16):
+        resumo.cell(i, 1, rotulo)
+        resumo.cell(i, 2, formula)
+        if i in (16, 19):
+            resumo.cell(i, 3, f'=IF($B$20>0,B{i}/$B$20,"")').number_format = pct_fmt
+    resumo.cell(22, 2).number_format = moeda
+    for col in (1, 2, 3):
+        resumo.cell(20, col).font = negrito
     notas = (
-        "Como ler: \"Identificadas\" são as reservas confirmadas que o Crédito achou sem crédito ou com crédito "
-        "parcial; não entram grupo, faturadas, Central de Reservas, recepção, balcão e walk-in.",
-        "\"Cobrada\" = alguém marcou \"Já cobrei\" até o dia do check-in. \"Paga no HITS\" = uma coleta viu o "
-        "crédito total lançado até o dia do check-in (só aparece se alguém coletou nesse intervalo).",
-        "Preencher à mão: digite as reservas na aba Reservas (Resultado pela lista) ou os números no Diário; "
-        "o Resumo e o Por hotel se refazem sozinhos.",
+        "Duas formas de contar: \"Reservas com check-in no período\" acompanha cada reserva identificada até o "
+        "check-in; \"Cobranças feitas no período\" conta pelo dia em que a cobrança foi marcada (no dia 15 cobrei "
+        "reservas do dia 31: contam como cobradas no dia 15).",
+        "Identificadas: reservas confirmadas que o Crédito achou sem crédito ou com crédito parcial, dos canais do "
+        "Crédito. \"Pagas no HITS\": uma coleta viu o crédito total lançado até o check-in.",
+        "Preencher à mão: aba Recepção (fundo amarelo) para as cobranças da recepção; nas abas Reservas e Cobranças "
+        "dá para acrescentar ou corrigir linhas (Resultado e Tipo pela lista). Todo o resto, gráficos inclusive, "
+        "se refaz sozinho.",
     )
-    for i, nota in enumerate(notas, linha_saiu + 2):
+    for i, nota in enumerate(notas, 24):
         resumo.cell(i, 1, nota).alignment = Alignment(wrap_text=True, vertical="top")
         resumo.merge_cells(start_row=i, start_column=1, end_row=i, end_column=3)
-        resumo.row_dimensions[i].height = 45
-    resumo.column_dimensions["A"].width = 62
-    resumo.column_dimensions["B"].width = 12
-    resumo.column_dimensions["C"].width = 20
+        resumo.row_dimensions[i].height = 48
+    larguras(resumo, (58, 12, 20))
+    pizza = PieChart()
+    pizza.title = "O que aconteceu com as identificadas"
+    pizza.add_data(Reference(resumo, min_col=2, min_row=7, max_row=11))
+    pizza.set_categories(Reference(resumo, min_col=1, min_row=7, max_row=11))
+    pizza.dataLabels = _rotulos(percentual=True)
+    pizza.width, pizza.height = 16, 9
+    resumo.add_chart(pizza, "E5")
+    barras = BarChart()
+    barras.type, barras.title = "bar", "Cobranças feitas no período"
+    barras.add_data(Reference(resumo, min_col=2, min_row=16, max_row=21))
+    barras.set_categories(Reference(resumo, min_col=1, min_row=16, max_row=21))
+    barras.legend = None
+    barras.dataLabels = _rotulos()
+    barras.width, barras.height = 16, 8
+    resumo.add_chart(_arrumar(barras), "E24")
 
     saida = BytesIO()
     wb.save(saida)
+    return _formato_dos_rotulos(saida.getvalue())
+
+
+def _formato_dos_rotulos(xlsx: bytes) -> bytes:
+    """O openpyxl grava o formato dos rótulos dos gráficos sem sourceLinked,
+    e o Excel então ignora o formato (os zeros apareciam). Acrescenta."""
+    import zipfile
+
+    entrada, saida = zipfile.ZipFile(BytesIO(xlsx)), BytesIO()
+    with zipfile.ZipFile(saida, "w", zipfile.ZIP_DEFLATED) as novo:
+        for item in entrada.infolist():
+            dados_item = entrada.read(item.filename)
+            if item.filename.startswith("xl/charts/chart"):
+                dados_item = re.sub(rb'(<numFmt formatCode="[^"]*")\s*/>', rb'\1 sourceLinked="0"/>', dados_item)
+            novo.writestr(item, dados_item)
     return saida.getvalue()
+
+
+def nome_extrato(inicio: date, fim: date) -> str:
+    return f"credito-{inicio.isoformat()}-a-{fim.isoformat()}.xlsx"
 
 
 # ----------------------------------------------------------- guardar e entregar

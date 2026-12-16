@@ -553,19 +553,53 @@ class PedidoRelatorioCredito(BaseModel):
     mes: str   # AAAA-MM (check-in)
 
 
-@app.get("/api/credito/relatorio")
-def relatorio_credito(mes: str | None = None, user=Depends(require_credito)):
-    """Prévia do mês (totais, por dia e por hotel) e os relatórios já guardados."""
+def _periodo_relatorio(mes: str | None, de: str | None, ate: str | None):
+    """(início, fim, mês ou None): de/até, senão o mês (padrão: o anterior)."""
     from datetime import date
 
-    mes = mes or credito_relatorio.mes_anterior(date.today())
+    if de or ate:
+        inicio, fim = credito_relatorio.periodo(de or ate, ate or de)
+    else:
+        inicio, fim = credito_relatorio.periodo_do_mes(mes or credito_relatorio.mes_anterior(date.today()))
+    mes_inteiro = None
+    if inicio.day == 1 and (inicio.year, inicio.month) == (fim.year, fim.month):
+        candidato = f"{inicio:%Y-%m}"
+        if credito_relatorio.periodo_do_mes(candidato)[1] == fim:
+            mes_inteiro = candidato
+    return inicio, fim, mes_inteiro
+
+
+@app.get("/api/credito/relatorio")
+def relatorio_credito(mes: str | None = None, de: str | None = None, ate: str | None = None,
+                      user=Depends(require_credito)):
+    """Prévia do período (por check-in, por dia da cobrança, equipe) e os relatórios guardados."""
     try:
-        conteudo = credito_relatorio.dados(mes)
+        inicio, fim, mes_inteiro = _periodo_relatorio(mes, de, ate)
+        conteudo = credito_relatorio.dados_periodo(inicio, fim)
     except ValueError as erro:
         raise _erro_credito(erro) from erro
     conteudo.pop("reservas")
-    return {**conteudo, "guardado": credito_relatorio.guardado(mes),
+    conteudo.pop("cobrancas")
+    return {**conteudo, "mes": mes_inteiro,
+            "guardado": credito_relatorio.guardado(mes_inteiro) if mes_inteiro else None,
             "guardados": credito_relatorio.guardados(), "dia_entrega": credito_relatorio.DIA_ENTREGA}
+
+
+@app.get("/api/credito/relatorio/extrair")
+def extrair_relatorio_credito(de: str, ate: str, modelo: bool = False, user=Depends(require_credito)):
+    """Relatório completo do período, com os números de agora (modelo=1: em branco)."""
+    try:
+        inicio, fim = credito_relatorio.periodo(de, ate)
+        conteudo = None if modelo else credito_relatorio.dados_periodo(inicio, fim)
+        arquivo = credito_relatorio.planilha_periodo(inicio, fim, conteudo, credito.hoteis_da_rede())
+    except ValueError as erro:
+        raise _erro_credito(erro) from erro
+    nome = credito_relatorio.nome_extrato(inicio, fim)
+    if modelo:
+        nome = nome.replace(".xlsx", "-em-branco.xlsx")
+    registrar_log("credito", f"Relatório do Crédito extraído: {inicio:%d/%m/%Y} a {fim:%d/%m/%Y}"
+                             f"{' (em branco)' if modelo else ''}.", usuario=user["display_name"])
+    return Response(arquivo, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{nome}"'})
 
 
 @app.post("/api/credito/relatorio/gerar")

@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from integrations.hits.erros import ErroTemporario
+from integrations.hits.erros import ErroSistema, ErroTemporario
 
 from .regras import A_COBRAR, canal_considerado, canal_fora, entra_no_credito, faturada, item_da_lista, precisa_ler_detalhe
 
@@ -79,6 +79,14 @@ def _coletar_hotel(api, hotel: str, inicio: str, fim: str, conhecidos: dict,
                 continue
             reserva["valor_pago"] = float(detalhe.get("valor_pago") or 0) if reserva["situacao"] == "parcial" else 0.0
         reservas.append(reserva)
+    # Trava (2026-12-15: o HITS passou a responder em inglês e a coleta zerou
+    # tudo, marcando as reservas como "saíram da lista"): se a maioria das
+    # confirmadas vier com a situação do crédito que não reconheço, a resposta
+    # mudou de formato. O hotel fica como falha e os dados dele não são trocados.
+    desconhecidas = fora.get("credito_desconhecido", 0)
+    if desconhecidas >= 3 and desconhecidas > len(reservas) + fora.get("faturada", 0):
+        raise ErroSistema(f"o HITS respondeu num formato que não reconheço ({desconhecidas} reserva(s) "
+                          "com a situação do crédito ilegível); nada deste hotel foi alterado.")
     return reservas, fora
 
 

@@ -58,6 +58,23 @@ def test_situacao_do_credito_pelo_texto_do_hits():
     assert regras.situacao_credito("Parcial") == "parcial"
     assert regras.situacao_credito("Total") == "paga"
     assert regras.situacao_credito("???") is None
+    # Em inglês (HITS sem o idioma pedido, 2026-12-15).
+    assert regras.situacao_credito("None") == "sem_credito"
+    assert regras.situacao_credito("Partially") == "parcial"
+    assert regras.situacao_credito("Full") == "paga"
+    assert regras.e_grupo({"IsGroup": "YES"}) and not regras.e_grupo({"IsGroup": "NO"})
+    assert regras.confirmada({"StatusDesc": "Confirmed"})
+
+
+def test_resposta_irreconhecivel_nao_zera_o_hotel():
+    from automacao_credito.coletar import coletar
+
+    estranhos = [_item(str(v), "2026-12-15", credito_desc="???") for v in range(1, 6)]
+    bons = [_item("10", "2026-12-15")]
+    api = ApiFalsa({"Hotel A": estranhos, "Hotel B": bons + estranhos[:1]})
+    resultado = coletar(api, ["Hotel A", "Hotel B"], "2026-12-15", "2026-12-18", tentativas=1)
+    assert "Hotel A" in resultado.hoteis_falha and "formato que não reconheço" in resultado.hoteis_falha["Hotel A"]
+    assert resultado.hoteis_ok == ["Hotel B"]        # 1 ilegível no meio de reservas boas: segue normal
 
 
 def test_grupo_confirmada_e_faturada():
@@ -458,18 +475,74 @@ def test_planilha_tem_formulas_para_preencher_a_mao(ambiente):
                               "hospede": "Fulano", "empresa": "Agência", "valor": 500.0, "resultado": rel.COBRADA,
                               "marcado_por": "Ana", "marcado_em": "2026-12-04T10:00:00",
                               "identificada_em": "2026-12-01T06:00:00"}]}
+    conteudo["cobrancas"] = [{"dia": "2026-12-04", "hora": "10:00", "tipo": rel.TIPO_COBRADA, "usuario": "Ana",
+                              "hotel": "Hotel A", "voucher": "100", "hospede": "Fulano", "check_in": "2026-12-05",
+                              "valor": 500.0, "momento": rel.ANTES}]
+    conteudo["equipe"] = [{"usuario": "Ana"}]
     wb = load_workbook(BytesIO(rel.planilha("2026-12", conteudo, ["Hotel A", "Hotel B"])))
-    assert wb.sheetnames == ["Resumo", "Diário", "Por hotel", "Reservas"]
-    assert wb["Reservas"]["H2"].value == rel.COBRADA and wb["Reservas"]["A2"].value.date() == date(2026, 12, 5)
-    assert any("H2:H" in str(v.sqref) for v in wb["Reservas"].data_validations.dataValidation)
-    diario = wb["Diário"]
-    assert diario["A5"].value.date() == date(2026, 12, 1) and diario["A35"].value.date() == date(2026, 12, 31)
-    assert diario["C5"].value.startswith("=IF($A5") and "COUNTIFS(Reservas!$A:$A" in diario["C5"].value
-    assert diario["A36"].value == "Total" and diario["B36"].value == "=SUM(B5:B35)"
-    assert [wb["Por hotel"].cell(i, 1).value for i in (4, 5)] == ["Hotel A", "Hotel B"]
-    assert wb["Resumo"]["B6"].value == "='Diário'!B36"
+    assert wb.sheetnames == ["Resumo", "Por check-in", "Por dia da cobrança", "Equipe", "Por hotel", "Reservas",
+                             "Cobranças", "Recepção", "Listas"]
+    assert wb["Listas"].sheet_state == "hidden"
+    assert wb["Reservas"]["I2"].value == rel.COBRADA and wb["Reservas"]["A2"].value.date() == date(2026, 12, 5)
+    assert any("I2:I" in str(v.sqref) for v in wb["Reservas"].data_validations.dataValidation)
+    pc = wb["Por check-in"]
+    assert pc["A5"].value.date() == date(2026, 12, 1) and pc["A35"].value.date() == date(2026, 12, 31)
+    assert pc["C5"].value.startswith("=IF($A5") and "COUNTIFS(Reservas!$A:$A" in pc["C5"].value
+    assert pc["A36"].value == "Total" and pc["B36"].value == "=SUM(B5:B35)"
+    cob = wb["Cobranças"]
+    assert cob["A2"].value.date() == date(2026, 12, 4) and cob["D2"].value == "Ana"
+    assert cob["K2"].value.startswith('=IF(OR($A2="",$H2=""),"",IF($A2<=$H2')       # antes/depois do check-in
+    pd_ = wb["Por dia da cobrança"]
+    assert "'Cobranças'!$A:$A,$A5" in pd_["B5"].value and "SUMIFS('Recepção'!$D:$D,'Recepção'!$A:$A,$A5)" in pd_["F5"].value
+    assert pd_["G5"].value == "=B5+F5"
+    eq = wb["Equipe"]
+    assert eq["A5"].value == "Ana" and "'Cobranças'!$D:$D,$A5" in eq["B5"].value
+    rec_linha = 5 + 1 + rel.LINHAS_EQUIPE_EM_BRANCO
+    assert eq.cell(rec_linha, 1).value.startswith("Recepção") and "SUM('Recepção'!$D$5:" in eq.cell(rec_linha, 2).value
+    assert wb["Recepção"]["A5"].value.date() == date(2026, 12, 1)                     # um dia por linha
+    assert [wb["Por hotel"].cell(i, 1).value for i in (5, 6)] == ["Hotel A", "Hotel B"]
+    assert wb["Resumo"]["B6"].value == "='Por check-in'!B36"
+    assert wb["Resumo"]["B16"].value == "='Por dia da cobrança'!B36"
+    assert len(wb["Resumo"]._charts) == 2 and all(len(wb[a]._charts) == 1 for a in
+                                                  ("Por check-in", "Por dia da cobrança", "Equipe", "Por hotel"))
     em_branco = load_workbook(BytesIO(rel.planilha("2026-02", None, ["Hotel A"])))
-    assert em_branco["Reservas"].max_row >= 2 and em_branco["Diário"]["A33"].value == "Total"   # 28 dias: linhas 5 a 32
+    assert em_branco["Por check-in"]["A33"].value == "Total"   # 28 dias: linhas 5 a 32
+    assert em_branco["Cobranças"]["A2"].value is None and em_branco["Equipe"]["A5"].value is None
+
+
+def test_extrator_conta_pelo_dia_da_cobranca_e_por_membro(cliente, ambiente, monkeypatch):
+    # 2026-12-15: "no dia 15 cobrei reservas do dia 31 — entram como cobradas dia 15".
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from web import credito_relatorio as rel
+
+    api, _, _ = ambiente
+    monkeypatch.delenv("CREDITO_ANOTAR_HITS")
+    perto, longe = HOJE.isoformat(), (HOJE + timedelta(days=16)).isoformat()
+    api.por_hotel["Hotel A"] = [_item("200", perto), _item("201", longe), _item("202", longe)]
+    credito._coletar("Arthur", ["Hotel A"], perto, longe)
+    credito.marcar("Ana", "Hotel A", "200", "cobrado")
+    credito.marcar("Ana", "Hotel A", "201", "cobrado")
+    credito.marcar("Bia", "Hotel A", "202", "cartao_invalido")
+    d = rel.dados_periodo(HOJE, HOJE)                       # só o dia de hoje
+    assert d["totais"]["identificadas"] == 1                # check-in hoje: só a 200
+    assert d["totais_cobranca"]["cobradas"] == 2 and d["totais_cobranca"]["antes"] == 2   # a 201 conta hoje
+    assert d["totais_cobranca"]["invalidas"] == 1
+    assert [(e["usuario"], e["cobradas"], e["invalidas"]) for e in d["equipe"]] == [("Ana", 2, 0), ("Bia", 0, 1)]
+    assert d["por_cobranca"][0]["cobradas"] == 2
+    resposta = cliente.get("/api/credito/relatorio/extrair", params={"de": perto, "ate": perto})
+    assert resposta.status_code == 200 and f"credito-{perto}-a-{perto}.xlsx" in resposta.headers["content-disposition"]
+    wb = load_workbook(BytesIO(resposta.content))
+    assert sorted(wb["Cobranças"].cell(i, 6).value for i in (2, 3, 4)) == ["200", "201", "202"]
+    assert wb["Reservas"]["C2"].value == "200" and wb["Reservas"]["C3"].value is None
+    previa = cliente.get("/api/credito/relatorio", params={"de": perto, "ate": perto}).json()
+    assert previa["totais_cobranca"]["cobradas"] == 2 and previa["mes"] is None and "cobrancas" not in previa
+    assert cliente.get("/api/credito/relatorio/extrair", params={"de": longe, "ate": perto}).status_code == 400
+    branco = cliente.get("/api/credito/relatorio/extrair", params={"de": perto, "ate": perto, "modelo": "true"})
+    assert "em-branco" in branco.headers["content-disposition"]
+    assert cliente.get("/api/credito/relatorio", params={"de": "2026-12-01", "ate": "2026-12-31"}).json()["mes"] == "2026-12"
 
 
 def test_relatorio_sai_sozinho_no_dia_10_e_uma_vez_so(ambiente):
@@ -526,3 +599,140 @@ def test_so_entram_os_canais_do_credito_e_o_motor_com_o_nome_do_hotel(monkeypatc
     assert regras.considerada("MOTOR DE RESERVAS", "Hotel Canela")
     monkeypatch.setenv("CREDITO_CANAIS", "B2B")
     assert regras.considerada("B2B", "") and not regras.considerada("BOOKING", "")
+
+
+# ------------------------------------------- entrada no HITS (2026-12-15, 12:11)
+class _PaginaFalsa:
+    """Página do HITS: a entrada traz o acesso; a lista de hotéis só vem se
+    `lista_na_escolha` e a tela de escolha de hotel (#/login) for RECARREGADA
+    (ir para #/login só troca a âncora: achado ao vivo em 2026-12-15).
+    `no_navegador`: lista que o HITS guardou no sessionStorage."""
+
+    def __init__(self, lista_na_escolha=True, acesso=True, no_navegador=None):
+        self.ouvintes = {}
+        self.url = "https://hits.exemplo/#/home"
+        self.lista_na_escolha, self.acesso = lista_na_escolha, acesso
+        self.no_navegador = no_navegador or []
+        self.visitas = []
+
+    def on(self, evento, funcao):
+        self.ouvintes[evento] = funcao
+
+    def wait_for_timeout(self, _ms):
+        pass
+
+    def entrar(self):
+        if self.acesso:
+            pedido = type("P", (), {"url": "https://hits.exemplo/api/Home", "headers": {"authorization": "x"}})
+            self.ouvintes["request"](pedido)
+
+    def goto(self, url, **_):
+        self.visitas.append(url)
+        self.url = url
+
+    def reload(self, **_):
+        self.visitas.append("recarregar")
+        if self.url.endswith("#/login") and self.lista_na_escolha:
+            # Como o HITS responde hoje: marcas, cada uma com os hotéis em "Properties".
+            marcas = [{"IdBrand": 1, "Name": "TRI Hoteis",
+                       "Properties": [{"IdProperty": 7, "Name": "Hotel A", "City": "X"}]}]
+            resposta = type("R", (), {"url": "https://hits.exemplo/api/User/GetUserBrands/314/",
+                                      "json": lambda s: marcas})
+            self.ouvintes["response"](resposta())
+
+    def evaluate(self, _js):
+        return self.no_navegador
+
+
+def _api_com_pagina(monkeypatch, tmp_path, pagina):
+    import integrations.hits.api as api_mod
+    import integrations.hits.sistema_reservas as sr
+
+    class SistemaFalso:
+        def __init__(self, **_):
+            self._pagina = pagina
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def _garantir_login(self):
+            pagina.entrar()
+
+    monkeypatch.setattr(sr, "SistemaReservas", SistemaFalso)
+    monkeypatch.setattr(api_mod.config, "SISTEMA_URL", "https://hits.exemplo/#/home")
+    monkeypatch.setattr(api_mod, "_ARQUIVO_HOTEIS", tmp_path / "storage_state_rede_hoteis.json")
+    return api_mod
+
+
+def test_sessao_salva_sem_lista_de_hoteis_abre_a_escolha_de_hotel(monkeypatch, tmp_path):
+    pagina = _PaginaFalsa()
+    api_mod = _api_com_pagina(monkeypatch, tmp_path, pagina)
+    with api_mod.ApiHits() as api:
+        assert api.id_hotel("Hotel A") == 7
+    assert pagina.visitas == ["https://hits.exemplo/#/login", "recarregar"]
+    assert api_mod._ler_hoteis_guardados() == [{"IdProperty": 7, "Name": "Hotel A"}]   # guardada
+
+
+def test_lista_de_hoteis_nas_duas_respostas_do_hits():
+    from integrations.hits.api import _hoteis_da_resposta
+
+    antiga = [{"IdProperty": 7, "Name": "Hotel A"}, {"IdProperty": None, "Name": "?"}]
+    assert _hoteis_da_resposta("https://h/api/GetUserProperties", antiga) == antiga[:1]
+    marcas = [{"Name": "Marca", "Properties": [{"IdProperty": 7, "Name": "Hotel A"}]},
+              {"Name": "Outra", "Properties": [{"IdProperty": 8, "Name": "Hotel B"}]}]
+    assert [p["IdProperty"] for p in _hoteis_da_resposta("https://h/api/User/GetUserBrands/1/", marcas)] == [7, 8]
+    assert _hoteis_da_resposta("https://h/api/User/GetUserBrands/1/", {"erro": 1}) == []
+
+
+def test_lista_de_hoteis_guardada_pelo_proprio_hits_no_navegador(monkeypatch, tmp_path):
+    pagina = _PaginaFalsa(lista_na_escolha=False, no_navegador=[{"IdProperty": 9, "Name": "Hotel B"}])
+    api_mod = _api_com_pagina(monkeypatch, tmp_path, pagina)
+    with api_mod.ApiHits() as api:
+        assert api.id_hotel("Hotel B") == 9
+    assert api_mod._ler_hoteis_guardados() == [{"IdProperty": 9, "Name": "Hotel B"}]
+
+
+def test_sem_lista_usa_a_guardada_e_sem_nada_diz_o_que_faltou(monkeypatch, tmp_path):
+    api_mod = _api_com_pagina(monkeypatch, tmp_path, _PaginaFalsa(lista_na_escolha=False))
+    with pytest.raises(ErroTemporario, match=r"a lista de hotéis da conta de rede \(tela: https://hits.exemplo/#/login\)"):
+        api_mod.ApiHits().__enter__()
+    api_mod._guardar_hoteis([{"IdProperty": 7, "Name": "Hotel A", "Outro": 1}])
+    with api_mod.ApiHits() as api:
+        assert api.id_hotel("Hotel A") == 7
+    api_mod = _api_com_pagina(monkeypatch, tmp_path, _PaginaFalsa(acesso=False))
+    with pytest.raises(ErroTemporario, match="o acesso"):
+        api_mod.ApiHits().__enter__()
+
+
+def test_entrada_que_falha_tenta_de_novo_e_nao_trava_a_proxima_coleta(cliente, ambiente, monkeypatch):
+    api, _hits, _ = ambiente
+    tentativas = []
+
+    class Entrada:
+        def __enter__(self):
+            tentativas.append(1)
+            if len(tentativas) == 1:
+                raise ErroTemporario("HITS abriu, mas não consegui ler a lista de hotéis")
+            return api
+
+    monkeypatch.setattr(credito, "abrir_api", lambda: Entrada())
+    monkeypatch.setattr(credito, "hoteis_da_rede", lambda: ["Hotel A"])
+    cliente.post("/api/credito/coletar", json={})
+    estado = _esperar(cliente)
+    assert len(tentativas) == 2 and estado["robo"]["erro"] is None
+    assert {r["voucher"] for r in estado["reservas"]} == {"100", "101", "102"}
+
+    # Coleta que nem entrou no HITS não segura a próxima por 15 min.
+    tentativas.clear()
+    monkeypatch.setattr(credito, "abrir_api", lambda: type("X", (), {"__enter__": lambda s: (_ for _ in ()).throw(
+        ErroTemporario("fora do ar"))})())
+    with banco.connect() as conn:
+        conn.execute("DELETE FROM credito_coletas")
+    cliente.post("/api/credito/coletar", json={})
+    _esperar(cliente)
+    assert credito.ultima_coleta()["resumo"].startswith(credito.NAO_CONCLUIDA) and len(tentativas) == 0
+    assert cliente.post("/api/credito/coletar", json={}).status_code == 202
+    _esperar(cliente)

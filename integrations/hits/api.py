@@ -35,6 +35,19 @@ from .regras import formatar_valor_brl, normalizar_nome_hotel
 log = logging.getLogger(__name__)
 
 _URL_PROPRIEDADES = "GetUserProperties"
+# Achado ao vivo em 2026-12-15: a escolha de hotel (#/login) não chama mais
+# GetUserProperties; os hotéis vêm em User/GetUserBrands/<usuário>/, uma lista
+# de marcas, cada uma com "Properties" (IdProperty, Name...).
+_URL_MARCAS = "GetUserBrands"
+
+
+def _hoteis_da_resposta(url: str, dados) -> list[dict]:
+    if not isinstance(dados, list):
+        return []
+    if _URL_MARCAS in url:
+        dados = [p for marca in dados if isinstance(marca, dict)
+                 for p in (marca.get("Properties") or [])]
+    return [p for p in dados if isinstance(p, dict) and p.get("IdProperty") and p.get("Name")]
 _STATUS = "Status%5B%5D=1&Status%5B%5D=2&Status%5B%5D=3&Status%5B%5D=4"
 
 
@@ -82,6 +95,74 @@ def _no_ritmo() -> None:
         _ULTIMA_CHAMADA[0] = time.monotonic()
 
 
+# Lista de hotéis da conta de rede (GetUserProperties), guardada a cada vez que
+# vem: se numa entrada ela não vier, usa a última (os hotéis mudam raramente).
+# Fica junto da sessão salva (storage_state*.json, fora do Git).
+_ARQUIVO_HOTEIS = config.STORAGE_STATE_REDE_PATH.parent / "storage_state_rede_hoteis.json"
+
+
+def _sem_consulta(url: str | None) -> str:
+    """Endereço sem ?consulta (pode ter token): só para mensagens."""
+    return (url or "—").split("?", 1)[0]
+
+
+def _ler_hoteis_guardados() -> list[dict]:
+    import json
+
+    try:
+        dados = json.loads(_ARQUIVO_HOTEIS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [p for p in dados if isinstance(p, dict) and p.get("IdProperty") and p.get("Name")] \
+        if isinstance(dados, list) else []
+
+
+def _guardar_hoteis(propriedades: list[dict]) -> None:
+    import json
+
+    try:
+        _ARQUIVO_HOTEIS.write_text(json.dumps(
+            [{"IdProperty": p.get("IdProperty"), "Name": p.get("Name")} for p in propriedades],
+            ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        log.warning("Não guardei a lista de hotéis em %s", _ARQUIVO_HOTEIS)
+
+
+_JS_HOTEIS = """() => {
+  const achar = (v, fundo) => {
+    if (fundo > 4 || v === null || typeof v !== 'object') return null;
+    if (Array.isArray(v)) {
+      if (v.length && v.every(p => p && typeof p === 'object' && p.IdProperty && p.Name)) return v;
+      for (const x of v) { const r = achar(x, fundo + 1); if (r) return r; }
+      return null;
+    }
+    for (const k of Object.keys(v)) { const r = achar(v[k], fundo + 1); if (r) return r; }
+    return null;
+  };
+  for (const loja of [window.sessionStorage, window.localStorage]) {
+    for (let i = 0; i < loja.length; i++) {
+      const texto = loja.getItem(loja.key(i)) || '';
+      if (texto.indexOf('IdProperty') < 0) continue;
+      try { const r = achar(JSON.parse(texto), 0); if (r) return r.map(p => ({IdProperty: p.IdProperty, Name: p.Name})); }
+      catch (e) {}
+    }
+  }
+  return [];
+}"""
+
+
+def _hoteis_no_navegador(pagina) -> list[dict]:
+    """A lista de hotéis que o próprio HITS guardou no navegador (sessionStorage
+    ou localStorage), quando ele não a pede de novo ao servidor."""
+    try:
+        achados = pagina.evaluate(_JS_HOTEIS) or []
+    except Exception:  # noqa: BLE001 — melhor esforço
+        return []
+    if achados:
+        log.info("Lista de hotéis lida do armazenamento do navegador (%d hotéis).", len(achados))
+    return [p for p in achados if isinstance(p, dict) and p.get("IdProperty") and p.get("Name")]
+
+
 class ApiHits:
     """Uso:
         with ApiHits() as api:
@@ -126,33 +207,70 @@ class ApiHits:
         ).__enter__()
         pagina = self._sistema._pagina
 
+        chamadas: list[str] = []      # caminhos de API vistos (sem consulta), para o log se falhar
+
         def _ao_pedir(pedido):
+            if "/api/" in pedido.url and len(chamadas) < 40:
+                chamadas.append(_sem_consulta(pedido.url).split("/api/", 1)[-1])
             if "/api/" in pedido.url and "authorization" in pedido.headers:
                 self._cabecalhos = {k: v for k, v in pedido.headers.items()
                                     if k.lower() == "authorization" or k.lower().startswith("x-api-")}
                 self._endereco = pedido.url.split("/api/", 1)[0]
 
         def _ao_responder(resposta):
-            if _URL_PROPRIEDADES in resposta.url and not self._propriedades:
-                try:
-                    self._propriedades.extend(resposta.json())
-                except Exception:
-                    pass
+            if self._propriedades or not any(u in resposta.url for u in (_URL_PROPRIEDADES, _URL_MARCAS)):
+                return
+            try:
+                self._propriedades.extend(_hoteis_da_resposta(resposta.url, resposta.json()))
+            except Exception:
+                pass
 
         pagina.on("request", _ao_pedir)
         pagina.on("response", _ao_responder)
+
+        def _esperar(segundos: float) -> bool:
+            for _ in range(int(segundos * 4)):
+                if self._cabecalhos and self._propriedades:
+                    return True
+                pagina.wait_for_timeout(250)
+            return bool(self._cabecalhos and self._propriedades)
+
         try:
             self._sistema._garantir_login()
-            for _ in range(60):
-                if self._cabecalhos and self._propriedades:
-                    break
-                pagina.wait_for_timeout(250)
+            if not _esperar(15):
+                # Achado ao vivo em 2026-12-15 (coleta do Crédito das 12:11): com a
+                # sessão salva ainda válida, o HITS abre direto em #/home e não pede
+                # a lista de hotéis (GetUserProperties), que só vem na tela de
+                # escolha de hotel. Abre essa tela uma vez para a lista vir.
+                log.info("Lista de hotéis não veio na entrada (%s): abrindo a escolha de hotel.",
+                         _sem_consulta(pagina.url))
+                # Achado ao vivo no mesmo dia: ir de #/home para #/login só troca a
+                # âncora, a página não recarrega e o HITS usa a lista que já tem na
+                # memória, sem pedir de novo. Recarrega de verdade nessa tela.
+                base = config.SISTEMA_URL.split("#", 1)[0].rstrip("/")
+                pagina.goto(f"{base}/#/login", wait_until="domcontentloaded", timeout=60000)
+                pagina.reload(wait_until="domcontentloaded", timeout=60000)
+                _esperar(20)
+            if self._cabecalhos and not self._propriedades:
+                self._propriedades.extend(_hoteis_no_navegador(pagina))
         except Exception:
             self.__exit__(None, None, None)
             raise
+        if self._cabecalhos and not self._propriedades:
+            # Última saída: a lista guardada da última vez que veio (muda raramente).
+            self._propriedades.extend(_ler_hoteis_guardados())
+            if self._propriedades:
+                log.warning("Lista de hotéis do HITS não veio; usando a guardada em %s.", _ARQUIVO_HOTEIS)
+        elif self._propriedades:
+            _guardar_hoteis(self._propriedades)
         if not self._cabecalhos or not self._propriedades:
+            faltou = " e ".join(n for n, ok in (("o acesso (login)", self._cabecalhos),
+                                                ("a lista de hotéis", self._propriedades)) if not ok)
+            onde = _sem_consulta(pagina.url)
+            log.warning("Entrada no HITS sem %s. Chamadas de API vistas: %s", faltou,
+                        ", ".join(dict.fromkeys(chamadas)) or "nenhuma")
             self.__exit__(None, None, None)
-            raise ErroTemporario("HITS abriu, mas não consegui ler a lista de hotéis da conta de rede.")
+            raise ErroTemporario(f"HITS abriu, mas não consegui ler {faltou} da conta de rede (tela: {onde}).")
 
     def __exit__(self, *exc) -> None:
         if self._sistema is not None:
@@ -194,6 +312,10 @@ class ApiHits:
 
     def _get(self, caminho: str, id_hotel: int | None = None):
         cabecalhos = dict(self._cabecalhos)
+        # Achado ao vivo em 2026-12-15 (HITS 2026.9.365): sem pedir o idioma, a
+        # API responde em inglês ("None", "Full", "Confirmed", "YES") e as regras,
+        # que leem os textos em português, descartavam tudo. Sempre pede pt-BR.
+        cabecalhos["accept-language"] = "pt-BR"
         if id_hotel is not None:
             cabecalhos["x-api-property-code"] = str(id_hotel)
         if self._sistema is None:                        # sessão reaproveitada
@@ -401,6 +523,7 @@ class ApiHits:
         cabecalhos = dict(self._cabecalhos)
         cabecalhos["x-api-property-code"] = str(self.id_hotel(hotel))
         cabecalhos["content-type"] = "application/json"
+        cabecalhos["accept-language"] = "pt-BR"
         import json
 
         # Sem repetir em caso de erro: uma escrita que caiu no meio é conferida

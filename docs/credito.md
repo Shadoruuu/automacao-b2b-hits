@@ -58,43 +58,58 @@ B2B, BestBuy, Coobrastur, Paytrack, reservas sem canal e os demais ficam de fora
    Conferência.
 5. **Crédito › Cobranças:** relatório de quem cobrou o quê no dia, com total
    por pessoa e exportação em Excel (CSV), PDF (pela impressão) e Word.
-6. **Crédito › Relatório mensal:** veja a seção abaixo.
+6. **Crédito › Relatórios:** veja a seção abaixo.
 
-## Relatório mensal (entrega todo dia 10)
+## Relatórios (extrator de qualquer período; o do mês sai todo dia 10)
 
-- **O que mostra:** das reservas que o Crédito **identificou** sem crédito ou
-  com crédito parcial no mês (pela data de check-in), quantas foram
-  **cobradas pela equipe** ("Já cobrei" até o dia do check-in), quantas
-  apareceram **pagas no HITS** antes do check-in, quantas ficaram com
-  **cartão inválido** e quantas **não foram cobradas**. Mostra também as
-  cobradas depois do check-in e as que **saíram da lista** (canceladas,
-  faturadas…), que ficam fora da conta.
+- **Período:** escolha **De** e **Até** (ou um **Mês**, que preenche os dois) e
+  clique **"Extrair relatório"**: baixa o Excel completo, com gráficos e os
+  números de agora. A tela mostra a prévia do mesmo período.
+- **Duas formas de contar:**
+  - **pelo check-in:** das reservas que o Crédito **identificou** (entraram
+    para cobrar: sem crédito ou parcial) com check-in no período, quantas foram
+    **cobradas pela equipe** ("Já cobrei" até o dia do check-in), quantas
+    apareceram **pagas no HITS** antes do check-in, quantas ficaram com
+    **cartão inválido**, quantas **não foram cobradas**, as cobradas depois do
+    check-in e as que **saíram da lista** (canceladas, faturadas…, fora da conta);
+  - **pelo dia da cobrança:** cada "Já cobrei" e "Cartão inválido" conta no dia
+    em que foi feito, seja qual for o check-in (no dia 15 cobrei reservas do
+    dia 31: contam como cobradas no dia 15), separando antes/depois do check-in.
+- **Por membro da equipe:** quantas cada pessoa cobrou (antes e depois do
+  check-in), cartões inválidos marcados e o valor das reservas cobradas.
+- **Recepção:** a aba **Recepção** do Excel (fundo amarelo) é para digitar à
+  mão quantas reservas a recepção cobrou, por dia (e hotel, se quiser). Ela
+  entra no Resumo, no Por dia da cobrança, na Equipe e no Por hotel.
 - **Dia 10:** o sistema gera sozinho o relatório do **mês anterior inteiro** e
   o guarda. Na tela, **"Relatórios guardados"** tem o link para baixar. Se o
-  servidor estiver desligado no dia 10, ele gera assim que voltar.
-- **A qualquer hora:** escolha o mês e use **"Baixar Excel"** (números de
-  agora) ou **"Gerar e guardar"** (substitui o guardado daquele mês).
+  servidor estiver desligado no dia 10, ele gera assim que voltar. **"Guardar o
+  mês"** guarda na hora o do mês escolhido (substitui o guardado).
 - **Como os dados são guardados:** a cada coleta, o sistema registra cada
   reserva identificada, quando foi vista paga e quando saiu da lista. Isso
   não faz nenhuma requisição a mais ao HITS. Como a coleta só roda pelo
   botão, "Paga no HITS" só aparece se alguém coletou entre o pagamento e o
   check-in. O registro começou em 15/12/2026: o relatório de dezembro cobre
   só a partir daí.
-- **A planilha (Excel):** abas **Resumo** (o fluxo do mês), **Diário** (um
-  dia por linha, com gráfico), **Por hotel** e **Reservas** (uma linha por
-  reserva, com o resultado).
+- **A planilha (Excel):** **Resumo** (os dois fluxos, com gráficos),
+  **Por check-in**, **Por dia da cobrança**, **Equipe** e **Por hotel** (cada
+  uma com gráfico), e as abas de dados: **Reservas** (as identificadas, com o
+  resultado), **Cobranças** (todas as cobranças e cartões inválidos marcados
+  no período, com quem e quando) e **Recepção** (manual).
 
 ### Preencher à mão
 
-A planilha funciona sem o sistema. **"Planilha em branco"** baixa o modelo
-do mês escolhido:
+As abas de conta são fórmulas sobre as abas de dados: digitar ou corrigir ali
+refaz tudo, gráficos inclusive. **"Planilha em branco"** baixa o modelo do
+período, sem dados:
 
-- digite as reservas na aba **Reservas** (data de check-in, hotel e o
-  **Resultado**, escolhido na lista: Cobrada, Paga no HITS, Cobrada após o
-  check-in, Cartão inválido, Não cobrada, Saiu da lista). O Diário, o Por
-  hotel e o Resumo se refazem sozinhos; **ou**
-- digite só os números no **Diário** (colunas Identificadas a Cartão
-  inválido). "Não cobradas", o percentual e o Resumo se refazem.
+- **Recepção:** dia da cobrança e reservas cobradas (hotel, check-in e valor
+  são opcionais);
+- **Cobranças:** dia, tipo (Cobrada ou Cartão inválido, pela lista), membro,
+  hotel e check-in; "Antes/depois do check-in" se calcula sozinho;
+- **Reservas:** data de check-in, hotel e o **Resultado**, pela lista (Cobrada,
+  Paga no HITS, Cobrada após o check-in, Cartão inválido, Não cobrada, Saiu da
+  lista). Para alguém que não está na Equipe, digite o nome numa linha vazia
+  dessa aba.
 
 O mesmo vale para corrigir o relatório gerado pelo sistema.
 

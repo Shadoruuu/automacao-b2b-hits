@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from datetime import date, datetime, timedelta
 
 from automacao_credito import regras
@@ -92,15 +93,17 @@ def iniciar_coleta(usuario: str, dias: int | None = None, hoteis: list[str] | No
 
 
 # Coleta da rede inteira no máximo a cada 15 min (pedido de 2026-12-15: o mínimo
-# de requisições ao HITS). "Refazer só esses hotéis" não entra nessa conta.
+# de requisições ao HITS). "Refazer só esses hotéis" não entra nessa conta, nem a
+# coleta que não conseguiu entrar no HITS (não leu nada).
 INTERVALO_COLETAS_MIN = 15
+NAO_CONCLUIDA = "Crédito: coleta não concluída"
 
 
 def _respeitar_intervalo(agora: datetime | None = None) -> None:
     with connect() as conn:
         linha = conn.execute("SELECT iniciada_em FROM credito_coletas WHERE hoteis_json = ? "
-                             "ORDER BY id DESC LIMIT 1",
-                             (json.dumps(hoteis_da_rede(), ensure_ascii=False),)).fetchone()
+                             "AND (resumo IS NULL OR resumo NOT LIKE ?) ORDER BY id DESC LIMIT 1",
+                             (json.dumps(hoteis_da_rede(), ensure_ascii=False), NAO_CONCLUIDA + "%")).fetchone()
     if not linha:
         return
     liberada = datetime.fromisoformat(linha["iniciada_em"]) + timedelta(minutes=INTERVALO_COLETAS_MIN)
@@ -135,16 +138,17 @@ def _coletar(usuario: str, hoteis: list[str], inicio: str, fim: str) -> str:
     try:
         with robo._vez_no_hits():
             robo._mensagem(f"Entrando no HITS (conta da rede): check-in de {_br(inicio)} a {_br(fim)}…")
-            with abrir_api() as api:
-                try:
-                    resultado = coletar(api, hoteis, inicio, fim, conhecidos=_detalhes_guardados(hoteis),
-                                        parar=robo._parada_pedida, aviso=robo._mensagem,
-                                        progresso=lambda feitos: robo._atualizar(feitos=feitos))
-                finally:
-                    requisicoes = getattr(api, "requisicoes", 0)
+            api = _entrar_no_hits()
+            try:
+                resultado = coletar(api, hoteis, inicio, fim, conhecidos=_detalhes_guardados(hoteis),
+                                    parar=robo._parada_pedida, aviso=robo._mensagem,
+                                    progresso=lambda feitos: robo._atualizar(feitos=feitos))
+            finally:
+                requisicoes = getattr(api, "requisicoes", 0)
+                api.__exit__(None, None, None)
     except Exception as erro:  # noqa: BLE001 — login caiu: a rede toda fica de fora
         falhas = {hotel: str(erro) or erro.__class__.__name__ for hotel in hoteis}
-        resumo = f"Crédito: coleta não concluída — {erro}"
+        resumo = f"{NAO_CONCLUIDA} — {erro}"
         _concluir_coleta(coleta_id, falhas, resumo)
         registrar_log("ocorrencia", resumo, usuario=usuario)
         _avisar_falhas(falhas, inicio, fim)
@@ -176,6 +180,29 @@ def _coletar(usuario: str, hoteis: list[str], inicio: str, fim: str) -> str:
                        f"{', '.join(resultado.hoteis_falha)}.", "aviso")
         _avisar_falhas(resultado.hoteis_falha, inicio, fim)
     return resumo
+
+
+def _entrar_no_hits():
+    """Abre a API do HITS. Se a entrada falhar por algo passageiro (ErroTemporario:
+    HITS lento, lista de hotéis que não veio), tenta mais uma vez, 1 min depois."""
+    from automacao_credito import coletar as modulo_coleta
+    from integrations.hits.erros import ErroTemporario
+
+    for tentativa in (1, 2):
+        api = abrir_api()
+        try:
+            return api.__enter__()
+        except ErroTemporario as erro:
+            if tentativa == 2 or robo._parada_pedida():
+                raise
+            espera = modulo_coleta.ESPERA_S
+            robo._mensagem(f"{erro} Tento entrar de novo em {espera} s.", "aviso")
+            fim_espera = time.monotonic() + espera
+            while time.monotonic() < fim_espera and not robo._parada_pedida():
+                time.sleep(min(1.0, max(0.0, fim_espera - time.monotonic())))
+            if robo._parada_pedida():
+                raise
+    raise AssertionError("inalcançável")
 
 
 def _resumo(resultado, inicio: str, fim: str) -> str:

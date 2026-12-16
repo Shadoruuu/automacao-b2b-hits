@@ -681,10 +681,16 @@ document.getElementById("cobrancasDia").addEventListener("change",()=>carregarCo
 let relatorioGuardados=[];
 function mesBr(mes){return `${mes.slice(5,7)}/${mes.slice(0,4)}`;}
 function pct(v){return v==null?"—":`${(v*100).toFixed(1).replace(".",",")}%`;}
+function periodoRelatorio(){
+  return {de:document.getElementById("relatorioDe").value,ate:document.getElementById("relatorioAte").value};
+}
 async function carregarRelatorioCredito(){
-  const campo=document.getElementById("relatorioMes");
-  const r=await api(`/api/credito/relatorio${campo.value?`?mes=${encodeURIComponent(campo.value)}`:""}`);
-  campo.value=r.mes;relatorioGuardados=r.guardados;
+  const p=periodoRelatorio();
+  const r=await api(`/api/credito/relatorio${p.de&&p.ate?`?de=${encodeURIComponent(p.de)}&ate=${encodeURIComponent(p.ate)}`:""}`);
+  document.getElementById("relatorioDe").value=r.inicio;
+  document.getElementById("relatorioAte").value=r.fim;
+  document.getElementById("relatorioMes").value=r.mes||"";
+  relatorioGuardados=r.guardados;
   const t=r.totais;
   const cartao=(rotulo,valor,detalhe,classe="")=>`<div class="cartao ${classe}"><div class="rotulo">${rotulo}</div><div class="valor">${valor}</div>${detalhe?`<div class="detalhe">${detalhe}</div>`:""}</div>`;
   const de=n=>t.identificadas?pct(n/t.identificadas)+" das identificadas":"";
@@ -697,10 +703,34 @@ async function carregarRelatorioCredito(){
     +cartao("Não cobradas",t.nao_cobradas,de(t.nao_cobradas))
     +(t.cobradas_tarde?cartao("Cobradas após o check-in",t.cobradas_tarde,""):"")
     +(t.sairam?cartao("Saíram da lista",t.sairam,"canceladas, faturadas…; fora da conta"):"");
+  const c=r.totais_cobranca;
+  const doTotal=n=>c.cobradas?pct(n/c.cobradas)+" das cobradas":"";
+  document.getElementById("relatorioCartoesCobranca").innerHTML=
+    cartao("Cobradas pela equipe",c.cobradas,brl(c.valor)+" em reservas","ok")
+    +cartao("Antes do check-in",c.antes,doTotal(c.antes))
+    +cartao("Depois do check-in",c.depois,doTotal(c.depois))
+    +cartao("Cartões inválidos marcados",c.invalidas,"",c.invalidas?"falha":"");
+  document.getElementById("relatorioEquipe").innerHTML=r.equipe.map(e=>`<tr>
+    <td data-rotulo="Membro">${esc(e.usuario)}</td>
+    <td data-rotulo="Cobradas">${e.cobradas}</td>
+    <td data-rotulo="Antes do check-in">${e.antes}</td>
+    <td data-rotulo="Depois do check-in">${e.depois}</td>
+    <td data-rotulo="Cartão inválido">${e.invalidas}</td>
+    <td data-rotulo="Valor das reservas cobradas">${brl(e.valor)}</td></tr>`).join("")
+    ||`<tr><td colspan="6" class="peq">Ninguém marcou cobrança no período.</td></tr>`;
+  document.getElementById("relatorioCobrancaDias").innerHTML=r.por_cobranca.map(d=>`<tr class="${d.cobradas||d.invalidas?"":"sem-reserva"}">
+    <td data-rotulo="Dia">${dataCurta(d.dia)}</td>
+    <td data-rotulo="Cobradas">${d.cobradas}</td>
+    <td data-rotulo="Antes do check-in">${d.antes}</td>
+    <td data-rotulo="Depois do check-in">${d.depois}</td>
+    <td data-rotulo="Cartão inválido">${d.invalidas}</td>
+    <td data-rotulo="Valor">${brl(d.valor)}</td></tr>`).join("");
   const g=r.guardado;
-  document.getElementById("relatorioGuardado").textContent=g
-    ?`Relatório de ${mesBr(r.mes)} guardado em ${dataHora(g.gerado_em)} por ${g.usuario||"—"}. "Baixar Excel" entrega esse arquivo; os números abaixo são os de agora.`
-    :`O relatório de ${mesBr(r.mes)} ainda não foi guardado: sai sozinho no dia ${r.dia_entrega} do mês seguinte, ou pelo botão "Gerar e guardar". "Baixar Excel" gera com os números de agora.`;
+  const periodo=r.mes?mesBr(r.mes):`${dataCurta(r.inicio)}/${r.inicio.slice(0,4)} a ${dataCurta(r.fim)}/${r.fim.slice(0,4)}`;
+  document.getElementById("relatorioGuardado").textContent=!r.mes
+    ?`Período ${periodo}. "Extrair relatório" baixa o Excel com os números de agora.`
+    :g?`Relatório de ${periodo} guardado em ${dataHora(g.gerado_em)} por ${g.usuario||"—"} (lista abaixo). "Extrair relatório" baixa com os números de agora.`
+    :`O relatório de ${periodo} ainda não foi guardado: sai sozinho no dia ${r.dia_entrega} do mês seguinte, ou pelo botão "Guardar o mês". "Extrair relatório" baixa com os números de agora.`;
   document.getElementById("relatorioDias").innerHTML=r.dias.map(d=>`<tr class="${d.identificadas||d.sairam?"":"sem-reserva"}">
     <td data-rotulo="Check-in">${dataCurta(d.dia)}</td>
     <td data-rotulo="Identificadas">${d.identificadas}</td>
@@ -715,13 +745,14 @@ async function carregarRelatorioCredito(){
     ||`<li class="peq">Nenhum relatório guardado ainda.</li>`;
 }
 function baixarRelatorioCredito(modelo){
-  const mes=document.getElementById("relatorioMes").value;
-  if(!mes){toast("Escolha o mês.");return;}
-  window.location.href=`/api/credito/relatorio/arquivo?mes=${encodeURIComponent(mes)}${modelo?"&modelo=true":""}`;
+  const {de,ate}=periodoRelatorio();
+  if(!de||!ate){toast("Escolha o período (de/até).");return;}
+  if(ate<de){toast("A data final é antes da inicial.");return;}
+  window.location.href=`/api/credito/relatorio/extrair?de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}${modelo?"&modelo=true":""}`;
 }
 async function gerarRelatorioCredito(){
   const mes=document.getElementById("relatorioMes").value;
-  if(!mes){toast("Escolha o mês.");return;}
+  if(!mes){toast("Para guardar, escolha um mês inteiro no campo Mês.");return;}
   const ja=relatorioGuardados.find(x=>x.mes===mes);
   if(ja&&!await confirmar({titulo:`Substituir o relatório de ${mesBr(mes)}?`,texto:`O guardado em ${dataHora(ja.gerado_em)} por ${ja.usuario||"—"} dá lugar a um novo, com os números de agora.`,ok:"Substituir"}))return;
   try{
@@ -730,4 +761,14 @@ async function gerarRelatorioCredito(){
     await carregarRelatorioCredito();
   }catch(e){toast(e.message);}
 }
-document.getElementById("relatorioMes").addEventListener("change",()=>carregarRelatorioCredito().catch(e=>toast(e.message)));
+document.getElementById("relatorioMes").addEventListener("change",e=>{
+  const mes=e.target.value;if(!mes)return;
+  const [a,m]=mes.split("-").map(Number);
+  document.getElementById("relatorioDe").value=`${mes}-01`;
+  document.getElementById("relatorioAte").value=`${mes}-${String(new Date(a,m,0).getDate()).padStart(2,"0")}`;
+  carregarRelatorioCredito().catch(e=>toast(e.message));
+});
+for(const id of ["relatorioDe","relatorioAte"])document.getElementById(id).addEventListener("change",()=>{
+  const {de,ate}=periodoRelatorio();
+  if(de&&ate&&ate>=de)carregarRelatorioCredito().catch(e=>toast(e.message));
+});

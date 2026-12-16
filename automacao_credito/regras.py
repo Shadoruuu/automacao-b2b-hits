@@ -34,12 +34,14 @@ def sem_acento(texto) -> str:
 
 def situacao_credito(texto) -> str | None:
     """CreditStateDesc do HITS -> 'sem_credito' | 'parcial' | 'paga' (None se desconhecido)."""
+    # Também em inglês: sem o idioma pedido, a API responde "None", "Partially",
+    # "Full" (achado ao vivo em 2026-12-15).
     t = sem_acento(texto).strip().casefold()
-    if t in {"nenhum", "nenhuma", "sem credito"}:
+    if t in {"nenhum", "nenhuma", "sem credito", "none"}:
         return "sem_credito"
-    if t.startswith("parcial"):
+    if t.startswith("parcial") or t.startswith("partial"):
         return "parcial"
-    if t in {"total", "integral", "pago", "paga"}:
+    if t in {"total", "integral", "pago", "paga", "full", "paid"}:
         return "paga"
     return None
 
@@ -48,13 +50,13 @@ def e_grupo(item: dict) -> bool:
     valor = item.get("IsGroup")
     if isinstance(valor, bool):
         return valor
-    return sem_acento(valor).strip().casefold() in {"sim", "s", "true", "1"}
+    return sem_acento(valor).strip().casefold() in {"sim", "s", "true", "1", "yes", "y"}
 
 
 def confirmada(item: dict) -> bool:
     if str(item.get("Status") or "").strip() == "1":
         return True
-    return sem_acento(item.get("StatusDesc")).strip().casefold().startswith("confirmad")
+    return sem_acento(item.get("StatusDesc")).strip().casefold().startswith(("confirmad", "confirmed"))
 
 
 def faturada(observacao: str) -> bool:

@@ -199,5 +199,6 @@ tr.linha-invalido td:first-child { box-shadow: inset 4px 0 0 var(--falha-texto);
 #relatorioCredito .subtitulo { font-size: 1rem; margin: 1.6rem 0 0.5rem; }
 #relatorioCredito .lista-simples { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.4rem; }
 #relatorioCredito .lista-simples li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
-#relatorioDias tr.sem-reserva td { color: var(--texto-suave); }
-@media (max-width: 640px) { #relatorioDias tr.sem-reserva { display: none; } }
+#relatorioDias tr.sem-reserva td, #relatorioCobrancaDias tr.sem-reserva td { color: var(--texto-suave); }
+#relatorioCredito .subtitulo small { font-weight: normal; }
+@media (max-width: 640px) { #relatorioDias tr.sem-reserva, #relatorioCobrancaDias tr.sem-reserva { display: none; } }
