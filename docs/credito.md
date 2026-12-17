@@ -77,9 +77,15 @@ B2B, BestBuy, Coobrastur, Paytrack, reservas sem canal e os demais ficam de fora
     dia 31: contam como cobradas no dia 15), separando antes/depois do check-in.
 - **Por membro da equipe:** quantas cada pessoa cobrou (antes e depois do
   check-in), cartões inválidos marcados e o valor das reservas cobradas.
-- **Recepção:** a aba **Recepção** do Excel (fundo amarelo) é para digitar à
-  mão quantas reservas a recepção cobrou, por dia (e hotel, se quiser). Ela
-  entra no Resumo, no Por dia da cobrança, na Equipe e no Por hotel.
+- **Recepção:** em **"Cobranças da recepção"**, na própria tela, lance quantas
+  reservas a recepção cobrou: dia da cobrança e quantidade (hotel, valor e
+  observação são opcionais). O sistema guarda o lançamento, com quem lançou e
+  quando, e ele aparece nos cartões, na tabela por dia e em todo relatório
+  extraído, já preenchido na aba **Recepção** do Excel. Lançou errado:
+  **Apagar** na linha e lançar de novo. Um relatório já guardado não muda:
+  para incluir um lançamento novo, use **"Guardar o mês"** de novo. Na aba
+  Recepção do Excel também dá para digitar à mão; ela entra no Resumo, no Por
+  dia da cobrança, na Equipe e no Por hotel.
 - **Dia 10:** o sistema gera sozinho o relatório do **mês anterior inteiro** e
   o guarda. Na tela, **"Relatórios guardados"** tem o link para baixar. Se o
   servidor estiver desligado no dia 10, ele gera assim que voltar. **"Guardar o
@@ -94,7 +100,8 @@ B2B, BestBuy, Coobrastur, Paytrack, reservas sem canal e os demais ficam de fora
   **Por check-in**, **Por dia da cobrança**, **Equipe** e **Por hotel** (cada
   uma com gráfico), e as abas de dados: **Reservas** (as identificadas, com o
   resultado), **Cobranças** (todas as cobranças e cartões inválidos marcados
-  no período, com quem e quando) e **Recepção** (manual).
+  no período, com quem e quando) e **Recepção** (o que foi lançado na tela,
+  e onde dá para digitar à mão).
 
 ### Preencher à mão
 

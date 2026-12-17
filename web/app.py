@@ -582,7 +582,8 @@ def relatorio_credito(mes: str | None = None, de: str | None = None, ate: str | 
     conteudo.pop("cobrancas")
     return {**conteudo, "mes": mes_inteiro,
             "guardado": credito_relatorio.guardado(mes_inteiro) if mes_inteiro else None,
-            "guardados": credito_relatorio.guardados(), "dia_entrega": credito_relatorio.DIA_ENTREGA}
+            "guardados": credito_relatorio.guardados(), "dia_entrega": credito_relatorio.DIA_ENTREGA,
+            "hoteis_rede": credito.hoteis_da_rede()}
 
 
 @app.get("/api/credito/relatorio/extrair")
@@ -600,6 +601,33 @@ def extrair_relatorio_credito(de: str, ate: str, modelo: bool = False, user=Depe
     registrar_log("credito", f"Relatório do Crédito extraído: {inicio:%d/%m/%Y} a {fim:%d/%m/%Y}"
                              f"{' (em branco)' if modelo else ''}.", usuario=user["display_name"])
     return Response(arquivo, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{nome}"'})
+
+
+class LancamentoRecepcao(BaseModel):
+    dia: str            # AAAA-MM-DD, dia em que a recepção cobrou
+    hotel: str | None = None
+    quantidade: int
+    valor: float | None = None
+    observacao: str | None = None
+
+
+@app.post("/api/credito/recepcao")
+def lancar_recepcao_credito(data: LancamentoRecepcao, user=Depends(require_credito)):
+    """Quantas reservas a recepção cobrou num dia: entra nos relatórios pelo dia da cobrança."""
+    try:
+        return credito_relatorio.lancar_recepcao(data.dia, data.hotel, data.quantidade, data.valor,
+                                                 data.observacao, user["display_name"])
+    except ValueError as erro:
+        raise _erro_credito(erro) from erro
+
+
+@app.delete("/api/credito/recepcao/{id_}")
+def apagar_recepcao_credito(id_: int, user=Depends(require_credito)):
+    try:
+        credito_relatorio.apagar_recepcao(id_, user["display_name"])
+    except ValueError as erro:
+        raise _erro_credito(erro) from erro
+    return {"ok": True}
 
 
 @app.post("/api/credito/relatorio/gerar")

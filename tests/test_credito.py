@@ -545,6 +545,39 @@ def test_extrator_conta_pelo_dia_da_cobranca_e_por_membro(cliente, ambiente, mon
     assert cliente.get("/api/credito/relatorio", params={"de": "2026-12-01", "ate": "2026-12-31"}).json()["mes"] == "2026-12"
 
 
+def test_cobrancas_da_recepcao_lancadas_na_tela_entram_no_relatorio(cliente):
+    # 2026-12-16: "faça o campo da tela" para as reservas que a recepção cobrou.
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    hoje, ontem = HOJE.isoformat(), (HOJE - timedelta(days=1)).isoformat()
+    novo = cliente.post("/api/credito/recepcao", json={"dia": hoje, "hotel": "Hotel A", "quantidade": 3,
+                                                       "valor": 450.5, "observacao": "  balcão  "})
+    assert novo.status_code == 200 and novo.json()["observacao"] == "balcão"
+    assert cliente.post("/api/credito/recepcao", json={"dia": ontem, "quantidade": 2}).status_code == 200
+    amanha = (HOJE + timedelta(days=1)).isoformat()
+    assert cliente.post("/api/credito/recepcao", json={"dia": amanha, "quantidade": 1}).status_code == 400
+    assert cliente.post("/api/credito/recepcao", json={"dia": hoje, "quantidade": 0}).status_code == 400
+    assert cliente.post("/api/credito/recepcao", json={"dia": "ontem", "quantidade": 1}).status_code == 400
+    assert cliente.post("/api/credito/recepcao", json={"dia": hoje, "quantidade": 1, "valor": -1}).status_code == 400
+    previa = cliente.get("/api/credito/relatorio", params={"de": ontem, "ate": hoje}).json()
+    assert previa["totais_recepcao"] == {"reservas": 5, "valor": 450.5}
+    assert [d["recepcao"] for d in previa["por_cobranca"]] == [2, 3]
+    assert [x["quantidade"] for x in previa["recepcao"]] == [2, 3]
+    assert cliente.get("/api/credito/relatorio", params={"de": hoje, "ate": hoje}).json()["totais_recepcao"]["reservas"] == 3
+    # Sai preenchido na aba Recepção do Excel (que as outras abas somam).
+    wb = load_workbook(BytesIO(cliente.get("/api/credito/relatorio/extrair", params={"de": ontem, "ate": hoje}).content))
+    aba = wb["Recepção"]
+    linhas = [(aba.cell(i, 2).value, aba.cell(i, 4).value, aba.cell(i, 5).value) for i in (5, 6)]
+    assert linhas == [(None, 2, None), ("Hotel A", 3, 450.5)]
+    assert "balcão" in aba["F6"].value and aba["A7"].value is None
+    # Apagar tira dos relatórios.
+    assert cliente.delete(f"/api/credito/recepcao/{novo.json()['id']}").status_code == 200
+    assert cliente.delete(f"/api/credito/recepcao/{novo.json()['id']}").status_code == 400
+    assert cliente.get("/api/credito/relatorio", params={"de": ontem, "ate": hoje}).json()["totais_recepcao"]["reservas"] == 2
+
+
 def test_relatorio_sai_sozinho_no_dia_10_e_uma_vez_so(ambiente):
     from web import credito_relatorio as rel
 

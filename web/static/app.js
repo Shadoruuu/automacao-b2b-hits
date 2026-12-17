@@ -709,7 +709,24 @@ async function carregarRelatorioCredito(){
     cartao("Cobradas pela equipe",c.cobradas,brl(c.valor)+" em reservas","ok")
     +cartao("Antes do check-in",c.antes,doTotal(c.antes))
     +cartao("Depois do check-in",c.depois,doTotal(c.depois))
+    +cartao("Cobradas pela recepção",r.totais_recepcao.reservas,r.totais_recepcao.valor?brl(r.totais_recepcao.valor):"lançadas aqui embaixo")
+    +cartao("Total cobradas",c.cobradas+r.totais_recepcao.reservas,"equipe + recepção","ok")
     +cartao("Cartões inválidos marcados",c.invalidas,"",c.invalidas?"falha":"");
+  const selHotel=document.getElementById("recepcaoHotel"),escolhido=selHotel.value;
+  selHotel.innerHTML=`<option value="">—</option>`+r.hoteis_rede.map(h=>`<option>${esc(h)}</option>`).join("");
+  selHotel.value=escolhido;
+  const dia=document.getElementById("recepcaoDia");
+  dia.max=hojeIso();
+  if(!dia.value)dia.value=hojeIso();
+  document.getElementById("recepcaoLista").innerHTML=r.recepcao.map(x=>`<tr>
+    <td data-rotulo="Dia">${dataCurta(x.dia)}</td>
+    <td data-rotulo="Hotel">${esc(x.hotel||"—")}</td>
+    <td data-rotulo="Reservas">${x.quantidade}</td>
+    <td data-rotulo="Valor">${x.valor==null?"—":brl(x.valor)}</td>
+    <td data-rotulo="Observação">${esc(x.observacao||"")}</td>
+    <td data-rotulo="Lançado por">${esc(x.usuario)} <small class="peq">${dataHora(x.lancada_em)}</small></td>
+    <td class="acao"><button class="secondary mini" type="button" data-apagar-recepcao="${x.id}">Apagar</button></td></tr>`).join("")
+    ||`<tr><td colspan="7" class="peq">Nenhuma cobrança da recepção lançada no período.</td></tr>`;
   document.getElementById("relatorioEquipe").innerHTML=r.equipe.map(e=>`<tr>
     <td data-rotulo="Membro">${esc(e.usuario)}</td>
     <td data-rotulo="Cobradas">${e.cobradas}</td>
@@ -718,13 +735,14 @@ async function carregarRelatorioCredito(){
     <td data-rotulo="Cartão inválido">${e.invalidas}</td>
     <td data-rotulo="Valor das reservas cobradas">${brl(e.valor)}</td></tr>`).join("")
     ||`<tr><td colspan="6" class="peq">Ninguém marcou cobrança no período.</td></tr>`;
-  document.getElementById("relatorioCobrancaDias").innerHTML=r.por_cobranca.map(d=>`<tr class="${d.cobradas||d.invalidas?"":"sem-reserva"}">
+  document.getElementById("relatorioCobrancaDias").innerHTML=r.por_cobranca.map(d=>`<tr class="${d.cobradas||d.invalidas||d.recepcao?"":"sem-reserva"}">
     <td data-rotulo="Dia">${dataCurta(d.dia)}</td>
-    <td data-rotulo="Cobradas">${d.cobradas}</td>
+    <td data-rotulo="Cobradas pela equipe">${d.cobradas}</td>
     <td data-rotulo="Antes do check-in">${d.antes}</td>
     <td data-rotulo="Depois do check-in">${d.depois}</td>
+    <td data-rotulo="Recepção">${d.recepcao}</td>
     <td data-rotulo="Cartão inválido">${d.invalidas}</td>
-    <td data-rotulo="Valor">${brl(d.valor)}</td></tr>`).join("");
+    <td data-rotulo="Valor (equipe)">${brl(d.valor)}</td></tr>`).join("");
   const g=r.guardado;
   const periodo=r.mes?mesBr(r.mes):`${dataCurta(r.inicio)}/${r.inicio.slice(0,4)} a ${dataCurta(r.fim)}/${r.fim.slice(0,4)}`;
   document.getElementById("relatorioGuardado").textContent=!r.mes
@@ -761,6 +779,37 @@ async function gerarRelatorioCredito(){
     await carregarRelatorioCredito();
   }catch(e){toast(e.message);}
 }
+function hojeIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;}
+document.getElementById("recepcaoForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const campo=id=>document.getElementById(id);
+  const quantidade=Number(campo("recepcaoQtd").value);
+  if(!Number.isInteger(quantidade)||quantidade<1){toast("Informe quantas reservas a recepção cobrou.");return;}
+  const valor=campo("recepcaoValor").value;
+  const corpo={dia:campo("recepcaoDia").value,hotel:campo("recepcaoHotel").value||null,quantidade,
+    valor:valor===""?null:Number(valor),observacao:campo("recepcaoObs").value||null};
+  const botao=e.submitter||e.target.querySelector("button[type=submit]");
+  botao.disabled=true;
+  try{
+    await api("/api/credito/recepcao",{method:"POST",body:JSON.stringify(corpo)});
+    toast(`Lançado: ${quantidade} reserva(s) cobradas pela recepção em ${dataCurta(corpo.dia)}.`);
+    campo("recepcaoQtd").value="";campo("recepcaoValor").value="";campo("recepcaoObs").value="";
+    const {de,ate}=periodoRelatorio();
+    if(de&&ate&&(corpo.dia<de||corpo.dia>ate))toast(`Lançado em ${dataCurta(corpo.dia)}, fora do período mostrado.`);
+    await carregarRelatorioCredito();
+  }catch(err){toast(err.message);}
+  finally{botao.disabled=false;}
+});
+document.getElementById("recepcaoLista").addEventListener("click",async e=>{
+  const b=e.target.closest("[data-apagar-recepcao]");if(!b)return;
+  const linha=b.closest("tr");
+  if(!await confirmar({titulo:"Apagar este lançamento da recepção?",texto:`${linha.cells[2].textContent} reserva(s) em ${linha.cells[0].textContent}${linha.cells[1].textContent!=="—"?" — "+linha.cells[1].textContent:""}. Sai dos relatórios extraídos daqui em diante.`,ok:"Apagar",perigo:true}))return;
+  try{
+    await api(`/api/credito/recepcao/${encodeURIComponent(b.dataset.apagarRecepcao)}`,{method:"DELETE"});
+    toast("Lançamento apagado.");
+    await carregarRelatorioCredito();
+  }catch(err){toast(err.message);}
+});
 document.getElementById("relatorioMes").addEventListener("change",e=>{
   const mes=e.target.value;if(!mes)return;
   const [a,m]=mes.split("-").map(Number);

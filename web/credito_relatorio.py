@@ -8,7 +8,8 @@ anterior, guardado em data/relatorios/credito. Conta de duas formas:
   inválido e quantas não foram cobradas;
 - pelo dia da cobrança: cada "Já cobrei"/"Cartão inválido" conta no dia em que
   foi feito, seja qual for o check-in; por membro da equipe; e as cobranças da
-  recepção, digitadas à mão na aba Recepção.
+  recepção, lançadas na tela (credito_recepcao), que já saem na aba Recepção,
+  onde também dá para digitar à mão.
 
 - acompanhar(): chamado a cada coleta; guarda em `credito_acompanhamento`
   cada reserva identificada, quando foi vista paga e quando saiu da lista
@@ -166,7 +167,8 @@ def dados_periodo(inicio: date, fim: date) -> dict:
     - pelo dia da cobrança (`cobrancas`, `por_cobranca`, `equipe`,
       `totais_cobranca`): as marcas "Já cobrei" e "Cartão inválido" feitas no
       período, seja qual for o check-in (no dia 15 cobrei reservas do dia 31:
-      contam como cobradas no dia 15)."""
+      contam como cobradas no dia 15); e as cobranças da recepção lançadas na
+      tela (`recepcao`, `totais_recepcao`)."""
     de, ate = inicio.isoformat(), fim.isoformat()
     with connect() as conn:
         reservas = [dict(l) for l in conn.execute(
@@ -192,6 +194,7 @@ def dados_periodo(inicio: date, fim: date) -> dict:
                        "marcado_em": marca["marcada_em"] if marca else None})
     dias = _dias(inicio, fim)
     hoteis = sorted({l["hotel"] for l in linhas})
+    rec = recepcao(inicio, fim)
     # Todas as cobranças feitas no período (a marca guarda o retrato da reserva).
     cobrancas = []
     for m in feitas:
@@ -210,9 +213,69 @@ def dados_periodo(inicio: date, fim: date) -> dict:
             "hoteis": [{"hotel": h, **_totais([l for l in linhas if l["hotel"] == h])} for h in hoteis],
             "totais": _totais(linhas),
             "cobrancas": cobrancas,
-            "por_cobranca": [{"dia": d, **_totais_cobranca([c for c in cobrancas if c["dia"] == d])} for d in dias],
+            "por_cobranca": [{"dia": d, **_totais_cobranca([c for c in cobrancas if c["dia"] == d]),
+                              "recepcao": _totais_recepcao([r for r in rec if r["dia"] == d])["reservas"]}
+                             for d in dias],
             "equipe": equipe,
-            "totais_cobranca": _totais_cobranca(cobrancas)}
+            "totais_cobranca": _totais_cobranca(cobrancas),
+            "recepcao": rec,
+            "totais_recepcao": _totais_recepcao(rec)}
+
+
+# --------------------------------------------- cobranças da recepção (tela)
+MAX_RECEPCAO = 1000   # reservas num só lançamento
+
+
+def recepcao(inicio: date, fim: date) -> list[dict]:
+    """Lançamentos da recepção com dia da cobrança no período."""
+    with connect() as conn:
+        return [dict(l) for l in conn.execute(
+            "SELECT id, dia, hotel, quantidade, valor, observacao, usuario, lancada_em FROM credito_recepcao "
+            "WHERE dia BETWEEN ? AND ? ORDER BY dia, hotel, id", (inicio.isoformat(), fim.isoformat()))]
+
+
+def lancar_recepcao(dia: str, hotel: str | None, quantidade: int, valor: float | None,
+                    observacao: str | None, usuario: str) -> dict:
+    """Guarda quantas reservas a recepção cobrou num dia (e hotel, se informado)."""
+    try:
+        quando = date.fromisoformat(str(dia))
+    except ValueError as erro:
+        raise ValueError("Dia inválido (use AAAA-MM-DD).") from erro
+    if quando > date.today():
+        raise ValueError("O dia da cobrança não pode ser no futuro.")
+    if not isinstance(quantidade, int) or quantidade < 1 or quantidade > MAX_RECEPCAO:
+        raise ValueError(f"Informe quantas reservas a recepção cobrou (de 1 a {MAX_RECEPCAO}).")
+    if valor is not None and valor < 0:
+        raise ValueError("O valor não pode ser negativo.")
+    hotel = (hotel or "").strip() or None
+    observacao = (observacao or "").strip()[:300] or None
+    with connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO credito_recepcao(dia, hotel, quantidade, valor, observacao, usuario, lancada_em) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (quando.isoformat(), hotel, quantidade, round(valor, 2) if valor is not None else None,
+             observacao, usuario, now()))
+        novo = dict(conn.execute("SELECT * FROM credito_recepcao WHERE id=?", (cur.lastrowid,)).fetchone())
+    registrar_log("credito", f"Cobranças da recepção lançadas: {quantidade} reserva(s) em {quando:%d/%m/%Y}"
+                             f"{' — ' + hotel if hotel else ''}.", hotel=hotel, usuario=usuario)
+    return novo
+
+
+def apagar_recepcao(id_: int, usuario: str) -> None:
+    with connect() as conn:
+        linha = conn.execute("SELECT * FROM credito_recepcao WHERE id=?", (id_,)).fetchone()
+        if not linha:
+            raise ValueError("Lançamento não encontrado (já foi apagado?).")
+        conn.execute("DELETE FROM credito_recepcao WHERE id=?", (id_,))
+    registrar_log("credito", f"Lançamento da recepção apagado: {linha['quantidade']} reserva(s) em "
+                             f"{date.fromisoformat(linha['dia']):%d/%m/%Y}"
+                             f"{' — ' + linha['hotel'] if linha['hotel'] else ''} "
+                             f"(lançado por {linha['usuario']}).", hotel=linha["hotel"], usuario=usuario)
+
+
+def _totais_recepcao(linhas: list[dict]) -> dict:
+    return {"reservas": sum(l["quantidade"] for l in linhas),
+            "valor": round(sum(float(l["valor"] or 0) for l in linhas), 2)}
 
 
 def dados(mes: str) -> dict:
@@ -248,6 +311,7 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
 
     conteudo = conteudo or {}
     reservas, cobrancas = conteudo.get("reservas", []), conteudo.get("cobrancas", [])
+    lancamentos = conteudo.get("recepcao", [])
     nome = nome or f"{inicio:%d/%m/%Y} a {fim:%d/%m/%Y}"
     titulo = f"Crédito — {nome}"
     dias = _dias(inicio, fim)
@@ -354,14 +418,25 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
 
     # ---- Recepção: à mão (quantas reservas a recepção cobrou, por dia).
     aba_rec["A1"], aba_rec["A1"].font = "Cobranças feitas pela recepção (preencher à mão)", Font(bold=True, size=13)
-    aba_rec["A2"] = ("Uma linha por dia (e por hotel, se quiser separar). Só \"Reservas cobradas\" é obrigatório; "
-                     "o resto da planilha soma esta aba sozinho.")
+    aba_rec["A2"] = ("Já vem com o que foi lançado na tela (Crédito › Relatórios). Uma linha por dia (e por hotel, "
+                     "se quiser separar). Só \"Reservas cobradas\" é obrigatório; o resto da planilha soma esta aba sozinho.")
     cabecalhos(aba_rec, 4, ("Dia da cobrança", "Hotel", "Check-in (opcional)", "Reservas cobradas",
                             "Valor cobrado (opcional)", "Observação"))
     primeira_rec = 5
-    for i, dia in enumerate(dias):
-        aba_rec.cell(primeira_rec + i, 1, date.fromisoformat(dia))
-    ultima_rec = primeira_rec + len(dias) + 300
+    # Um dia por linha; o dia com lançamentos da tela sai com uma linha para cada um.
+    linha_rec = primeira_rec
+    for dia in dias:
+        do_dia = [r for r in lancamentos if r["dia"] == dia] or [None]
+        for r in do_dia:
+            aba_rec.cell(linha_rec, 1, date.fromisoformat(dia))
+            if r:
+                aba_rec.cell(linha_rec, 2, r.get("hotel"))
+                aba_rec.cell(linha_rec, 4, r["quantidade"])
+                aba_rec.cell(linha_rec, 5, r.get("valor"))
+                nota = f"Lançado na tela por {r['usuario']}"
+                aba_rec.cell(linha_rec, 6, f"{r['observacao']} ({nota})" if r.get("observacao") else nota)
+            linha_rec += 1
+    ultima_rec = linha_rec + 300
     for linha in range(primeira_rec, ultima_rec + 1):
         aba_rec.cell(linha, 1).number_format = data_fmt
         aba_rec.cell(linha, 3).number_format = data_fmt
@@ -574,7 +649,8 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
         "reservas do dia 31: contam como cobradas no dia 15).",
         "Identificadas: reservas confirmadas que o Crédito achou sem crédito ou com crédito parcial, dos canais do "
         "Crédito. \"Pagas no HITS\": uma coleta viu o crédito total lançado até o check-in.",
-        "Preencher à mão: aba Recepção (fundo amarelo) para as cobranças da recepção; nas abas Reservas e Cobranças "
+        "Recepção: o que foi lançado na tela (Crédito › Relatórios) já vem na aba Recepção (fundo amarelo), onde "
+        "também dá para digitar à mão; nas abas Reservas e Cobranças "
         "dá para acrescentar ou corrigir linhas (Resultado e Tipo pela lista). Todo o resto, gráficos inclusive, "
         "se refaz sozinho.",
     )

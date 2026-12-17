@@ -12,7 +12,7 @@
     (function(){var t=localStorage.getItem("tema")||(matchMedia("(prefers-color-scheme: dark)").matches?"escuro":"claro");document.documentElement.setAttribute("data-tema",t);})();
   </script>
   <link rel="stylesheet" href="/static/base.css?v=9">
-  <link rel="stylesheet" href="/static/style.css?v=13">
+  <link rel="stylesheet" href="/static/style.css?v=14">
 </head>
 <body>
 <section id="authScreen" class="tela-login">
@@ -289,7 +289,7 @@
         <div class="cabecalho-pagina">
           <div>
             <h1 id="relatorioCreditoTitulo">Relat&oacute;rios do cr&eacute;dito</h1>
-            <p class="resumo">Extraia o relat&oacute;rio completo de qualquer per&iacute;odo, em Excel com gr&aacute;ficos: reservas que entraram para cobrar, cobradas, cart&otilde;es inv&aacute;lidos, quanto cada membro da equipe cobrou, e uma aba para digitar o que a recep&ccedil;&atilde;o cobrou. O do m&ecirc;s anterior &eacute; gerado e guardado sozinho todo dia 10.</p>
+            <p class="resumo">Extraia o relat&oacute;rio completo de qualquer per&iacute;odo, em Excel com gr&aacute;ficos: reservas que entraram para cobrar, cobradas, cart&otilde;es inv&aacute;lidos, quanto cada membro da equipe cobrou, e o que a recep&ccedil;&atilde;o cobrou (lan&ccedil;ado aqui embaixo). O do m&ecirc;s anterior &eacute; gerado e guardado sozinho todo dia 10.</p>
           </div>
           <div class="acoes-cabecalho nao-imprimir">
             <div class="campo estreito">
@@ -312,8 +312,38 @@
         <p id="relatorioGuardado" class="peq"></p>
         <h2 class="subtitulo">Reservas com check-in no per&iacute;odo</h2>
         <div id="relatorioCartoes" class="cartoes"></div>
-        <h2 class="subtitulo">Cobran&ccedil;as feitas no per&iacute;odo <small class="peq">(pelo dia em que foram feitas, seja qual for o check-in; as da recep&ccedil;&atilde;o v&atilde;o na aba Recep&ccedil;&atilde;o do Excel)</small></h2>
+        <h2 class="subtitulo">Cobran&ccedil;as feitas no per&iacute;odo <small class="peq">(pelo dia em que foram feitas, seja qual for o check-in)</small></h2>
         <div id="relatorioCartoesCobranca" class="cartoes"></div>
+        <h2 class="subtitulo" id="recepcaoTitulo">Cobran&ccedil;as da recep&ccedil;&atilde;o <small class="peq">(lance aqui quantas reservas a recep&ccedil;&atilde;o cobrou: entram no relat&oacute;rio pelo dia da cobran&ccedil;a)</small></h2>
+        <form id="recepcaoForm" class="barra-filtros nao-imprimir" aria-labelledby="recepcaoTitulo">
+          <div class="campo estreito">
+            <label for="recepcaoDia">Dia da cobran&ccedil;a</label>
+            <input id="recepcaoDia" type="date" required>
+          </div>
+          <div class="campo">
+            <label for="recepcaoHotel">Hotel (opcional)</label>
+            <select id="recepcaoHotel"><option value="">&mdash;</option></select>
+          </div>
+          <div class="campo estreito">
+            <label for="recepcaoQtd">Reservas cobradas</label>
+            <input id="recepcaoQtd" type="number" min="1" max="1000" step="1" inputmode="numeric" required>
+          </div>
+          <div class="campo estreito">
+            <label for="recepcaoValor">Valor (opcional)</label>
+            <input id="recepcaoValor" type="number" min="0" step="0.01" inputmode="decimal" placeholder="R$">
+          </div>
+          <div class="campo">
+            <label for="recepcaoObs">Observa&ccedil;&atilde;o</label>
+            <input id="recepcaoObs" type="text" maxlength="300">
+          </div>
+          <button type="submit">Lan&ccedil;ar</button>
+        </form>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-reservas">
+            <thead><tr><th>Dia</th><th>Hotel</th><th>Reservas</th><th>Valor</th><th>Observa&ccedil;&atilde;o</th><th>Lan&ccedil;ado por</th><th></th></tr></thead>
+            <tbody id="recepcaoLista"></tbody>
+          </table>
+        </div>
         <h2 class="subtitulo">Por membro da equipe</h2>
         <div class="tabela-scroll">
           <table class="tabela-movel tabela-texto tabela-reservas">
@@ -324,7 +354,7 @@
         <h2 class="subtitulo">Por dia da cobran&ccedil;a</h2>
         <div class="tabela-scroll">
           <table class="tabela-movel tabela-texto tabela-reservas">
-            <thead><tr><th>Dia</th><th>Cobradas</th><th>Antes do check-in</th><th>Depois do check-in</th><th>Cart&atilde;o inv&aacute;lido</th><th>Valor</th></tr></thead>
+            <thead><tr><th>Dia</th><th>Cobradas pela equipe</th><th>Antes do check-in</th><th>Depois do check-in</th><th>Recep&ccedil;&atilde;o</th><th>Cart&atilde;o inv&aacute;lido</th><th>Valor (equipe)</th></tr></thead>
             <tbody id="relatorioCobrancaDias"></tbody>
           </table>
         </div>
@@ -410,6 +440,6 @@
     </main>
   </div>
 </div>
-<script src="/static/app.js?v=18"></script>
+<script src="/static/app.js?v=19"></script>
 </body>
 </html>

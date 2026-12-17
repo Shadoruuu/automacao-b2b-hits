@@ -214,6 +214,19 @@ def _criar_credito(conn) -> None:
         arquivo TEXT NOT NULL,
         totais_json TEXT NOT NULL
     );
+    -- Cobranças feitas pela recepção, lançadas na tela de Relatórios (pedido de
+    -- 2026-12-16): entram nos relatórios pelo dia da cobrança.
+    CREATE TABLE IF NOT EXISTS credito_recepcao (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        dia TEXT NOT NULL,
+        hotel TEXT,
+        quantidade INTEGER NOT NULL CHECK(quantidade > 0),
+        valor REAL,
+        observacao TEXT,
+        usuario TEXT NOT NULL,
+        lancada_em TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS credito_recepcao_dia ON credito_recepcao(dia);
     CREATE INDEX IF NOT EXISTS credito_marcas_reserva ON credito_marcas(hotel, voucher, tipo, ativa);
     CREATE INDEX IF NOT EXISTS credito_marcas_hits ON credito_marcas(hits, id);
     """)
