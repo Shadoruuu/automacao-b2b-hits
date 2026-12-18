@@ -57,7 +57,12 @@ B2B, BestBuy, Coobrastur, Paytrack, reservas sem canal e os demais ficam de fora
    **"conferência"** liga pra uma diferença aberta daquela reserva na aba
    Conferência.
 5. **Crédito › Cobranças:** relatório de quem cobrou o quê no dia, com total
-   por pessoa e exportação em Excel (CSV), PDF (pela impressão) e Word.
+   por pessoa e exportação em Excel (CSV), impressão e Word.
+   **"PDF do dia"** baixa o PDF no modelo da equipe (COBRANÇAS - DD_MM):
+   uma linha por reserva marcada no dia, separada por hotel; "Já cobrei" sai
+   VALIDO e "Cartão inválido" sai INVALIDO (com as duas marcas, vale a
+   cobrança). Booking, Expedia, Decolar, HRS e o motor saem com o próprio
+   nome; os demais, como OPERADORA, com o nome na observação.
 6. **Crédito › Relatórios:** veja a seção abaixo.
 
 ## Relatórios (extrator de qualquer período; o do mês sai todo dia 10)

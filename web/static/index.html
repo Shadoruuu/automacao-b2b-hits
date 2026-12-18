@@ -271,8 +271,9 @@
               <label for="cobrancasDia">Dia</label>
               <input id="cobrancasDia" type="date">
             </div>
+            <button id="btnPdfDia" type="button" onclick="baixarPdfDia()">PDF do dia</button>
             <button class="btn-secundario" type="button" onclick="exportarCobrancas('excel')">Excel</button>
-            <button class="btn-secundario" type="button" onclick="exportarCobrancas('pdf')">PDF</button>
+            <button class="btn-secundario" type="button" onclick="exportarCobrancas('pdf')">Imprimir</button>
             <button class="btn-secundario" type="button" onclick="exportarCobrancas('word')">Word</button>
           </div>
         </div>
@@ -440,6 +441,6 @@
     </main>
   </div>
 </div>
-<script src="/static/app.js?v=19"></script>
+<script src="/static/app.js?v=21"></script>
 </body>
 </html>

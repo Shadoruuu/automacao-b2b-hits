@@ -545,6 +545,45 @@ def test_extrator_conta_pelo_dia_da_cobranca_e_por_membro(cliente, ambiente, mon
     assert cliente.get("/api/credito/relatorio", params={"de": "2026-12-01", "ate": "2026-12-31"}).json()["mes"] == "2026-12"
 
 
+def test_pdf_do_dia_no_modelo_da_equipe(cliente, monkeypatch):
+    import re
+    from urllib.parse import unquote
+
+    from web import credito_relatorio as rel
+
+    url, hoje = "/api/credito/cobrancas/pdf", HOJE.isoformat()
+    assert cliente.get(url, params={"dia": hoje}).status_code == 404       # nada marcado
+    assert cliente.get(url, params={"dia": "hoje"}).status_code == 400
+    marcas = [  # hotel, voucher, tipo, canal, localizador, ativa
+        ("Tri Hotel Smart Santa Maria", "5", "cobrado", "EXPEDIA", "0123", 1),
+        ("Tri Hotel São João Batista", "4", "cobrado", "EZ LINK", "RES4-1", 1),
+        ("Tri Hotel Executive Lajeado", "2", "cartao_invalido", "MOTOR DE RESERVAS", "RES2-1", 1),
+        ("Tri Hotel Executive Lajeado", "1", "cobrado", "Booking", "5672520414", 1),
+        ("Tri Hotel Executive Lajeado", "1", "cartao_invalido", "Booking", "5672520414", 1),   # vale a cobrança
+        ("Tri Hotel Canela", "9", "cobrado", "BOOKING", "9", 0)]                                # desfeita
+    with banco.connect() as conn:
+        for hotel, voucher, tipo, canal, loc, ativa in marcas:
+            conn.execute("INSERT INTO credito_marcas(hotel, voucher, tipo, linha, usuario, marcada_em, ativa, hits, "
+                         "check_in) VALUES (?, ?, ?, '', 'Ana', ?, ?, 'descartada', ?)",
+                         (hotel, voucher, tipo, f"{hoje}T10:00:00", ativa, hoje))
+            conn.execute("INSERT OR IGNORE INTO credito_acompanhamento(hotel, voucher, localizador, canal, check_in, "
+                         "identificada_em, situacao_inicial, situacao, atualizado_em) "
+                         "VALUES (?, ?, ?, ?, ?, '', 'sem_credito', 'sem_credito', '')",
+                         (hotel, voucher, loc, canal, hoje))
+    html = rel.html_do_dia(hoje)
+    linhas = [re.findall(r"<td[^>]*>(.*?)</td>", l) for l in re.findall(r"<tr[^>]*>(.*?)</tr>", html)[1:]]
+    d = f"{HOJE:%d/%m}"
+    assert sorted(linhas[:2], key=lambda l: l[4]) == [
+        [d, "Ex Lajeado", "BOOKING", "5672520414", "1", "VALIDO", ""],
+        [d, "Ex Lajeado", "MOTOR", "RES2-1", "2", "INVALIDO", ""]]
+    assert linhas[2:] == [[""], [d, "São João Batista", "OPERADORA", "RES4-1", "4", "VALIDO", "EZ LINK"],
+                          [""], [d, "Smart Santa Maria", "EXPEDIA", "0123", "5", "VALIDO", ""]]
+    monkeypatch.setattr(rel, "pdf_do_dia", lambda dia: b"%PDF-teste")   # sem abrir o navegador no teste
+    resposta = cliente.get(url, params={"dia": hoje})
+    assert resposta.headers["content-type"] == "application/pdf" and resposta.content == b"%PDF-teste"
+    assert f"COBRANÇAS - {HOJE:%d_%m}.pdf" in unquote(resposta.headers["content-disposition"])
+
+
 def test_cobrancas_da_recepcao_lancadas_na_tela_entram_no_relatorio(cliente):
     # 2026-12-16: "faça o campo da tela" para as reservas que a recepção cobrou.
     from io import BytesIO

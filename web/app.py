@@ -549,6 +549,20 @@ def cobrancas_credito(dia: str, user=Depends(require_credito)):
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
+@app.get("/api/credito/cobrancas/pdf")
+def pdf_cobrancas_credito(dia: str, user=Depends(require_credito)):
+    """PDF das cobranças do dia no modelo da equipe (COBRANÇAS - DD_MM)."""
+    from urllib.parse import quote
+
+    try:
+        arquivo = credito_relatorio.pdf_do_dia(dia)
+    except (ValueError, LookupError) as erro:
+        raise _erro_credito(erro) from erro
+    return Response(arquivo, media_type="application/pdf", headers={
+        "Content-Disposition": f"attachment; filename=\"cobrancas-{dia}.pdf\"; "
+                               f"filename*=UTF-8''{quote(credito_relatorio.nome_pdf_do_dia(dia))}"})
+
+
 class PedidoRelatorioCredito(BaseModel):
     mes: str   # AAAA-MM (check-in)
 

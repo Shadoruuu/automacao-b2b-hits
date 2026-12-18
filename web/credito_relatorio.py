@@ -25,6 +25,7 @@ import json
 import logging
 import re
 from datetime import date, datetime
+from html import escape
 from io import BytesIO
 from pathlib import Path
 
@@ -693,6 +694,114 @@ def _formato_dos_rotulos(xlsx: bytes) -> bytes:
                 dados_item = re.sub(rb'(<numFmt formatCode="[^"]*")\s*/>', rb'\1 sourceLinked="0"/>', dados_item)
             novo.writestr(item, dados_item)
     return saida.getvalue()
+
+
+# ------------------------------------------------ PDF de cobranças do dia
+# Modelo da equipe ("COBRANÇAS - 15_12"): como cada hotel e canal aparece nela.
+HOTEL_CURTO = {"Tri Hotel & Flat Caxias": "Flat Caxias", "Tri Hotel Executive Criciuma": "Ex Criciúma",
+               "Tri Hotel Executive Osorio": "Osório", "Tri Hotel Florianopolis": "Florianópolis",
+               "Tri Hotel Premium Criciuma": "Premium Criciúma", "Tri Hotel Premium Itapema": "Itapema",
+               "Tri Hotel Xanxere": "Xanxerê"}
+CANAIS_PROPRIOS = ("BOOKING", "EXPEDIA", "DECOLAR", "HRS")   # os outros são OPERADORA, com o nome na observação
+OPERADORAS = ("CANAL TMC", "KOMBIE", "EZ LINK", "PAYTRACK", "BEFLY")
+VALIDO, CARTAO_INVALIDO = "VALIDO", "INVALIDO"
+
+
+def _hotel_curto(hotel: str) -> str:
+    return HOTEL_CURTO.get(hotel) or re.sub(r"^Tri Hotel ", "", hotel).replace("Executive ", "Ex ")
+
+
+def _canal_do_modelo(canal: str | None) -> tuple[str, str]:
+    """(CANAL, OBSERVAÇÃO) do modelo."""
+    texto = " ".join((canal or "").upper().split())
+    if not texto:
+        return "", ""
+    if regras.tipo_do_canal(texto) == "motor":
+        return "MOTOR", ""
+    for nome in CANAIS_PROPRIOS:
+        if nome in texto:
+            return nome, ""
+    return "OPERADORA", next((nome for nome in OPERADORAS if nome in texto), texto)
+
+
+def cobrancas_do_dia(dia: str) -> list[dict]:
+    """Uma linha por reserva marcada no dia: "Já cobrei" = VALIDO, "Cartão inválido" =
+    INVALIDO (com as duas marcas, vale a cobrança). Por hotel e check-in."""
+    quando, _ = periodo(dia, dia)
+    with connect() as conn:
+        marcas = [dict(l) for l in conn.execute("""
+            SELECT m.hotel, m.voucher, m.tipo, m.check_in,
+                COALESCE(NULLIF(a.canal, ''), r.canal) AS canal,
+                COALESCE(NULLIF(a.localizador, ''), r.localizador) AS localizador
+            FROM credito_marcas m
+            LEFT JOIN credito_acompanhamento a ON a.hotel=m.hotel AND a.voucher=m.voucher
+            LEFT JOIN credito_reservas r ON r.hotel=m.hotel AND r.voucher=m.voucher
+            WHERE m.ativa=1 AND substr(m.marcada_em, 1, 10)=? ORDER BY m.marcada_em, m.id""",
+            (quando.isoformat(),))]
+    linhas: dict[tuple, dict] = {}
+    for m in marcas:
+        chave = (m["hotel"], m["voucher"])
+        if chave in linhas and m["tipo"] != "cobrado":
+            continue
+        canal, observacao = _canal_do_modelo(m["canal"])
+        linhas[chave] = {"check_in": m["check_in"], "hotel": m["hotel"], "canal": canal,
+                         "localizador": m["localizador"] or "", "voucher": m["voucher"],
+                         "validade": VALIDO if m["tipo"] == "cobrado" else CARTAO_INVALIDO,
+                         "observacao": observacao}
+    return sorted(linhas.values(), key=lambda l: (regras.sem_acento(l["hotel"]).upper(), l["check_in"] or ""))
+
+
+def nome_pdf_do_dia(dia: str) -> str:
+    return f"COBRANÇAS - {date.fromisoformat(dia):%d_%m}.pdf"
+
+
+ESTILO_PDF_DO_DIA = """
+table { width: 100%; border-collapse: collapse; font: 8.5pt Merriweather, Cambria, Georgia, serif; }
+th, td { border: 1px solid #000; padding: 1.5px 4px; height: 12px; text-align: center; font-weight: normal; }
+tr { break-inside: avoid; }
+td.obs { text-align: left; }
+.cinza { background: #b7b7b7; }
+tr.faixa td { border-left: none; border-right: none; }
+.BOOKING { color: #1155cc; } .VALIDO { color: #188048; } .INVALIDO { color: #cc0000; }
+"""
+
+
+def html_do_dia(dia: str) -> str:
+    """As cobranças do dia no modelo da equipe, com uma faixa cinza entre os hotéis."""
+    linhas = cobrancas_do_dia(dia)
+    if not linhas:
+        raise LookupError("Nenhuma cobrança nem cartão inválido marcado neste dia.")
+    corpo, anterior = [], None
+    for l in linhas:
+        if anterior and l["hotel"] != anterior:
+            corpo.append('<tr class="faixa"><td class="cinza" colspan="7"></td></tr>')
+        anterior = l["hotel"]
+        check_in = f"{date.fromisoformat(l['check_in'][:10]):%d/%m}" if l["check_in"] else ""
+        obs = escape(l["observacao"])
+        corpo.append(f"<tr><td>{check_in}</td><td>{escape(_hotel_curto(l['hotel']))}</td>"
+                     f'<td class="{l["canal"]}">{l["canal"]}</td><td>{escape(str(l["localizador"]))}</td>'
+                     f'<td>{escape(str(l["voucher"]))}</td><td class="{l["validade"]}">{l["validade"]}</td>'
+                     f'<td class="obs{"" if obs else " cinza"}">{obs}</td></tr>')
+    titulos = ("CHECK-IN", "HOTEIS", "CANAL", "LOCALIZADOR", "VOUCHER", "VALIDO OU INVALIDO?", "OBSERVAÇÃO")
+    return (f'<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>{nome_pdf_do_dia(dia)[:-4]}</title>'
+            f"<style>{ESTILO_PDF_DO_DIA}</style></head><body><table><thead><tr>"
+            f"{''.join(f'<th>{t}</th>' for t in titulos)}</tr></thead><tbody>{''.join(corpo)}</tbody></table></body></html>")
+
+
+def pdf_do_dia(dia: str) -> bytes:
+    """PDF (A4) das cobranças do dia, pelo Chromium dos robôs, sem abrir janela nem acessar a rede."""
+    from playwright.sync_api import sync_playwright
+
+    html = html_do_dia(dia)
+    with sync_playwright() as p:
+        navegador = p.chromium.launch(headless=True)
+        try:
+            pagina = navegador.new_page()
+            pagina.set_content(html)
+            return pagina.pdf(format="A4", print_background=True,
+                              margin={"top": "18mm", "bottom": "15mm", "left": "15mm", "right": "15mm"})
+        finally:
+            navegador.close()
 
 
 def nome_extrato(inicio: date, fim: date) -> str:

@@ -664,6 +664,19 @@ function baixar(nome,tipo,conteudo){
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([conteudo],{type:tipo}));a.download=nome;
   document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
 }
+// PDF no modelo da equipe: cobradas (VALIDO) e cartões inválidos do dia.
+async function baixarPdfDia(){
+  const dia=document.getElementById("cobrancasDia").value||hojeIso();
+  const botao=document.getElementById("btnPdfDia");
+  botao.disabled=true;
+  try{
+    const r=await fetch(`/api/credito/cobrancas/pdf?dia=${encodeURIComponent(dia)}`);
+    if(r.status===401){showAuthScreen();throw new Error("Sua sessão expirou. Entre novamente.");}
+    if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||"Não foi possível gerar o PDF.");
+    baixar(`COBRANÇAS - ${dia.slice(8,10)}_${dia.slice(5,7)}.pdf`,r.headers.get("content-type"),await r.blob());
+  }catch(e){toast(e.message);}
+  finally{botao.disabled=false;}
+}
 function exportarCobrancas(formato){
   const dia=document.getElementById("cobrancasDia").value||hojeIso();
   if(formato==="pdf"){window.print();return;}   // "Salvar como PDF" na janela de impressão
