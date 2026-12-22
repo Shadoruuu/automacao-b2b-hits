@@ -230,6 +230,9 @@ def _criar_credito(conn) -> None:
     CREATE INDEX IF NOT EXISTS credito_marcas_reserva ON credito_marcas(hotel, voucher, tipo, ativa);
     CREATE INDEX IF NOT EXISTS credito_marcas_hits ON credito_marcas(hits, id);
     """)
+    # "Cobrado pela recepção" (pedido de 2026-12-21): "Já cobrei" feito pela recepção.
+    if "recepcao" not in {c["name"] for c in conn.execute("PRAGMA table_info(credito_marcas)")}:
+        conn.execute("ALTER TABLE credito_marcas ADD COLUMN recepcao INTEGER NOT NULL DEFAULT 0")
     # Gravação que estava no meio quando o servidor caiu: volta para a fila.
     # Anotar é seguro de repetir (o robô vê que a linha já está lá) e remover também.
     conn.execute("UPDATE credito_marcas SET hits='anotar' WHERE hits='anotando'")
@@ -241,6 +244,15 @@ def _criar_credito(conn) -> None:
         SELECT hotel, voucher, localizador, hospede, empresa, canal, check_in, valor,
             coletado_em, situacao, situacao, coletado_em
         FROM credito_reservas WHERE situacao IN ('sem_credito', 'parcial')""")
+    # "Já cobrei" em reserva que a coleta trouxe paga (web.credito._acompanhar_paga),
+    # inclusive a marcada antes de o servidor ter essa regra: entra como cobrada.
+    conn.execute("""
+        INSERT OR IGNORE INTO credito_acompanhamento(hotel, voucher, localizador, hospede, empresa, canal,
+            check_in, valor, identificada_em, situacao_inicial, situacao, paga_em, atualizado_em)
+        SELECT r.hotel, r.voucher, r.localizador, r.hospede, r.empresa, r.canal, r.check_in, r.valor,
+            m.marcada_em, 'paga', 'paga', r.coletado_em, m.marcada_em
+        FROM credito_marcas m JOIN credito_reservas r ON r.hotel=m.hotel AND r.voucher=m.voucher
+        WHERE m.tipo='cobrado' AND m.ativa=1 AND r.situacao='paga'""")
 
 
 def _sql_log() -> str:

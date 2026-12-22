@@ -233,11 +233,13 @@ def cobrar_agora(reserva: dict, cobrada: bool, hoje: date | None = None) -> bool
     return hoje.isoformat() <= reserva["check_in"] <= (hoje + timedelta(days=DIAS_COBRAR_AGORA)).isoformat()
 
 
-def linha_observacao(tipo: str, quando: date, nome: str) -> str:
-    """Linha que vai na Observação Recepção: 'CRÉDITO COBRADO - 15/12/2026 - Nome'."""
+def linha_observacao(tipo: str, quando: date, nome: str, recepcao: bool = False) -> str:
+    """Linha que vai na Observação Recepção: 'CRÉDITO COBRADO - 15/12/2026 - Nome'
+    ('CRÉDITO COBRADO PELA RECEPÇÃO - ...' quando foi a recepção que cobrou)."""
     if tipo not in TIPOS_MARCA:
         raise ValueError(f"Marca desconhecida: {tipo}")
     nome = " ".join(str(nome or "").split())
     if not nome:
         raise ValueError("Falta o nome de quem marcou.")
-    return f"{TIPOS_MARCA[tipo]} - {quando.strftime('%d/%m/%Y')} - {nome}"
+    rotulo = TIPOS_MARCA[tipo] + (" PELA RECEPÇÃO" if recepcao and tipo == "cobrado" else "")
+    return f"{rotulo} - {quando.strftime('%d/%m/%Y')} - {nome}"

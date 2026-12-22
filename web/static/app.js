@@ -529,7 +529,8 @@ function preencherSelect(id,valores,rotuloVazio){
   if(valores.includes(atual))sel.value=atual;
 }
 function filtroCreditoAba(x,aba){
-  if(aba==="agora")return x.cobrar_agora;
+  // Com o filtro de check-in preenchido, vale o período escolhido no lugar dos próximos 3 dias.
+  if(aba==="agora")return periodoCreditoEscolhido()?x.situacao!=="paga"&&!x.cobrada&&x.check_in>=hojeIso():x.cobrar_agora;
   if(aba==="invalido")return Boolean(x.cartao_invalido);
   if(aba==="todas")return true;
   return x.situacao===aba;
@@ -550,6 +551,7 @@ function marcaCredito(m,rotulo){
   const [texto,classe]=HITS_MARCA[m.hits]||[m.hits,"s-neutro"];
   return `<div class="marca-credito"><strong>${esc(rotulo)}</strong> · ${esc(m.usuario)} · ${dataHora(m.marcada_em)}<br><span class="status ${classe}">${esc(texto)}</span>${m.hits==="erro"&&m.hits_detalhe?`<small class="detalhe">${esc(m.hits_detalhe)}</small>`:""}${m.hits==="erro"?` <button class="secondary mini" type="button" data-repetir="${m.id}">Tentar de novo</button>`:""}</div>`;
 }
+function periodoCreditoEscolhido(){return Boolean(document.getElementById("creditoDe").value||document.getElementById("creditoAte").value);}
 function renderCredito(){
   const todas=credito.reservas, rc=credito.robo, rh=credito.robo_hits;
   const sel=document.getElementById("creditoDias");
@@ -573,7 +575,7 @@ function renderCredito(){
   document.querySelectorAll("#creditoAbas [data-aba]").forEach(b=>{b.querySelector("span").textContent=filtradas.filter(x=>filtroCreditoAba(x,b.dataset.aba)).length;});
   const visiveis=filtradas.filter(x=>filtroCreditoAba(x,creditoAba));
   const corpo=document.getElementById("creditoCorpo");
-  if(!visiveis.length){corpo.innerHTML=`<tr><td colspan="7" class="vazio">${!u?"Clique em “Coletar agora” para buscar as reservas no HITS.":creditoAba==="agora"?"Nada a cobrar agora: nenhuma reserva com check-in nos próximos dias sem crédito.":"Nenhuma reserva nesta lista."}</td></tr>`;return;}
+  if(!visiveis.length){corpo.innerHTML=`<tr><td colspan="7" class="vazio">${!u?"Clique em “Coletar agora” para buscar as reservas no HITS.":creditoAba==="agora"?(periodoCreditoEscolhido()?"Nada a cobrar no período de check-in escolhido.":`Nada a cobrar com check-in nos próximos ${credito.dias.cobrar_agora} dias. Para ver outras datas, preencha “Check-in de / até”.`):"Nenhuma reserva nesta lista."}</td></tr>`;return;}
   const atual=rh.rodando?rh.atual?.localizador:null;
   corpo.innerHTML=visiveis.map(x=>{
     const [st,cs]=SITUACAO_CREDITO[x.situacao]||[x.situacao,"s-neutro"];
@@ -581,7 +583,11 @@ function renderCredito(){
     const aCobrar=x.situacao!=="paga";
     const botoes=[];
     if(x.cobrada)botoes.push(`<button class="secondary mini" type="button" data-desfazer="cobrado" ${ocupada?"disabled":""}>Desfazer</button>`);
-    else if(aCobrar)botoes.push(`<button class="mini" type="button" data-marcar="cobrado" ${ocupada?"disabled":""}>Já cobrei</button>`);
+    else{
+      const dica=aCobrar?"":` title="Já veio com crédito na coleta: marque se foi cobrada, para entrar no relatório de cobranças"`;
+      botoes.push(`<button class="${aCobrar?"":"secondary "}mini" type="button" data-marcar="cobrado" ${ocupada?"disabled":""}${dica}>Já cobrei</button>`);
+      botoes.push(`<button class="secondary mini" type="button" data-marcar="cobrado" data-recepcao="1" ${ocupada?"disabled":""}${dica}>Cobrado pela recepção</button>`);
+    }
     if(x.cartao_invalido)botoes.push(`<button class="secondary mini" type="button" data-desfazer="cartao_invalido" ${ocupada?"disabled":""}>Desfazer cartão inválido</button>`);
     else if(aCobrar&&!x.cobrada)botoes.push(`<button class="danger-button mini" type="button" data-marcar="cartao_invalido" ${ocupada?"disabled":""}>Cartão inválido</button>`);
     const conf=x.conferencia?`<a href="#conferencia" class="tag-conferencia" data-conferencia="${esc(x.conferencia.localizador)}" title="${esc(x.conferencia.detalhe||"Diferença aberta na conferência")}">conferência</a>`:"";
@@ -592,7 +598,7 @@ function renderCredito(){
       <td data-rotulo="Reserva"><strong>${esc(x.hospede||"—")}</strong><small>Voucher ${esc(x.voucher)}${x.localizador?` · ${esc(x.localizador)}`:""}</small>${x.canal?`<small>${esc(x.canal)}</small>`:""}${conf}</td>
       <td data-rotulo="Empresa">${esc(x.empresa||"—")}</td>
       <td data-rotulo="Crédito"><span class="status ${cs}">${st}</span><small>${x.situacao==="parcial"?`${brl(x.valor_pago)} de ${brl(x.valor)}`:brl(x.valor)}</small></td>
-      <td data-rotulo="Cobrança">${marcaCredito(x.cartao_invalido,"Cartão inválido")}${marcaCredito(x.cobrada,"Cobrado")}${desfeita}${!x.cobrada&&!x.cartao_invalido&&!desfeita?"—":""}</td>
+      <td data-rotulo="Cobrança">${marcaCredito(x.cartao_invalido,"Cartão inválido")}${marcaCredito(x.cobrada,x.cobrada?.recepcao?"Cobrado pela recepção":"Cobrado")}${desfeita}${!x.cobrada&&!x.cartao_invalido&&!desfeita?"—":""}</td>
       <td class="acao"><div class="acao-botoes">${botoes.join("")}</div></td>
     </tr>`;}).join("");
 }
@@ -609,13 +615,13 @@ async function anotarPendentesCredito(){
   try{await api("/api/credito/anotar",{method:"POST"});toast("Anotações enviadas ao HITS.");await carregarCredito();}
   catch(e){toast(e.message);}
 }
-async function marcarCredito(hotel,voucher,tipo,desfazer){
+async function marcarCredito(hotel,voucher,tipo,desfazer,recepcao=false){
   const x=credito.reservas.find(r=>r.hotel===hotel&&r.voucher===voucher)||{};
   if(tipo==="cartao_invalido"&&!desfazer&&!await confirmar({titulo:"Marcar cartão inválido?",texto:`O robô vai acrescentar “CARTÃO INVÁLIDO - data - seu nome” na Observação Recepção da reserva ${voucher} (${x.hospede||hotel}) no HITS. A linha fica vermelha para a equipe.`,ok:"Marcar cartão inválido",perigo:true}))return;
   if(desfazer&&!await confirmar({titulo:"Desfazer a marca?",texto:"Se a linha já foi anotada no HITS, o robô tira essa linha da Observação Recepção (o resto da observação fica como está).",ok:"Desfazer"}))return;
   try{
-    await api(`/api/credito/${desfazer?"desfazer":"marcar"}`,{method:"POST",body:JSON.stringify({hotel,voucher,tipo})});
-    toast(desfazer?"Marca desfeita.":tipo==="cobrado"?"Marcada como cobrada. Anotando no HITS…":"Cartão inválido marcado. Anotando no HITS…");
+    await api(`/api/credito/${desfazer?"desfazer":"marcar"}`,{method:"POST",body:JSON.stringify({hotel,voucher,tipo,recepcao})});
+    toast(desfazer?"Marca desfeita.":recepcao?"Marcada como cobrada pela recepção.":tipo==="cobrado"&&x.situacao==="paga"?"Marcada como cobrada: entra no relatório de cobranças.":tipo==="cobrado"?"Marcada como cobrada. Anotando no HITS…":"Cartão inválido marcado. Anotando no HITS…");
     await carregarCredito();
   }catch(e){toast(e.message);await carregarCredito().catch(()=>{});}
 }
@@ -630,7 +636,7 @@ document.getElementById("creditoCorpo").addEventListener("click",event=>{
   const conf=event.target.closest("[data-conferencia]");
   if(conf){event.preventDefault();document.getElementById("conferenciaBusca").value=conf.dataset.conferencia;showTab("conferencia");return;}
   const rep=event.target.closest("[data-repetir]");if(rep){repetirMarcaCredito(rep.dataset.repetir);return;}
-  const m=event.target.closest("[data-marcar]");if(m&&linha){marcarCredito(linha.dataset.hotel,linha.dataset.voucher,m.dataset.marcar,false);return;}
+  const m=event.target.closest("[data-marcar]");if(m&&linha){marcarCredito(linha.dataset.hotel,linha.dataset.voucher,m.dataset.marcar,false,Boolean(m.dataset.recepcao));return;}
   const d=event.target.closest("[data-desfazer]");if(d&&linha)marcarCredito(linha.dataset.hotel,linha.dataset.voucher,d.dataset.desfazer,true);
 });
 
@@ -645,17 +651,17 @@ async function carregarCobrancas(){
     +`<div class="cartao ok"><div class="rotulo">Total do dia</div><div class="valor">${cobrancas.total.quantidade}</div><div class="detalhe">${brl(cobrancas.total.valor)}</div></div>`;
   document.getElementById("cobrancasCorpo").innerHTML=cobrancas.cobrancas.map(c=>{const [t,cl]=HITS_MARCA[c.hits]||[c.hits,"s-neutro"];return `<tr>
     <td data-rotulo="Hora">${new Date(c.marcada_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}</td>
-    <td data-rotulo="Quem cobrou">${esc(c.usuario)}</td>
+    <td data-rotulo="Quem cobrou">${c.recepcao?`Recepção <small>marcado por ${esc(c.usuario)}</small>`:esc(c.usuario)}</td>
     <td data-rotulo="Hotel">${esc(c.hotel)}</td>
     <td data-rotulo="Reserva"><strong>${esc(c.hospede||"—")}</strong><small>Voucher ${esc(c.voucher)}${c.empresa?` · ${esc(c.empresa)}`:""}</small></td>
     <td data-rotulo="Check-in">${dataCurta(c.check_in)}</td>
-    <td data-rotulo="Valor">${brl(c.valor)}</td>
+    <td data-rotulo="Valor">${brl(c.valor)}${c.situacao==="parcial"?`<small><span class="status s-pendente">Parcial</span></small>`:""}</td>
     <td data-rotulo="No HITS"><span class="status ${cl}">${esc(t)}</span></td></tr>`;}).join("")||`<tr><td colspan="7" class="vazio">Ninguém marcou “Já cobrei” neste dia.</td></tr>`;
 }
 function linhasCobrancas(){
   const valor=v=>Number(v||0).toFixed(2).replace(".",",");
-  return [["Hora","Quem cobrou","Hotel","Hóspede","Voucher","Empresa","Check-in","Valor"],
-    ...cobrancas.cobrancas.map(c=>[new Date(c.marcada_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}),c.usuario,c.hotel,c.hospede||"",c.voucher,c.empresa||"",dataCurta(c.check_in),valor(c.valor)]),
+  return [["Hora","Quem cobrou","Hotel","Hóspede","Voucher","Empresa","Check-in","Valor","Observação"],
+    ...cobrancas.cobrancas.map(c=>[new Date(c.marcada_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}),c.recepcao?`Recepção (marcado por ${c.usuario})`:c.usuario,c.hotel,c.hospede||"",c.voucher,c.empresa||"",dataCurta(c.check_in),valor(c.valor),c.situacao==="parcial"?"PARCIAL":""]),
     [],["Quem cobrou","Reservas","Valor"],
     ...cobrancas.por_pessoa.map(p=>[p.usuario,String(p.quantidade),valor(p.valor)]),
     ["Total",String(cobrancas.total.quantidade),valor(cobrancas.total.valor)]];
@@ -664,18 +670,29 @@ function baixar(nome,tipo,conteudo){
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([conteudo],{type:tipo}));a.download=nome;
   document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
 }
-// PDF no modelo da equipe: cobradas (VALIDO) e cartões inválidos do dia.
-async function baixarPdfDia(){
-  const dia=document.getElementById("cobrancasDia").value||hojeIso();
-  const botao=document.getElementById("btnPdfDia");
+async function baixarPdf(url,nome,botao){
   botao.disabled=true;
   try{
-    const r=await fetch(`/api/credito/cobrancas/pdf?dia=${encodeURIComponent(dia)}`);
+    const r=await fetch(url);
     if(r.status===401){showAuthScreen();throw new Error("Sua sessão expirou. Entre novamente.");}
     if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||"Não foi possível gerar o PDF.");
-    baixar(`COBRANÇAS - ${dia.slice(8,10)}_${dia.slice(5,7)}.pdf`,r.headers.get("content-type"),await r.blob());
+    baixar(nome,"application/pdf",await r.blob());
   }catch(e){toast(e.message);}
   finally{botao.disabled=false;}
+}
+function diaArquivo(dia){return `${dia.slice(8,10)}_${dia.slice(5,7)}`;}
+// PDF no modelo da equipe: cobradas (VALIDO) e cartões inválidos do dia.
+function baixarPdfDia(){
+  const dia=document.getElementById("cobrancasDia").value||hojeIso();
+  return baixarPdf(`/api/credito/cobrancas/pdf?dia=${encodeURIComponent(dia)}`,`COBRANÇAS - ${diaArquivo(dia)}.pdf`,document.getElementById("btnPdfDia"));
+}
+// Reservas com check-in no período: todas, cobradas ou não cobradas.
+function baixarPdfSituacao(){
+  const {de,ate}=periodoRelatorio(),quais=document.getElementById("situacaoQuais");
+  if(!de||!ate){toast("Escolha o período (de/até).");return;}
+  if(ate<de){toast("A data final é antes da inicial.");return;}
+  const nome=`CRÉDITO - ${quais.selectedOptions[0].textContent.toUpperCase()} - ${diaArquivo(de)} a ${diaArquivo(ate)}.pdf`;
+  return baixarPdf(`/api/credito/relatorio/situacao?de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}&quais=${quais.value}`,nome,document.getElementById("btnPdfSituacao"));
 }
 function exportarCobrancas(formato){
   const dia=document.getElementById("cobrancasDia").value||hojeIso();
@@ -710,7 +727,7 @@ async function carregarRelatorioCredito(){
   document.getElementById("relatorioCartoes").innerHTML=
     cartao("Identificadas",t.identificadas,"sem crédito ou parcial")
     +cartao("Cobradas ou pagas antes do check-in",t.antes_do_check_in,de(t.antes_do_check_in),"ok")
-    +cartao("Cobradas pela equipe",t.cobradas,de(t.cobradas))
+    +cartao("Cobradas (equipe ou recepção)",t.cobradas,de(t.cobradas))
     +cartao("Pagas no HITS",t.pagas,de(t.pagas))
     +cartao("Cartão inválido",t.invalidas,de(t.invalidas),t.invalidas?"falha":"")
     +cartao("Não cobradas",t.nao_cobradas,de(t.nao_cobradas))
@@ -722,7 +739,7 @@ async function carregarRelatorioCredito(){
     cartao("Cobradas pela equipe",c.cobradas,brl(c.valor)+" em reservas","ok")
     +cartao("Antes do check-in",c.antes,doTotal(c.antes))
     +cartao("Depois do check-in",c.depois,doTotal(c.depois))
-    +cartao("Cobradas pela recepção",r.totais_recepcao.reservas,r.totais_recepcao.valor?brl(r.totais_recepcao.valor):"lançadas aqui embaixo")
+    +cartao("Cobradas pela recepção",r.totais_recepcao.reservas,[r.totais_recepcao.marcadas?`${r.totais_recepcao.marcadas} marcada(s) na lista`:"",r.totais_recepcao.valor?brl(r.totais_recepcao.valor):""].filter(Boolean).join(" · ")||"marcadas na lista ou lançadas aqui embaixo")
     +cartao("Total cobradas",c.cobradas+r.totais_recepcao.reservas,"equipe + recepção","ok")
     +cartao("Cartões inválidos marcados",c.invalidas,"",c.invalidas?"falha":"");
   const selHotel=document.getElementById("recepcaoHotel"),escolhido=selHotel.value;

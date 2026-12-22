@@ -460,6 +460,7 @@ class PedidoMarcaCredito(BaseModel):
     hotel: str
     voucher: str
     tipo: str   # 'cobrado' (Já cobrei) ou 'cartao_invalido'
+    recepcao: bool = False   # 'cobrado' feito pela recepção
 
 
 def _erro_credito(erro: Exception) -> HTTPException:
@@ -502,7 +503,7 @@ def refazer_credito(user=Depends(require_credito)):
 @app.post("/api/credito/marcar")
 def marcar_credito(data: PedidoMarcaCredito, user=Depends(require_credito)):
     try:
-        return credito.marcar(user["display_name"], data.hotel, data.voucher, data.tipo)
+        return credito.marcar(user["display_name"], data.hotel, data.voucher, data.tipo, recepcao=data.recepcao)
     except (LookupError, ValueError, credito.MarcaOcupada) as erro:
         raise _erro_credito(erro) from erro
 
@@ -549,18 +550,34 @@ def cobrancas_credito(dia: str, user=Depends(require_credito)):
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
+def _resposta_pdf(arquivo: bytes, nome_simples: str, nome: str) -> Response:
+    """Download do PDF; `nome_simples` (sem acento) é para navegador que não lê filename*."""
+    from urllib.parse import quote
+
+    return Response(arquivo, media_type="application/pdf", headers={
+        "Content-Disposition": f"attachment; filename=\"{nome_simples}\"; filename*=UTF-8''{quote(nome)}"})
+
+
 @app.get("/api/credito/cobrancas/pdf")
 def pdf_cobrancas_credito(dia: str, user=Depends(require_credito)):
     """PDF das cobranças do dia no modelo da equipe (COBRANÇAS - DD_MM)."""
-    from urllib.parse import quote
-
     try:
         arquivo = credito_relatorio.pdf_do_dia(dia)
     except (ValueError, LookupError) as erro:
         raise _erro_credito(erro) from erro
-    return Response(arquivo, media_type="application/pdf", headers={
-        "Content-Disposition": f"attachment; filename=\"cobrancas-{dia}.pdf\"; "
-                               f"filename*=UTF-8''{quote(credito_relatorio.nome_pdf_do_dia(dia))}"})
+    return _resposta_pdf(arquivo, f"cobrancas-{dia}.pdf", credito_relatorio.nome_pdf_do_dia(dia))
+
+
+@app.get("/api/credito/relatorio/situacao")
+def pdf_situacao_credito(de: str, ate: str, quais: str = "todas", user=Depends(require_credito)):
+    """PDF das reservas do período (check-in): todas, só as cobradas ou só as não cobradas."""
+    try:
+        inicio, fim = credito_relatorio.periodo(de, ate)
+        arquivo = credito_relatorio.pdf_da_situacao(inicio, fim, quais)
+    except (ValueError, LookupError) as erro:
+        raise _erro_credito(erro) from erro
+    return _resposta_pdf(arquivo, f"credito-{quais}-{inicio}-a-{fim}.pdf",
+                         credito_relatorio.nome_pdf_da_situacao(inicio, fim, quais))
 
 
 class PedidoRelatorioCredito(BaseModel):

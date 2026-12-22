@@ -307,6 +307,77 @@ def test_ja_cobrei_anota_no_hits_e_desfazer_tira(cliente, ambiente):
     assert log["totais"]["credito"] >= 3          # coleta, anotação e retirada
 
 
+def test_ja_cobrei_em_reserva_que_ja_veio_paga_entra_nos_relatorios(cliente, ambiente, monkeypatch):
+    # 2026-12-21: a equipe cobrou antes da coleta passar; a reserva já veio com crédito.
+    from web import credito_relatorio as rel
+
+    api, _, _ = ambiente
+    monkeypatch.delenv("CREDITO_ANOTAR_HITS")
+    hoje = HOJE.isoformat()
+    api.por_hotel["Hotel A"] = [_item("300", hoje, "Total")]
+    credito._coletar("Arthur", ["Hotel A"], hoje, hoje)
+    assert rel.dados_periodo(HOJE, HOJE)["reservas"] == []          # paga na coleta: fora dos relatórios
+    assert cliente.post("/api/credito/marcar", json={"hotel": "Hotel A", "voucher": "300",
+                                                     "tipo": "cobrado"}).status_code == 200
+    d = rel.dados_periodo(HOJE, HOJE)
+    assert [(r["voucher"], r["resultado"]) for r in d["reservas"]] == [("300", rel.COBRADA)]
+    assert d["totais_cobranca"]["cobradas"] == 1
+    assert [l["status"] for l in rel.situacao_do_periodo(HOJE, HOJE, "cobradas")] == ["COBRADA"]
+    assert [l["voucher"] for l in rel.cobrancas_do_dia(hoje)] == ["300"]
+    credito._coletar("Arthur", ["Hotel A"], hoje, hoje)               # a coleta seguinte não muda nada
+    assert rel.dados_periodo(HOJE, HOJE)["reservas"][0]["resultado"] == rel.COBRADA
+    assert cliente.post("/api/credito/desfazer", json={"hotel": "Hotel A", "voucher": "300",
+                                                       "tipo": "cobrado"}).status_code == 200
+    assert rel.dados_periodo(HOJE, HOJE)["reservas"] == []           # desfez: sai de novo
+    # Marcada quando o servidor ainda não tinha a regra: acerta ao subir.
+    assert cliente.post("/api/credito/marcar", json={"hotel": "Hotel A", "voucher": "300",
+                                                     "tipo": "cobrado"}).status_code == 200
+    with banco.connect() as conn:
+        conn.execute("DELETE FROM credito_acompanhamento WHERE voucher='300'")
+    banco.init_db()
+    assert rel.dados_periodo(HOJE, HOJE)["reservas"][0]["resultado"] == rel.COBRADA
+
+
+def test_cobrado_pela_recepcao_conta_para_a_recepcao(cliente, ambiente, monkeypatch):
+    # 2026-12-21: botão "Cobrado pela recepção" na lista do Crédito.
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from web import credito_relatorio as rel
+
+    api, _, _ = ambiente
+    monkeypatch.delenv("CREDITO_ANOTAR_HITS")
+    hoje = HOJE.isoformat()
+    api.por_hotel["Hotel A"] = [_item("400", hoje, valor=300.0), _item("401", hoje, valor=200.0)]
+    credito._coletar("Arthur", ["Hotel A"], hoje, hoje)
+    resposta = cliente.post("/api/credito/marcar", json={"hotel": "Hotel A", "voucher": "400", "tipo": "cobrado",
+                                                         "recepcao": True})
+    assert resposta.json()["linha"] == f"CRÉDITO COBRADO PELA RECEPÇÃO - {HOJE:%d/%m/%Y} - Arthur"
+    assert cliente.post("/api/credito/marcar", json={"hotel": "Hotel A", "voucher": "401", "tipo": "cartao_invalido",
+                                                     "recepcao": True}).status_code == 400
+    credito.marcar("Ana", "Hotel A", "401", "cobrado")
+    reserva = _reserva(cliente.get("/api/credito").json(), "400")
+    assert reserva["cobrada"]["recepcao"] == 1 and not reserva["cobrar_agora"]
+    cliente.post("/api/credito/recepcao", json={"dia": hoje, "quantidade": 2})
+    d = rel.dados_periodo(HOJE, HOJE)
+    assert d["totais_cobranca"]["cobradas"] == 1 and d["totais_cobranca"]["recepcao"] == 1
+    assert [e["usuario"] for e in d["equipe"]] == ["Ana"]                   # quem clicou não vira membro
+    assert d["totais_recepcao"] == {"reservas": 3, "marcadas": 1, "valor": 300.0}
+    assert d["por_cobranca"][0]["recepcao"] == 3 and d["totais"]["cobradas"] == 2
+    assert {r["voucher"]: r["marcado_por"] for r in d["reservas"]} == {"400": "Arthur (recepção)", "401": "Ana"}
+    assert {l["voucher"]: l["observacao"] for l in rel.cobrancas_do_dia(hoje)} == {"400": "RECEPÇÃO", "401": ""}
+    pessoas = {p["usuario"]: p["quantidade"] for p in credito.cobrancas(hoje)["por_pessoa"]}
+    assert pessoas == {"Ana": 1, "Recepção": 1}
+    wb = load_workbook(BytesIO(cliente.get("/api/credito/relatorio/extrair", params={"de": hoje, "ate": hoje}).content))
+    tipos = {l[5]: l[2] for l in wb["Cobranças"].iter_rows(min_row=2, max_row=3, values_only=True)}
+    assert tipos == {"400": rel.TIPO_RECEPCAO, "401": rel.TIPO_COBRADA}
+    assert rel.TIPO_RECEPCAO in wb["Por dia da cobrança"]["F5"].value
+    assert cliente.post("/api/credito/desfazer", json={"hotel": "Hotel A", "voucher": "400",
+                                                       "tipo": "cobrado"}).status_code == 200
+    assert rel.dados_periodo(HOJE, HOJE)["totais_recepcao"]["marcadas"] == 0
+
+
 def test_ja_cobrei_em_cartao_invalido_tira_a_linha_do_cartao(cliente, ambiente):
     _api, hits, _ = ambiente
     cliente.post("/api/credito/coletar", json={})
@@ -570,6 +641,13 @@ def test_pdf_do_dia_no_modelo_da_equipe(cliente, monkeypatch):
                          "identificada_em, situacao_inicial, situacao, atualizado_em) "
                          "VALUES (?, ?, ?, ?, ?, '', 'sem_credito', 'sem_credito', '')",
                          (hotel, voucher, loc, canal, hoje))
+    with banco.connect() as conn:   # parte do crédito lançada no HITS: PARCIAL na observação
+        conn.execute("UPDATE credito_acompanhamento SET situacao='parcial' WHERE voucher IN ('1', '4')")
+    assert {l["voucher"]: l["observacao"] for l in rel.cobrancas_do_dia(hoje)} == {
+        "1": "PARCIAL", "2": "", "4": "EZ LINK - PARCIAL", "5": ""}
+    assert {c["situacao"] for c in credito.cobrancas(hoje)["cobrancas"] if c["voucher"] in ("1", "4")} == {"parcial"}
+    with banco.connect() as conn:   # quitada depois: o aviso sai
+        conn.execute("UPDATE credito_acompanhamento SET situacao='paga' WHERE voucher IN ('1', '4')")
     html = rel.html_do_dia(hoje)
     linhas = [re.findall(r"<td[^>]*>(.*?)</td>", l) for l in re.findall(r"<tr[^>]*>(.*?)</tr>", html)[1:]]
     d = f"{HOJE:%d/%m}"
@@ -582,6 +660,57 @@ def test_pdf_do_dia_no_modelo_da_equipe(cliente, monkeypatch):
     resposta = cliente.get(url, params={"dia": hoje})
     assert resposta.headers["content-type"] == "application/pdf" and resposta.content == b"%PDF-teste"
     assert f"COBRANÇAS - {HOJE:%d_%m}.pdf" in unquote(resposta.headers["content-disposition"])
+
+
+def test_pdf_de_cobradas_e_nao_cobradas_do_periodo(cliente, monkeypatch):
+    from io import BytesIO
+    from urllib.parse import unquote
+
+    from openpyxl import load_workbook
+
+    from web import credito_relatorio as rel
+
+    d, depois = HOJE.isoformat(), (HOJE + timedelta(days=5)).isoformat()
+    tarde = f"{depois}T10:00:00"
+    reservas = [  # voucher, canal, check-in, situação, paga_em, fora_em, marca
+        ("1", "BOOKING", d, "parcial", None, None, "cobrado"),
+        ("2", "BOOKING", d, "sem_credito", None, None, None),
+        ("3", "EZ LINK", d, "parcial", None, None, None),
+        ("4", "BOOKING", d, "sem_credito", None, None, "cartao_invalido"),
+        ("5", "BOOKING", d, "paga", tarde, None, None),                    # paga só depois do check-in
+        ("6", "BOOKING", d, "sem_credito", None, tarde, None),             # cancelada sem cobrança
+        ("7", "BOOKING", depois, "sem_credito", None, None, None)]         # fora do período
+    with banco.connect() as conn:
+        for v, canal, check_in, situacao, paga, fora, marca in reservas:
+            conn.execute("INSERT INTO credito_acompanhamento(hotel, voucher, canal, check_in, identificada_em, "
+                         "situacao_inicial, situacao, paga_em, fora_em, atualizado_em) "
+                         "VALUES ('Hotel A', ?, ?, ?, ?, 'sem_credito', ?, ?, ?, '')",
+                         (v, canal, check_in, f"{d}T08:00:00", situacao, paga, fora))
+            if marca:
+                conn.execute("INSERT INTO credito_marcas(hotel, voucher, tipo, linha, usuario, marcada_em, hits, "
+                             "check_in) VALUES ('Hotel A', ?, ?, '', 'Ana', ?, 'descartada', ?)",
+                             (v, marca, f"{d}T09:00:00", check_in))
+
+    def status(quais):
+        return {l["voucher"]: l["status"] for l in rel.situacao_do_periodo(HOJE, HOJE, quais)}
+    assert status("todas") == {"1": "COBRADA", "2": "NÃO COBRADA", "3": "NÃO COBRADA", "4": "INVALIDO",
+                               "5": "PAGA NO HITS"}
+    assert set(status("cobradas")) == {"1"} and set(status("nao_cobradas")) == {"2", "3", "4"}
+    linhas = {l["voucher"]: l for l in rel.situacao_do_periodo(HOJE, HOJE)}
+    assert linhas["1"]["observacao"] == "PARCIAL" and linhas["1"]["por"] == f"Ana {HOJE:%d/%m}"
+    assert linhas["3"]["observacao"] == "EZ LINK - PARCIAL" and linhas["2"]["por"] == ""
+    assert "5 reserva(s): 1 cobrada(s), 2 não cobrada(s)" in rel.html_da_situacao(HOJE, HOJE)
+    url = "/api/credito/relatorio/situacao"
+    assert cliente.get(url, params={"de": d, "ate": d, "quais": "x"}).status_code == 400
+    assert cliente.get(url, params={"de": "2026-01-01", "ate": "2026-01-02"}).status_code == 404
+    monkeypatch.setattr(rel, "pdf_da_situacao", lambda *a: b"%PDF-teste")
+    resposta = cliente.get(url, params={"de": d, "ate": d, "quais": "nao_cobradas"})
+    assert f"CRÉDITO - NÃO COBRADAS - {HOJE:%d_%m} a {HOJE:%d_%m}.pdf" in unquote(resposta.headers["content-disposition"])
+    # No Excel completo, PARCIAL também vai na coluna Observação.
+    wb = load_workbook(BytesIO(cliente.get("/api/credito/relatorio/extrair", params={"de": d, "ate": d}).content))
+    parciais = [l[2] for l in wb["Reservas"].iter_rows(min_row=2, max_row=9, values_only=True) if l[12] == "PARCIAL"]
+    assert sorted(parciais) == ["1", "3"]
+    assert [l[5] for l in wb["Cobranças"].iter_rows(min_row=2, max_row=9, values_only=True) if l[11] == "PARCIAL"] == ["1"]
 
 
 def test_cobrancas_da_recepcao_lancadas_na_tela_entram_no_relatorio(cliente):
@@ -601,7 +730,7 @@ def test_cobrancas_da_recepcao_lancadas_na_tela_entram_no_relatorio(cliente):
     assert cliente.post("/api/credito/recepcao", json={"dia": "ontem", "quantidade": 1}).status_code == 400
     assert cliente.post("/api/credito/recepcao", json={"dia": hoje, "quantidade": 1, "valor": -1}).status_code == 400
     previa = cliente.get("/api/credito/relatorio", params={"de": ontem, "ate": hoje}).json()
-    assert previa["totais_recepcao"] == {"reservas": 5, "valor": 450.5}
+    assert previa["totais_recepcao"] == {"reservas": 5, "marcadas": 0, "valor": 450.5}
     assert [d["recepcao"] for d in previa["por_cobranca"]] == [2, 3]
     assert [x["quantidade"] for x in previa["recepcao"]] == [2, 3]
     assert cliente.get("/api/credito/relatorio", params={"de": hoje, "ate": hoje}).json()["totais_recepcao"]["reservas"] == 3

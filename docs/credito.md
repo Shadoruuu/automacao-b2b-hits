@@ -45,11 +45,20 @@ B2B, BestBuy, Coobrastur, Paytrack, reservas sem canal e os demais ficam de fora
 ## Como usar
 
 1. A tela abre em **"Cobrar agora"** (check-in nos próximos 3 dias sem crédito
-   ou parcial). **"Coletar agora"** busca no HITS (período de check-in
+   ou parcial). Com "Check-in de / até" preenchido, ela mostra o que falta
+   cobrar no período escolhido. **"Coletar agora"** busca no HITS (período de check-in
    padrão 3 dias, ajustável até 60). Sem clique, nada é coletado.
 2. **"Já cobrei"** tira a reserva de "Cobrar agora" pra toda a equipe (com seu
    nome e hora). Quando o HITS mostrar o crédito, ela vai
    para "Pagas" na próxima coleta.
+   Reserva que a coleta já trouxe com crédito (aba **Pagas**) também tem
+   "Já cobrei": use quando a equipe cobrou antes de a coleta passar. Ela entra
+   no relatório de cobranças e nos relatórios do período como cobrada.
+   **"Cobrado pela recepção"** é o mesmo "Já cobrei", para quando foi a
+   recepção que cobrou: a reserva sai de "Cobrar agora", a linha no HITS
+   (quando ligada) diz "CRÉDITO COBRADO PELA RECEPÇÃO", e nos relatórios ela
+   conta para a recepção, não para quem clicou. Nos PDFs sai "RECEPÇÃO" na
+   observação. "Desfazer" vale para as duas.
 3. **"Cartão inválido"** marca a reserva (a linha fica vermelha pra equipe).
    Quando for cobrada, use "Já cobrei" nela: o cartão inválido sai e fica o
    crédito cobrado.
@@ -107,6 +116,19 @@ B2B, BestBuy, Coobrastur, Paytrack, reservas sem canal e os demais ficam de fora
   resultado), **Cobranças** (todas as cobranças e cartões inválidos marcados
   no período, com quem e quando) e **Recepção** (o que foi lançado na tela,
   e onde dá para digitar à mão).
+
+### Reservas cobradas e não cobradas (PDF)
+
+Em **Crédito › Relatórios**, escolha De / Até (check-in), depois "Cobradas e
+não cobradas", "Cobradas" ou "Não cobradas", e clique em **"Baixar PDF"**. Cada
+linha diz se foi cobrada, quem marcou e em que dia. "Não cobradas" inclui as de
+cartão inválido. As pagas no HITS sem "Já cobrei" só saem na opção com todas, e
+as canceladas sem cobrança não entram.
+
+**PARCIAL** aparece na observação quando o HITS mostra só parte do crédito na
+última coleta: neste PDF, no PDF do dia, na exportação de Cobranças e nas abas
+Reservas e Cobranças do Excel. Se a reserva for quitada, o aviso sai na coleta
+seguinte.
 
 ### Preencher à mão
 

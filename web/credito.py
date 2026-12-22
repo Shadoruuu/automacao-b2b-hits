@@ -290,16 +290,20 @@ def listar(hoje: date | None = None) -> list[dict]:
 
 def _marca_publica(linha) -> dict:
     return {k: linha[k] for k in ("id", "tipo", "linha", "usuario", "marcada_em", "hits", "hits_detalhe",
-                                  "hits_em", "ativa")}
+                                  "hits_em", "ativa", "recepcao")}
 
 
 # ------------------------------------------------------------------ marcas
-def marcar(usuario: str, hotel: str, voucher: str, tipo: str, hoje: date | None = None) -> dict:
-    """"Já cobrei" (tipo cobrado) ou "Cartão inválido". "Já cobrei" numa
-    reserva com cartão inválido desfaz o cartão inválido (a linha sai do HITS)."""
+def marcar(usuario: str, hotel: str, voucher: str, tipo: str, hoje: date | None = None,
+           recepcao: bool = False) -> dict:
+    """"Já cobrei" (tipo cobrado; `recepcao`: foi a recepção que cobrou) ou
+    "Cartão inválido". "Já cobrei" numa reserva com cartão inválido desfaz o
+    cartão inválido (a linha sai do HITS)."""
     if tipo not in regras.TIPOS_MARCA:
         raise ValueError("Marca desconhecida.")
-    linha = regras.linha_observacao(tipo, hoje or date.today(), usuario)
+    if recepcao and tipo != "cobrado":
+        raise ValueError("Só a cobrança pode ser marcada como feita pela recepção.")
+    linha = regras.linha_observacao(tipo, hoje or date.today(), usuario, recepcao)
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         reserva = conn.execute("SELECT * FROM credito_reservas WHERE hotel=? AND voucher=?",
@@ -315,13 +319,15 @@ def marcar(usuario: str, hotel: str, voucher: str, tipo: str, hoje: date | None 
                     raise MarcaOcupada("O robô está anotando o cartão inválido desta reserva no HITS. "
                                        "Espere terminar (cerca de 1 min).")
                 _desfazer(conn, invalido, usuario)
+        if tipo == "cobrado" and reserva["situacao"] not in regras.A_COBRAR:
+            _acompanhar_paga(conn, reserva)
         hits, detalhe = ("anotar", None) if anotar_no_hits() else ("descartada", SO_NO_SISTEMA)
         marca_id = conn.execute("""
             INSERT INTO credito_marcas(hotel, voucher, tipo, linha, usuario, marcada_em, hits, hits_detalhe,
-                hospede, empresa, check_in, valor, situacao)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                hospede, empresa, check_in, valor, situacao, recepcao)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (hotel, voucher, tipo, linha, usuario, now(), hits, detalhe, reserva["hospede"], reserva["empresa"],
-             reserva["check_in"], reserva["valor"], reserva["situacao"])).lastrowid
+             reserva["check_in"], reserva["valor"], reserva["situacao"], int(recepcao))).lastrowid
     disparar_escrita(usuario)
     return {"id": marca_id, "linha": linha}
 
@@ -335,7 +341,28 @@ def desfazer(usuario: str, hotel: str, voucher: str, tipo: str) -> None:
         if marca["hits"] in ("anotando", "removendo"):
             raise MarcaOcupada("O robô está anotando esta reserva no HITS agora. Espere terminar (cerca de 1 min).")
         _desfazer(conn, marca, usuario)
+        if tipo == "cobrado":
+            _tirar_paga_do_acompanhamento(conn, hotel, voucher)
     disparar_escrita(usuario)
+
+
+# "Já cobrei" numa reserva que a coleta já trouxe com crédito (pedido de 2026-12-21):
+# a equipe cobrou antes de a coleta passar. Ela entra no acompanhamento, com
+# situacao_inicial "paga", para contar nos relatórios como cobrada; desfazer tira.
+def _acompanhar_paga(conn, reserva) -> None:
+    agora = now()
+    conn.execute("""
+        INSERT OR IGNORE INTO credito_acompanhamento(hotel, voucher, localizador, hospede, empresa, canal,
+            check_in, valor, identificada_em, situacao_inicial, situacao, paga_em, atualizado_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'paga', 'paga', ?, ?)""",
+        (reserva["hotel"], reserva["voucher"], reserva["localizador"], reserva["hospede"], reserva["empresa"],
+         reserva["canal"], reserva["check_in"], reserva["valor"], agora, reserva["coletado_em"], agora))
+
+
+def _tirar_paga_do_acompanhamento(conn, hotel: str, voucher: str) -> None:
+    if not _ativa(conn, hotel, voucher, "cobrado") and not _ativa(conn, hotel, voucher, "cartao_invalido"):
+        conn.execute("DELETE FROM credito_acompanhamento WHERE hotel=? AND voucher=? AND situacao_inicial='paga'",
+                     (hotel, voucher))
 
 
 def repetir(usuario: str, marca_id: int) -> None:
@@ -476,6 +503,9 @@ def _escrever_uma(sistema, marca: dict) -> str:
 
 
 # --------------------------------------------------------------- cobranças
+RECEPCAO = "Recepção"
+
+
 def cobrancas(dia: str) -> dict:
     """Relatório "quem cobrou o quê" no dia `dia` (AAAA-MM-DD): marcas "Já cobrei"
     feitas no dia que continuam valendo, e o total por pessoa."""
@@ -485,12 +515,16 @@ def cobrancas(dia: str) -> dict:
         raise ValueError("Data inválida.") from erro
     with connect() as conn:
         linhas = [dict(l) for l in conn.execute("""
-            SELECT id, hotel, voucher, usuario, marcada_em, hospede, empresa, check_in, valor, situacao, hits
-            FROM credito_marcas WHERE tipo='cobrado' AND ativa=1 AND substr(marcada_em, 1, 10)=?
-            ORDER BY usuario COLLATE NOCASE, marcada_em""", (dia,))]
+            SELECT m.id, m.hotel, m.voucher, m.usuario, m.marcada_em, m.hospede, m.empresa, m.check_in, m.valor,
+                COALESCE(a.situacao, m.situacao) AS situacao, m.hits, m.recepcao
+            FROM credito_marcas m
+            LEFT JOIN credito_acompanhamento a ON a.hotel=m.hotel AND a.voucher=m.voucher
+            WHERE m.tipo='cobrado' AND m.ativa=1 AND substr(m.marcada_em, 1, 10)=?
+            ORDER BY m.usuario COLLATE NOCASE, m.marcada_em""", (dia,))]
     pessoas: dict[str, dict] = {}
     for l in linhas:
-        p = pessoas.setdefault(l["usuario"], {"usuario": l["usuario"], "quantidade": 0, "valor": 0.0})
+        quem = RECEPCAO if l["recepcao"] else l["usuario"]   # as da recepção somam juntas
+        p = pessoas.setdefault(quem, {"usuario": quem, "quantidade": 0, "valor": 0.0})
         p["quantidade"] += 1
         p["valor"] = round(p["valor"] + float(l["valor"] or 0), 2)
     return {"dia": dia, "cobrancas": linhas, "por_pessoa": list(pessoas.values()),

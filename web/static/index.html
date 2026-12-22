@@ -311,11 +311,23 @@
           </div>
         </div>
         <p id="relatorioGuardado" class="peq"></p>
+        <h2 class="subtitulo">Reservas cobradas e n&atilde;o cobradas <small class="peq">(em PDF, com check-in no per&iacute;odo De / At&eacute; acima)</small></h2>
+        <div class="barra-filtros nao-imprimir">
+          <div class="campo">
+            <label for="situacaoQuais">Quais reservas</label>
+            <select id="situacaoQuais" style="min-width:16rem">
+              <option value="todas">Cobradas e n&atilde;o cobradas</option>
+              <option value="cobradas">Cobradas</option>
+              <option value="nao_cobradas">N&atilde;o cobradas</option>
+            </select>
+          </div>
+          <button id="btnPdfSituacao" type="button" onclick="baixarPdfSituacao()">Baixar PDF</button>
+        </div>
         <h2 class="subtitulo">Reservas com check-in no per&iacute;odo</h2>
         <div id="relatorioCartoes" class="cartoes"></div>
         <h2 class="subtitulo">Cobran&ccedil;as feitas no per&iacute;odo <small class="peq">(pelo dia em que foram feitas, seja qual for o check-in)</small></h2>
         <div id="relatorioCartoesCobranca" class="cartoes"></div>
-        <h2 class="subtitulo" id="recepcaoTitulo">Cobran&ccedil;as da recep&ccedil;&atilde;o <small class="peq">(lance aqui quantas reservas a recep&ccedil;&atilde;o cobrou: entram no relat&oacute;rio pelo dia da cobran&ccedil;a)</small></h2>
+        <h2 class="subtitulo" id="recepcaoTitulo">Cobran&ccedil;as da recep&ccedil;&atilde;o <small class="peq">(as marcadas com &ldquo;Cobrado pela recep&ccedil;&atilde;o&rdquo; na lista j&aacute; contam; lance aqui as que a recep&ccedil;&atilde;o cobrou fora da lista)</small></h2>
         <form id="recepcaoForm" class="barra-filtros nao-imprimir" aria-labelledby="recepcaoTitulo">
           <div class="campo estreito">
             <label for="recepcaoDia">Dia da cobran&ccedil;a</label>
@@ -441,6 +453,6 @@
     </main>
   </div>
 </div>
-<script src="/static/app.js?v=21"></script>
+<script src="/static/app.js?v=25"></script>
 </body>
 </html>

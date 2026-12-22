@@ -124,9 +124,11 @@ def _totais(linhas: list[dict]) -> dict:
 MAX_DIAS = 366
 TIPO_COBRADA = "Cobrada"           # marca "Já cobrei" (aba Cobranças)
 TIPO_INVALIDO = INVALIDO           # marca "Cartão inválido"
+TIPO_RECEPCAO = "Cobrada pela recepção"   # "Cobrado pela recepção" na tela
 TIPOS_MARCA = {"cobrado": TIPO_COBRADA, "cartao_invalido": TIPO_INVALIDO}
 ANTES = "Antes do check-in"
 DEPOIS = "Depois do check-in"
+PARCIAL = "PARCIAL"
 
 
 def periodo(de: str, ate: str) -> tuple[date, date]:
@@ -146,6 +148,11 @@ def _dias(inicio: date, fim: date) -> list[str]:
     return [date.fromordinal(n).isoformat() for n in range(inicio.toordinal(), fim.toordinal() + 1)]
 
 
+def observacao_credito(situacao: str | None) -> str:
+    """PARCIAL quando o HITS mostra só parte do crédito (pela última coleta que viu a reserva)."""
+    return PARCIAL if situacao == "parcial" else ""
+
+
 def _momento(dia: str, check_in: str | None) -> str:
     if not check_in:
         return ""
@@ -158,6 +165,7 @@ def _totais_cobranca(linhas: list[dict]) -> dict:
             "antes": sum(1 for l in cobradas if l["momento"] == ANTES),
             "depois": sum(1 for l in cobradas if l["momento"] == DEPOIS),
             "invalidas": sum(1 for l in linhas if l["tipo"] == TIPO_INVALIDO),
+            "recepcao": sum(1 for l in linhas if l["tipo"] == TIPO_RECEPCAO),
             "valor": round(sum(float(l["valor"] or 0) for l in cobradas), 2)}
 
 
@@ -179,7 +187,7 @@ def dados_periodo(inicio: date, fim: date) -> dict:
         for l in conn.execute("SELECT * FROM credito_marcas WHERE ativa=1 ORDER BY id"):
             marcas[(l["hotel"], l["voucher"], l["tipo"])] = dict(l)
         feitas = [dict(l) for l in conn.execute(
-            "SELECT m.*, a.localizador AS localizador, a.canal AS canal FROM credito_marcas m "
+            "SELECT m.*, a.localizador AS localizador, a.canal AS canal, a.situacao AS situacao_atual FROM credito_marcas m "
             "LEFT JOIN credito_acompanhamento a ON a.hotel=m.hotel AND a.voucher=m.voucher "
             "WHERE m.ativa=1 AND substr(m.marcada_em, 1, 10) BETWEEN ? AND ? ORDER BY m.marcada_em, m.id",
             (de, ate))]
@@ -191,8 +199,9 @@ def dados_periodo(inicio: date, fim: date) -> dict:
         invalida = marcas.get((r["hotel"], r["voucher"], "cartao_invalido"))
         marca = cobrada or invalida
         linhas.append({**r, "resultado": resultado(r, cobrada, invalida),
-                       "marcado_por": marca["usuario"] if marca else None,
-                       "marcado_em": marca["marcada_em"] if marca else None})
+                       "marcado_por": _quem_marcou(marca),
+                       "marcado_em": marca["marcada_em"] if marca else None,
+                       "observacao": observacao_credito(r["situacao"])})
     dias = _dias(inicio, fim)
     hoteis = sorted({l["hotel"] for l in linhas})
     rec = recepcao(inicio, fim)
@@ -200,13 +209,15 @@ def dados_periodo(inicio: date, fim: date) -> dict:
     cobrancas = []
     for m in feitas:
         dia = m["marcada_em"][:10]
-        cobrancas.append({"dia": dia, "hora": m["marcada_em"][11:16], "tipo": TIPOS_MARCA.get(m["tipo"], m["tipo"]),
+        tipo = TIPO_RECEPCAO if m["tipo"] == "cobrado" and m.get("recepcao") else TIPOS_MARCA.get(m["tipo"], m["tipo"])
+        cobrancas.append({"dia": dia, "hora": m["marcada_em"][11:16], "tipo": tipo,
                           "usuario": m["usuario"], "hotel": m["hotel"], "voucher": m["voucher"],
                           "localizador": m.get("localizador") or "", "hospede": m.get("hospede") or "",
                           "empresa": m.get("empresa") or "", "check_in": m.get("check_in"),
-                          "valor": m.get("valor"), "momento": _momento(dia, m.get("check_in"))})
+                          "valor": m.get("valor"), "momento": _momento(dia, m.get("check_in")),
+                          "observacao": observacao_credito(m.get("situacao_atual") or m.get("situacao"))})
     equipe = []
-    for usuario in sorted({c["usuario"] for c in cobrancas}):
+    for usuario in sorted({c["usuario"] for c in cobrancas if c["tipo"] != TIPO_RECEPCAO}):
         equipe.append({"usuario": usuario, **_totais_cobranca([c for c in cobrancas if c["usuario"] == usuario])})
     equipe.sort(key=lambda e: (-e["cobradas"], -e["invalidas"], e["usuario"]))
     return {"inicio": de, "fim": ate, "reservas": linhas,
@@ -214,13 +225,11 @@ def dados_periodo(inicio: date, fim: date) -> dict:
             "hoteis": [{"hotel": h, **_totais([l for l in linhas if l["hotel"] == h])} for h in hoteis],
             "totais": _totais(linhas),
             "cobrancas": cobrancas,
-            "por_cobranca": [{"dia": d, **_totais_cobranca([c for c in cobrancas if c["dia"] == d]),
-                              "recepcao": _totais_recepcao([r for r in rec if r["dia"] == d])["reservas"]}
-                             for d in dias],
+            "por_cobranca": [_dia_da_cobranca(d, cobrancas, rec) for d in dias],
             "equipe": equipe,
             "totais_cobranca": _totais_cobranca(cobrancas),
             "recepcao": rec,
-            "totais_recepcao": _totais_recepcao(rec)}
+            "totais_recepcao": _totais_recepcao(rec, cobrancas)}
 
 
 # --------------------------------------------- cobranças da recepção (tela)
@@ -274,9 +283,23 @@ def apagar_recepcao(id_: int, usuario: str) -> None:
                              f"(lançado por {linha['usuario']}).", hotel=linha["hotel"], usuario=usuario)
 
 
-def _totais_recepcao(linhas: list[dict]) -> dict:
-    return {"reservas": sum(l["quantidade"] for l in linhas),
-            "valor": round(sum(float(l["valor"] or 0) for l in linhas), 2)}
+def _totais_recepcao(linhas: list[dict], cobrancas: list[dict] = ()) -> dict:
+    """Lançadas na tela (quantidade) + reservas marcadas "Cobrado pela recepção"."""
+    marcadas = [c for c in cobrancas if c["tipo"] == TIPO_RECEPCAO]
+    return {"reservas": sum(l["quantidade"] for l in linhas) + len(marcadas), "marcadas": len(marcadas),
+            "valor": round(sum(float(l["valor"] or 0) for l in [*linhas, *marcadas]), 2)}
+
+
+def _dia_da_cobranca(dia: str, cobrancas: list[dict], rec: list[dict]) -> dict:
+    do_dia = [c for c in cobrancas if c["dia"] == dia]
+    return {"dia": dia, **_totais_cobranca(do_dia),
+            "recepcao": _totais_recepcao([r for r in rec if r["dia"] == dia], do_dia)["reservas"]}
+
+
+def _quem_marcou(marca: dict | None) -> str | None:
+    if not marca:
+        return None
+    return f"{marca['usuario']} (recepção)" if marca.get("recepcao") else marca["usuario"]
 
 
 def dados(mes: str) -> dict:
@@ -285,7 +308,7 @@ def dados(mes: str) -> dict:
 
 
 # ------------------------------------------------------------------ planilha
-COLUNAS_CONTA = ("Identificadas", "Cobradas pela equipe", PAGA, TARDE, INVALIDO, NAO_COBRADA,
+COLUNAS_CONTA = ("Identificadas", "Cobradas (equipe ou recepção)", PAGA, TARDE, INVALIDO, NAO_COBRADA,
                  "Cobradas ou pagas antes do check-in", "% antes do check-in")
 LINHAS_RESERVAS = 2000   # linhas com fórmulas/listas nas abas de dados (preenchimento à mão)
 LINHAS_EQUIPE_EM_BRANCO = 8
@@ -370,7 +393,7 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
 
     # ---- Reservas: as identificadas com check-in no período (base do "Por check-in").
     cabecalhos(aba_res, 1, ("Check-in", "Hotel", "Voucher", "Localizador", "Hóspede", "Empresa", "Canal", "Valor",
-                            "Resultado", "Marcado por", "Marcado em", "Identificada em"))
+                            "Resultado", "Marcado por", "Marcado em", "Identificada em", "Observação"))
     for i, r in enumerate(reservas, 2):
         aba_res.cell(i, 1, date.fromisoformat(r["check_in"]))
         for col, chave in enumerate(("hotel", "voucher", "localizador", "hospede", "empresa", "canal"), 2):
@@ -380,6 +403,7 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
         aba_res.cell(i, 10, r.get("marcado_por") or "")
         aba_res.cell(i, 11, datetime.fromisoformat(r["marcado_em"]) if r.get("marcado_em") else None)
         aba_res.cell(i, 12, datetime.fromisoformat(r["identificada_em"]) if r.get("identificada_em") else None)
+        aba_res.cell(i, 13, r.get("observacao") or None)
     ultima_res = max(LINHAS_RESERVAS, len(reservas) + 200)
     for linha in range(2, ultima_res + 1):
         aba_res.cell(linha, 1).number_format = data_fmt
@@ -388,13 +412,13 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
         aba_res.cell(linha, 12).number_format = "DD/MM/YYYY HH:MM"
     lista(aba_res, '"' + ",".join(RESULTADOS) + '"', f"I2:I{ultima_res}", "Resultado")
     lista(aba_res, faixa_hoteis, f"B2:B{ultima_res}", "Hotel")
-    larguras(aba_res, (12, 30, 12, 16, 30, 30, 18, 12, 24, 16, 17, 17))
+    larguras(aba_res, (12, 30, 12, 16, 30, 30, 18, 12, 24, 16, 17, 17, 14))
     aba_res.freeze_panes = "A2"
-    aba_res.auto_filter.ref = f"A1:L{max(len(reservas) + 1, 2)}"
+    aba_res.auto_filter.ref = f"A1:M{max(len(reservas) + 1, 2)}"
 
     # ---- Cobranças: cada "Já cobrei" e "Cartão inválido" feito no período, pelo dia em que foi feito.
     cabecalhos(aba_cob, 1, ("Dia da cobrança", "Hora", "Tipo", "Membro da equipe", "Hotel", "Voucher", "Hóspede",
-                            "Check-in", "Valor da reserva", "Dias até o check-in", "Momento"))
+                            "Check-in", "Valor da reserva", "Dias até o check-in", "Momento", "Observação"))
     for i, c in enumerate(cobrancas, 2):
         aba_cob.cell(i, 1, date.fromisoformat(c["dia"]))
         aba_cob.cell(i, 2, c.get("hora") or "")
@@ -403,6 +427,7 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
             aba_cob.cell(i, col, c.get(chave) or "")
         aba_cob.cell(i, 8, date.fromisoformat(c["check_in"]) if c.get("check_in") else None)
         aba_cob.cell(i, 9, float(c["valor"]) if c.get("valor") is not None else None)
+        aba_cob.cell(i, 12, c.get("observacao") or None)
     ultima_cob = max(LINHAS_RESERVAS, len(cobrancas) + 200)
     for linha in range(2, ultima_cob + 1):
         aba_cob.cell(linha, 1).number_format = data_fmt
@@ -411,11 +436,11 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
         aba_cob.cell(linha, 10, f'=IF(OR($A{linha}="",$H{linha}=""),"",$H{linha}-$A{linha})').number_format = "0"
         aba_cob.cell(linha, 11, f'=IF(OR($A{linha}="",$H{linha}=""),"",'
                                 f'IF($A{linha}<=$H{linha},"{ANTES}","{DEPOIS}"))')
-    lista(aba_cob, f'"{TIPO_COBRADA},{TIPO_INVALIDO}"', f"C2:C{ultima_cob}", "Tipo")
+    lista(aba_cob, f'"{TIPO_COBRADA},{TIPO_RECEPCAO},{TIPO_INVALIDO}"', f"C2:C{ultima_cob}", "Tipo")
     lista(aba_cob, faixa_hoteis, f"E2:E{ultima_cob}", "Hotel")
-    larguras(aba_cob, (14, 8, 16, 20, 30, 12, 30, 12, 15, 12, 19))
+    larguras(aba_cob, (14, 8, 16, 20, 30, 12, 30, 12, 15, 12, 19, 14))
     aba_cob.freeze_panes = "A2"
-    aba_cob.auto_filter.ref = f"A1:K{max(len(cobrancas) + 1, 2)}"
+    aba_cob.auto_filter.ref = f"A1:L{max(len(cobrancas) + 1, 2)}"
 
     # ---- Recepção: à mão (quantas reservas a recepção cobrou, por dia).
     aba_rec["A1"], aba_rec["A1"].font = "Cobranças feitas pela recepção (preencher à mão)", Font(bold=True, size=13)
@@ -469,7 +494,7 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
         ws.cell(linha, 9, f'=IF(B{linha}>0,H{linha}/B{linha},"")').number_format = pct_fmt
 
     def _rotulos(percentual: bool = False):
-        """RÃ³tulo sÃ³ com o nÃºmero (ou sÃ³ o %); zero nÃ£o aparece."""
+        """Rótulo só com o número (ou só o %); zero não aparece."""
         r = DataLabelList()
         r.showVal, r.showPercent = not percentual, percentual
         r.showSerName = r.showCatName = r.showLegendKey = r.showLeaderLines = False
@@ -477,7 +502,7 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
         return r
 
     def _arrumar(g):
-        """Barras de uma cor sÃ³ por sÃ©rie e eixos com os nomes/dias visÃ­veis
+        """Barras de uma cor só por série e eixos com os nomes/dias visíveis
         (no openpyxl 3.1 os eixos saem ocultos)."""
         g.varyColors = False
         g.x_axis.delete = g.y_axis.delete = False
@@ -531,7 +556,8 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
         por_cobranca.cell(l, 3, f'{se}COUNTIFS({base},{C}$K:$K,"{ANTES}"))')
         por_cobranca.cell(l, 4, f"=B{l}-C{l}")
         por_cobranca.cell(l, 5, f'{se}COUNTIFS({C}$A:$A,$A{l},{C}$C:$C,"{TIPO_INVALIDO}"))')
-        por_cobranca.cell(l, 6, f"{se}SUMIFS({P}$D:$D,{P}$A:$A,$A{l}))")
+        por_cobranca.cell(l, 6, f'{se}SUMIFS({P}$D:$D,{P}$A:$A,$A{l})'
+                                f'+COUNTIFS({C}$A:$A,$A{l},{C}$C:$C,"{TIPO_RECEPCAO}"))')
         por_cobranca.cell(l, 7, f"=B{l}+F{l}")
         por_cobranca.cell(l, 8, f"{se}SUMIFS({C}$I:$I,{base}))").number_format = moeda
     c_ult = c1 + len(dias) - 1
@@ -564,9 +590,12 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
         equipe.cell(l, 5, f'{se}COUNTIFS({C}$D:$D,$A{l},{C}$C:$C,"{TIPO_INVALIDO}"))')
         equipe.cell(l, 6, f"{se}SUMIFS({C}$I:$I,{base}))").number_format = moeda
         equipe.cell(l, 7, f'=IF($B${e_tot}>0,B{l}/$B${e_tot},"")').number_format = pct_fmt
-    equipe.cell(e_rec, 1, "Recepção (aba Recepção)")
-    equipe.cell(e_rec, 2, f"={rec_total}")
-    equipe.cell(e_rec, 6, f"=SUM({P}$E${primeira_rec}:$E${ultima_rec})").number_format = moeda
+    equipe.cell(e_rec, 1, "Recepção")
+    equipe.cell(e_rec, 2, f'={rec_total}+COUNTIFS({C}$C:$C,"{TIPO_RECEPCAO}")')
+    equipe.cell(e_rec, 3, f'=COUNTIFS({C}$C:$C,"{TIPO_RECEPCAO}",{C}$K:$K,"{ANTES}")')
+    equipe.cell(e_rec, 4, f'=COUNTIFS({C}$C:$C,"{TIPO_RECEPCAO}",{C}$K:$K,"{DEPOIS}")')
+    equipe.cell(e_rec, 6, f'=SUM({P}$E${primeira_rec}:$E${ultima_rec})'
+                          f'+SUMIFS({C}$I:$I,{C}$C:$C,"{TIPO_RECEPCAO}")').number_format = moeda
     equipe.cell(e_rec, 7, f'=IF($B${e_tot}>0,B{e_rec}/$B${e_tot},"")').number_format = pct_fmt
     total(equipe, e_tot, e1, e_rec, range(2, 7))
     equipe.cell(e_tot, 6).number_format = moeda
@@ -592,7 +621,8 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
         por_hotel.cell(l, 1, hotel or None)
         contas(por_hotel, l, f"{R}$B:$B,$A{l}")
         por_hotel.cell(l, 10, f'=IF($A{l}="",0,COUNTIFS({C}$E:$E,$A{l},{C}$C:$C,"{TIPO_COBRADA}"))')
-        por_hotel.cell(l, 11, f'=IF($A{l}="",0,SUMIFS({P}$D:$D,{P}$B:$B,$A{l}))')
+        por_hotel.cell(l, 11, f'=IF($A{l}="",0,SUMIFS({P}$D:$D,{P}$B:$B,$A{l})'
+                              f'+COUNTIFS({C}$E:$E,$A{l},{C}$C:$C,"{TIPO_RECEPCAO}"))')
     h_ult = h1 + len(linhas_hotel) - 1
     h_tot = h_ult + 1
     total(por_hotel, h_tot, h1, h_ult, (*range(2, 9), 10, 11))
@@ -611,7 +641,7 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
     pd = "'Por dia da cobrança'!"
     cabecalhos(resumo, 5, ("Reservas com check-in no período", "Reservas", "% das identificadas"))
     bloco1 = (("Entraram para cobrar (identificadas sem crédito ou parcial)", f"={pc}B{p_tot}"),
-              ("Cobradas pela equipe antes do check-in", f"={pc}C{p_tot}"),
+              ("Cobradas pela equipe ou pela recepção antes do check-in", f"={pc}C{p_tot}"),
               ("Pagas no HITS antes do check-in", f"={pc}D{p_tot}"),
               ("Cobradas depois do check-in", f"={pc}E{p_tot}"),
               ("Cartão inválido", f"={pc}F{p_tot}"),
@@ -632,7 +662,7 @@ def planilha_periodo(inicio: date, fim: date, conteudo: dict | None = None,
     bloco2 = (("Cobradas pela equipe", f"={pd}B{c_tot}"),
               ("   antes do check-in", f"={pd}C{c_tot}"),
               ("   depois do check-in", f"={pd}D{c_tot}"),
-              ("Cobradas pela recepção (aba Recepção)", f"={pd}F{c_tot}"),
+              ("Cobradas pela recepção (marcadas e aba Recepção)", f"={pd}F{c_tot}"),
               ("Total cobradas (equipe + recepção)", f"={pd}G{c_tot}"),
               ("Cartões inválidos marcados", f"={pd}E{c_tot}"),
               ("Valor das reservas cobradas pela equipe", f"={pd}H{c_tot}"))
@@ -724,13 +754,22 @@ def _canal_do_modelo(canal: str | None) -> tuple[str, str]:
     return "OPERADORA", next((nome for nome in OPERADORAS if nome in texto), texto)
 
 
+def _canal_e_observacao(canal: str | None, situacao: str | None, recepcao: bool = False) -> tuple[str, str]:
+    nome, operadora = _canal_do_modelo(canal)
+    return nome, " - ".join(t for t in (operadora, observacao_credito(situacao), "RECEPÇÃO" if recepcao else "") if t)
+
+
+def _ordem_do_modelo(linha: dict) -> tuple:
+    return regras.sem_acento(linha["hotel"]).upper(), linha["check_in"] or ""
+
+
 def cobrancas_do_dia(dia: str) -> list[dict]:
     """Uma linha por reserva marcada no dia: "Já cobrei" = VALIDO, "Cartão inválido" =
     INVALIDO (com as duas marcas, vale a cobrança). Por hotel e check-in."""
     quando, _ = periodo(dia, dia)
     with connect() as conn:
         marcas = [dict(l) for l in conn.execute("""
-            SELECT m.hotel, m.voucher, m.tipo, m.check_in,
+            SELECT m.hotel, m.voucher, m.tipo, m.recepcao, m.check_in, COALESCE(a.situacao, m.situacao) AS situacao,
                 COALESCE(NULLIF(a.canal, ''), r.canal) AS canal,
                 COALESCE(NULLIF(a.localizador, ''), r.localizador) AS localizador
             FROM credito_marcas m
@@ -743,65 +782,150 @@ def cobrancas_do_dia(dia: str) -> list[dict]:
         chave = (m["hotel"], m["voucher"])
         if chave in linhas and m["tipo"] != "cobrado":
             continue
-        canal, observacao = _canal_do_modelo(m["canal"])
+        canal, observacao = _canal_e_observacao(m["canal"], m["situacao"], m["tipo"] == "cobrado" and m["recepcao"])
         linhas[chave] = {"check_in": m["check_in"], "hotel": m["hotel"], "canal": canal,
                          "localizador": m["localizador"] or "", "voucher": m["voucher"],
                          "validade": VALIDO if m["tipo"] == "cobrado" else CARTAO_INVALIDO,
                          "observacao": observacao}
-    return sorted(linhas.values(), key=lambda l: (regras.sem_acento(l["hotel"]).upper(), l["check_in"] or ""))
+    return sorted(linhas.values(), key=_ordem_do_modelo)
 
 
 def nome_pdf_do_dia(dia: str) -> str:
     return f"COBRANÇAS - {date.fromisoformat(dia):%d_%m}.pdf"
 
 
-ESTILO_PDF_DO_DIA = """
+ESTILO_MODELO = """
 table { width: 100%; border-collapse: collapse; font: 8.5pt Merriweather, Cambria, Georgia, serif; }
 th, td { border: 1px solid #000; padding: 1.5px 4px; height: 12px; text-align: center; font-weight: normal; }
 tr { break-inside: avoid; }
 td.obs { text-align: left; }
 .cinza { background: #b7b7b7; }
 tr.faixa td { border-left: none; border-right: none; }
-.BOOKING { color: #1155cc; } .VALIDO { color: #188048; } .INVALIDO { color: #cc0000; }
+.azul { color: #1155cc; } .verde { color: #188048; } .vermelho { color: #cc0000; }
+h1 { font: bold 13pt Merriweather, Cambria, Georgia, serif; margin: 0 0 4px; }
+p { font: 9pt Merriweather, Cambria, Georgia, serif; margin: 0 0 8px; }
 """
 
 
-def html_do_dia(dia: str) -> str:
-    """As cobranças do dia no modelo da equipe, com uma faixa cinza entre os hotéis."""
-    linhas = cobrancas_do_dia(dia)
-    if not linhas:
-        raise LookupError("Nenhuma cobrança nem cartão inválido marcado neste dia.")
+COBRADA_PDF, NAO_COBRADA_PDF, PAGA_PDF = "COBRADA", "NÃO COBRADA", "PAGA NO HITS"
+CORES_MODELO = {"BOOKING": "azul", VALIDO: "verde", CARTAO_INVALIDO: "vermelho", COBRADA_PDF: "verde",
+                NAO_COBRADA_PDF: "vermelho", PAGA_PDF: "azul"}
+
+
+def _html_do_modelo(titulo: str, linhas: list[dict], colunas, cabecalho: str = "") -> str:
+    """Tabela no modelo da equipe, com uma faixa cinza entre os hotéis. `colunas`: (título, chave)."""
     corpo, anterior = [], None
     for l in linhas:
         if anterior and l["hotel"] != anterior:
-            corpo.append('<tr class="faixa"><td class="cinza" colspan="7"></td></tr>')
+            corpo.append(f'<tr class="faixa"><td class="cinza" colspan="{len(colunas)}"></td></tr>')
         anterior = l["hotel"]
-        check_in = f"{date.fromisoformat(l['check_in'][:10]):%d/%m}" if l["check_in"] else ""
-        obs = escape(l["observacao"])
-        corpo.append(f"<tr><td>{check_in}</td><td>{escape(_hotel_curto(l['hotel']))}</td>"
-                     f'<td class="{l["canal"]}">{l["canal"]}</td><td>{escape(str(l["localizador"]))}</td>'
-                     f'<td>{escape(str(l["voucher"]))}</td><td class="{l["validade"]}">{l["validade"]}</td>'
-                     f'<td class="obs{"" if obs else " cinza"}">{obs}</td></tr>')
-    titulos = ("CHECK-IN", "HOTEIS", "CANAL", "LOCALIZADOR", "VOUCHER", "VALIDO OU INVALIDO?", "OBSERVAÇÃO")
-    return (f'<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>{nome_pdf_do_dia(dia)[:-4]}</title>'
-            f"<style>{ESTILO_PDF_DO_DIA}</style></head><body><table><thead><tr>"
-            f"{''.join(f'<th>{t}</th>' for t in titulos)}</tr></thead><tbody>{''.join(corpo)}</tbody></table></body></html>")
+        celulas = []
+        for _, chave in colunas:
+            valor = str(l[chave] or "")
+            if chave == "check_in" and valor:
+                valor = f"{date.fromisoformat(valor[:10]):%d/%m}"
+            elif chave == "hotel":
+                valor = _hotel_curto(valor)
+            classe = CORES_MODELO.get(valor, "")
+            if chave == "observacao":
+                classe = "obs" if valor else "obs cinza"
+            celulas.append(f'<td class="{classe}">{escape(valor)}</td>')
+        corpo.append(f"<tr>{''.join(celulas)}</tr>")
+    return (f'<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>{escape(titulo)}</title>'
+            f"<style>{ESTILO_MODELO}</style></head><body>{cabecalho}<table><thead><tr>"
+            f"{''.join(f'<th>{t}</th>' for t, _ in colunas)}</tr></thead><tbody>{''.join(corpo)}</tbody></table></body></html>")
 
 
-def pdf_do_dia(dia: str) -> bytes:
-    """PDF (A4) das cobranças do dia, pelo Chromium dos robôs, sem abrir janela nem acessar a rede."""
+COLUNAS_MODELO = (("CHECK-IN", "check_in"), ("HOTEIS", "hotel"), ("CANAL", "canal"),
+                  ("LOCALIZADOR", "localizador"), ("VOUCHER", "voucher"))
+
+
+def html_do_dia(dia: str) -> str:
+    linhas = cobrancas_do_dia(dia)
+    if not linhas:
+        raise LookupError("Nenhuma cobrança nem cartão inválido marcado neste dia.")
+    return _html_do_modelo(nome_pdf_do_dia(dia)[:-4], linhas, (
+        *COLUNAS_MODELO, ("VALIDO OU INVALIDO?", "validade"), ("OBSERVAÇÃO", "observacao")))
+
+
+def _pdf(html: str) -> bytes:
+    """PDF A4 pelo Chromium dos robôs, sem abrir janela nem acessar a rede."""
     from playwright.sync_api import sync_playwright
 
-    html = html_do_dia(dia)
     with sync_playwright() as p:
         navegador = p.chromium.launch(headless=True)
         try:
             pagina = navegador.new_page()
             pagina.set_content(html)
-            return pagina.pdf(format="A4", print_background=True,
-                              margin={"top": "18mm", "bottom": "15mm", "left": "15mm", "right": "15mm"})
+            return pagina.pdf(format="A4", print_background=True, display_header_footer=True,
+                              header_template="<span></span>",
+                              footer_template='<div style="width:100%;text-align:center;font-size:7px">'
+                                              '<span class="pageNumber"></span>/<span class="totalPages"></span></div>',
+                              margin={"top": "15mm", "bottom": "15mm", "left": "13mm", "right": "13mm"})
         finally:
             navegador.close()
+
+
+def pdf_do_dia(dia: str) -> bytes:
+    return _pdf(html_do_dia(dia))
+
+
+# ------------------------------------ PDF de cobradas e não cobradas do período
+QUAIS = {"todas": "COBRADAS E NÃO COBRADAS", "cobradas": "COBRADAS", "nao_cobradas": "NÃO COBRADAS"}
+
+
+def situacao_do_periodo(inicio: date, fim: date, quais: str = "todas") -> list[dict]:
+    """Reservas que entraram para cobrar com check-in no período e se já foram cobradas.
+    Canceladas e outras que saíram da lista sem cobrança não entram. "nao_cobradas"
+    inclui as de cartão inválido, que seguem sem cobrança; as pagas no HITS sem
+    "Já cobrei" só aparecem em "todas"."""
+    if quais not in QUAIS:
+        raise ValueError("Escolha todas, cobradas ou não cobradas.")
+    linhas = []
+    for r in dados_periodo(inicio, fim)["reservas"]:
+        if r["resultado"] in (COBRADA, TARDE):
+            status = COBRADA_PDF
+        elif r["resultado"] == PAGA or r["situacao"] == "paga":   # inclusive a paga depois do check-in
+            status = PAGA_PDF
+        elif r["resultado"] == SAIU:
+            continue
+        else:
+            status = CARTAO_INVALIDO if r["resultado"] == INVALIDO else NAO_COBRADA_PDF
+        if (quais == "cobradas" and status != COBRADA_PDF) or \
+                (quais == "nao_cobradas" and status not in (NAO_COBRADA_PDF, CARTAO_INVALIDO)):
+            continue
+        canal, observacao = _canal_e_observacao(r["canal"], r["situacao"])
+        por = f"{r['marcado_por']} {date.fromisoformat(r['marcado_em'][:10]):%d/%m}" \
+            if status in (COBRADA_PDF, CARTAO_INVALIDO) else ""
+        linhas.append({"check_in": r["check_in"], "hotel": r["hotel"], "canal": canal,
+                       "localizador": r["localizador"] or "", "voucher": r["voucher"], "status": status,
+                       "por": por, "observacao": observacao})
+    return sorted(linhas, key=_ordem_do_modelo)
+
+
+def nome_pdf_da_situacao(inicio: date, fim: date, quais: str) -> str:
+    return f"CRÉDITO - {QUAIS[quais]} - {inicio:%d_%m} a {fim:%d_%m}.pdf"
+
+
+def html_da_situacao(inicio: date, fim: date, quais: str = "todas") -> str:
+    linhas = situacao_do_periodo(inicio, fim, quais)
+    if not linhas:
+        raise LookupError("Nenhuma reserva para este relatório com check-in no período.")
+    contas = [f"{n} {rotulo}" for status, rotulo in (
+        (COBRADA_PDF, "cobrada(s)"), (NAO_COBRADA_PDF, "não cobrada(s)"), (CARTAO_INVALIDO, "com cartão inválido"),
+        (PAGA_PDF, "paga(s) no HITS sem marca de cobrança")) if (n := sum(l["status"] == status for l in linhas))]
+    parciais = sum(PARCIAL in l["observacao"] for l in linhas)
+    if parciais:
+        contas.append(f"{parciais} com crédito parcial")
+    cabecalho = (f"<h1>Crédito: reservas {QUAIS[quais].lower()}</h1>"
+                 f"<p>Check-in de {inicio:%d/%m/%Y} a {fim:%d/%m/%Y}. {len(linhas)} reserva(s): {', '.join(contas)}. "
+                 f"Gerado em {datetime.now():%d/%m/%Y %H:%M}.</p>")
+    return _html_do_modelo(nome_pdf_da_situacao(inicio, fim, quais)[:-4], linhas, (
+        *COLUNAS_MODELO, ("COBRADA?", "status"), ("MARCADO POR", "por"), ("OBSERVAÇÃO", "observacao")), cabecalho)
+
+
+def pdf_da_situacao(inicio: date, fim: date, quais: str = "todas") -> bytes:
+    return _pdf(html_da_situacao(inicio, fim, quais))
 
 
 def nome_extrato(inicio: date, fim: date) -> str:
