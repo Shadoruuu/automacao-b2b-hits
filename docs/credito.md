@@ -111,7 +111,12 @@ B2B, BestBuy, Coobrastur, Paytrack, reservas sem canal e os demais ficam de fora
   check-in. O registro começou em 15/12/2026: o relatório de dezembro cobre
   só a partir daí.
 - **A planilha (Excel):** **Resumo** (os dois fluxos, com gráficos),
-  **Por check-in**, **Por dia da cobrança**, **Equipe** e **Por hotel** (cada
+  **Gráficos** (indicadores no alto: % cobradas ou pagas antes do check-in,
+  valor garantido e valor ainda sem cobrança, antecedência média, dia com mais
+  cobranças; e gráficos de valor por resultado, cobranças por dia da equipe e
+  da recepção, equipe × recepção, dias entre a cobrança e o check-in, por
+  canal, % por hotel e por dia da semana; os mesmos números e gráficos aparecem
+  na tela **Crédito › Gráficos**, que abre no mês atual e aceita mês ou De/Até), **Por check-in**, **Por dia da cobrança**, **Equipe** e **Por hotel** (cada
   uma com gráfico), e as abas de dados: **Reservas** (as identificadas, com o
   resultado), **Cobranças** (todas as cobranças e cartões inválidos marcados
   no período, com quem e quando) e **Recepção** (o que foi lançado na tela,

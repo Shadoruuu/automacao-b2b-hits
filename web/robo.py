@@ -177,6 +177,8 @@ ROBOS: dict[str, Robo] = {
     # Crédito (web/credito.py): coleta pela API e anotações na Observação Recepção.
     "credito": Robo("credito", "coleta do crédito"),
     "credito_hits": Robo("credito_hits", "anotações do crédito"),
+    # NO SHOW (web/noshow.py): coleta pela API, só leitura.
+    "noshow": Robo("noshow", "coleta do NO SHOW"),
 }
 _ATUAL = threading.local()
 

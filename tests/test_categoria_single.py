@@ -143,6 +143,15 @@ def test_centro_chapeco_saiu_da_rede():
     assert regras.resolver_hotel("TRI HOTEL CHAPECO", config.HOTEIS_REDE) == "Tri Hotel Chapecó"
 
 
+def test_guaiba_e_os_santa_maria_estao_na_rede():
+    """Pedido de 2026-12-26: o Crédito percorre a lista da rede; o Guaíba faltava."""
+    from integrations.hits import config
+    for lido, nome in (("TRI HOTEL GUAIBA", "Tri Hotel Guaiba"), ("Tri Hotel Guaíba", "Tri Hotel Guaiba"),
+                       ("TRI HOTEL EXECUTIVE SANTA MARIA", "Tri Hotel Executive Santa Maria"),
+                       ("TRI HOTEL SMART SANTA MARIA", "Tri Hotel Smart Santa Maria")):
+        assert regras.resolver_hotel(lido, config.HOTEIS_REDE) == nome
+
+
 # ------------------------------- só o canal B2B (pedido de 2026-12-08)
 def test_outro_canal_nao_herda_a_regra_single_do_b2b():
     """As regras de composição são do B2B; outros canais virão pelo código-mãe."""

@@ -39,7 +39,7 @@ def test_total_informado_tem_prioridade(voucher_extraido):
 
 @pytest.mark.parametrize("mexer,trecho", [
     (lambda v: v["reserva"].__setitem__("status_portal", "CANCELADA"), "CANCELADA"),
-    (lambda v: v["hotel"].__setitem__("nome", "TRI HOTEL GUAIBA"), "hoteis_rede.yaml"),
+    (lambda v: v["hotel"].__setitem__("nome", "TRI HOTEL CENTRO CHAPECO"), "hoteis_rede.yaml"),
     (lambda v: v["acomodacao"].__setitem__("quantidade_unidades", 2), "2 quartos"),
     (lambda v: v["financeiro"].__setitem__("moeda", "USD"), "Moeda USD"),
     (lambda v: v["hits"].__setitem__("email_contato_hospede", None), "contato"),

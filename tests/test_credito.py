@@ -378,6 +378,39 @@ def test_cobrado_pela_recepcao_conta_para_a_recepcao(cliente, ambiente, monkeypa
     assert rel.dados_periodo(HOJE, HOJE)["totais_recepcao"]["marcadas"] == 0
 
 
+def test_graficos_do_relatorio_na_tela(cliente, ambiente):
+    # 2026-12-23: os gráficos da aba Gráficos do Excel também na tela (mesmos números).
+    from web import credito_relatorio as rel
+
+    api, _, _ = ambiente
+    hoje, amanha = HOJE.isoformat(), (HOJE + timedelta(days=1)).isoformat()
+    api.por_hotel["Hotel A"] = [_item("500", hoje, valor=300.0), _item("501", amanha, valor=200.0),
+                                _item("502", amanha, valor=100.0, SalesChannelName="Booking"),
+                                _item("503", amanha, valor=50.0, SalesChannelName="EXPEDIA")]
+    credito._coletar("Arthur", ["Hotel A"], hoje, amanha)
+    credito.marcar("Ana", "Hotel A", "500", "cobrado")
+    credito.marcar("Ana", "Hotel A", "501", "cobrado", recepcao=True)
+    credito.marcar("Bia", "Hotel A", "502", "cartao_invalido")
+    cliente.post("/api/credito/recepcao", json={"dia": hoje, "quantidade": 2, "valor": 90})
+    g = cliente.get("/api/credito/relatorio", params={"de": hoje, "ate": amanha}).json()["graficos"]
+    ind = g["indicadores"]
+    assert ind["identificadas"] == 4 and ind["taxa"] == 0.5
+    assert ind["valor_garantido"] == 500.0 and ind["valor_sem_cobranca"] == 150.0
+    assert ind["cobrancas"] == 4 and ind["invalidas"] == 1 and ind["dia_mais_cobrancas"] == hoje
+    assert (ind["recepcao_marcadas"], ind["recepcao_lancadas"], ind["valor_recepcao"]) == (1, 2, 290.0)
+    assert ind["antecedencia_media"] == 0.0
+    assert g["quem"] == {"equipe": 1, "recepcao": 3}
+    assert {a["rotulo"]: a["reservas"] for a in g["antecedencia"]}["No dia do check-in"] == 1
+    assert {a["rotulo"]: a["reservas"] for a in g["antecedencia"]}["1 dia antes"] == 1
+    # "BOOKING" e "Booking" são um canal só (o COUNTIFS do Excel também não separa)
+    assert [(c["canal"], c["entraram"], c["antes"]) for c in g["por_canal"]] == [("BOOKING", 3, 2), ("EXPEDIA", 1, 0)]
+    semana = g["dia_semana"][HOJE.weekday()]
+    assert (semana["equipe"], semana["recepcao"]) == (1, 3)
+    assert g["por_hotel"] == [{"hotel": "Hotel A", "curto": "Hotel A", "identificadas": 4, "antes": 2, "taxa": 0.5}]
+    assert sum(d["equipe"] + d["recepcao"] for d in g["por_dia"]) == 4
+    assert rel.graficos(rel.dados_periodo(HOJE, HOJE + timedelta(days=1)))["indicadores"] == ind
+
+
 def test_ja_cobrei_em_cartao_invalido_tira_a_linha_do_cartao(cliente, ambiente):
     _api, hits, _ = ambiente
     cliente.post("/api/credito/coletar", json={})
@@ -551,7 +584,7 @@ def test_planilha_tem_formulas_para_preencher_a_mao(ambiente):
                               "valor": 500.0, "momento": rel.ANTES}]
     conteudo["equipe"] = [{"usuario": "Ana"}]
     wb = load_workbook(BytesIO(rel.planilha("2026-12", conteudo, ["Hotel A", "Hotel B"])))
-    assert wb.sheetnames == ["Resumo", "Por check-in", "Por dia da cobrança", "Equipe", "Por hotel", "Reservas",
+    assert wb.sheetnames == ["Resumo", "Gráficos", "Por check-in", "Por dia da cobrança", "Equipe", "Por hotel", "Reservas",
                              "Cobranças", "Recepção", "Listas"]
     assert wb["Listas"].sheet_state == "hidden"
     assert wb["Reservas"]["I2"].value == rel.COBRADA and wb["Reservas"]["A2"].value.date() == date(2026, 12, 5)

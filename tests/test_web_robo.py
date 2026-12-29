@@ -644,7 +644,7 @@ def test_api_parar_por_robo(cliente):
     finally:
         robo.ROBOS["conferencia"].estado.update(rodando=False, parar=False)
     assert set(cliente.get("/api/robos").json()["robos"]) == {"leitura", "insercao", "conferencia", "cancelamento",
-                                                              "credito", "credito_hits"}
+                                                              "credito", "credito_hits", "noshow"}
 
 
 def test_robos_se_revezam_no_hits(monkeypatch):

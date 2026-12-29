@@ -29,7 +29,7 @@ function toast(message){const el=document.getElementById("toast");el.textContent
 function applyTheme(tema){
   document.documentElement.setAttribute("data-tema",tema==="escuro"?"escuro":"claro");
 }
-function toggleTheme(){const novo=document.documentElement.getAttribute("data-tema")==="escuro"?"claro":"escuro";localStorage.setItem("tema",novo);applyTheme(novo);}
+function toggleTheme(){const novo=document.documentElement.getAttribute("data-tema")==="escuro"?"claro":"escuro";localStorage.setItem("tema",novo);applyTheme(novo);if(typeof desenharGraficosCredito==="function"&&!document.getElementById("graficosCredito").classList.contains("hidden"))desenharGraficosCredito();if(typeof desenharGraficosNoshow==="function"&&!document.getElementById("graficosNoshow").classList.contains("hidden"))desenharGraficosNoshow();}
 
 // Celular/tablet: o menu lateral vira barra no topo com o botão ☰ (como na Central).
 function toggleMobileMenu(force){
@@ -57,6 +57,10 @@ function showTab(id){
   if(id==="credito")carregarCredito().catch(e=>toast(e.message));
   if(id==="cobrancas")carregarCobrancas().catch(e=>toast(e.message));
   if(id==="relatorioCredito")carregarRelatorioCredito().catch(e=>toast(e.message));
+  if(id==="graficosCredito")carregarGraficosCredito().catch(e=>toast(e.message));
+  if(id==="noshow")carregarNoshow().catch(e=>toast(e.message));
+  if(id==="relatorioNoshow")carregarRelatorioNoshow().catch(e=>toast(e.message));
+  if(id==="graficosNoshow")carregarGraficosNoshow().catch(e=>toast(e.message));
 }
 
 function showAuthScreen(firstSetup=false){
@@ -147,11 +151,11 @@ const STATUS = {
   cancelando:["Cancelando…","s-inserindo"]
 };
 const ETAPAS = ["leitura","criacao","correcao","conferencia"];
-const TITULOS_ROBO = {coleta:["Coletando e-mails…","Coleta finalizada","e-mail(s)"], insercao:["Inserindo no HITS…","Inserção finalizada","reserva(s)"], conferencia:["Conferindo no HITS…","Conferência finalizada","reserva(s)"], cancelamento:["Cancelando no HITS…","Cancelamento finalizado","e-mail(s)"], credito:["Coletando o crédito na rede…","Coleta do crédito finalizada","hotel(is)"], credito_hits:["Anotando no HITS…","Anotações do crédito finalizadas","anotação(ões)"]};
+const TITULOS_ROBO = {coleta:["Coletando e-mails…","Coleta finalizada","e-mail(s)"], insercao:["Inserindo no HITS…","Inserção finalizada","reserva(s)"], conferencia:["Conferindo no HITS…","Conferência finalizada","reserva(s)"], cancelamento:["Cancelando no HITS…","Cancelamento finalizado","e-mail(s)"], credito:["Coletando o crédito na rede…","Coleta do crédito finalizada","hotel(is)"], credito_hits:["Anotando no HITS…","Anotações do crédito finalizadas","anotação(ões)"], noshow:["Coletando o no show na rede…","Coleta do no show finalizada","hotel(is)"]};
 // Os robôs da tela e a aba de cada um (a leitura dos e-mails é um trabalho à parte).
-const ROBOS_TELA = [["insercao","Inserção e conferência","coleta"],["conferencia","Conferência","conferencia"],["cancelamento","Cancelamento","cancelamento"],["credito","Crédito","credito"]];
-const ABAS_ROBO = ["coleta","conferencia","cancelamento","credito"];
-const ROBO_DA_ABA = {coleta:"insercao",conferencia:"conferencia",cancelamento:"cancelamento",credito:"credito"};
+const ROBOS_TELA = [["insercao","Inserção e conferência","coleta"],["conferencia","Conferência","conferencia"],["cancelamento","Cancelamento","cancelamento"],["credito","Crédito","credito"],["noshow","No show","noshow"]];
+const ABAS_ROBO = ["coleta","conferencia","cancelamento","credito","noshow"];
+const ROBO_DA_ABA = {coleta:"insercao",conferencia:"conferencia",cancelamento:"cancelamento",credito:"credito",noshow:"noshow"};
 let robos = {};
 let coleta = {robo:{rodando:false}, reservas:[], inseriveis:[], inseriveis_em_lote:[]};
 let coletaTimer = null;
@@ -181,7 +185,7 @@ function agendarAtualizacao(){
   clearTimeout(coletaTimer);
   const aba=abaAtual();
   if(!currentUser||!ABAS_ROBO.includes(aba))return;
-  const carregar={coleta:carregarColeta,conferencia:carregarConferencia,cancelamento:carregarCancelamento,credito:carregarCredito}[aba];
+  const carregar={coleta:carregarColeta,conferencia:carregarConferencia,cancelamento:carregarCancelamento,credito:carregarCredito,noshow:carregarNoshow}[aba];
   coletaTimer=setTimeout(()=>carregar().catch(()=>agendarAtualizacao()),algumRodando()?1500:10000);
 }
 // Faixa com os três robôs: o que cada um está fazendo agora.
@@ -274,7 +278,7 @@ async function coletar(){
 }
 function recarregarAba(){
   const aba=abaAtual();
-  return aba==="cancelamento"?carregarCancelamento():aba==="conferencia"?carregarConferencia():aba==="credito"?carregarCredito():carregarColeta();
+  return aba==="cancelamento"?carregarCancelamento():aba==="conferencia"?carregarConferencia():aba==="credito"?carregarCredito():aba==="noshow"?carregarNoshow():carregarColeta();
 }
 async function inserir(ids){
   const qtd=ids?ids.length:coleta.reservas.filter(x=>coleta.inseriveis_em_lote.includes(x.status)).length;
@@ -293,7 +297,7 @@ async function pararRobo(){
 document.getElementById("reservasCorpo").addEventListener("click",event=>{const b=event.target.closest("[data-inserir]");if(b)inserir([b.dataset.inserir]);});
 
 // ------------------------------------------------------------ log
-const TIPOS_LOG = {insercao:["Inserção","s-concluida"],alteracao:["Alteração","s-conferir"],cancelamento:["Cancelamento","s-erro"],conferencia:["Conferência","s-aguardando"],ocorrencia:["Ocorrência","s-neutro"],coleta:["Coleta","s-pendente"],credito:["Crédito","s-conferir"]};
+const TIPOS_LOG = {insercao:["Inserção","s-concluida"],alteracao:["Alteração","s-conferir"],cancelamento:["Cancelamento","s-erro"],conferencia:["Conferência","s-aguardando"],ocorrencia:["Ocorrência","s-neutro"],coleta:["Coleta","s-pendente"],credito:["Crédito","s-conferir"],noshow:["No show","s-pendente"]};
 let logTipo = "";
 let logBuscaTimer = null;
 async function carregarLog(){
@@ -306,7 +310,7 @@ async function carregarLog(){
   const vazio=logTipo==="cancelamento"&&!busca?"Nenhum cancelamento registrado ainda.":"Nenhum registro encontrado.";
   document.getElementById("logCorpo").innerHTML=dados.registros.map(x=>{const [rotulo,classe]=TIPOS_LOG[x.tipo]||[x.tipo,"s-neutro"];
     const reserva=(x.localizador?`<strong>${esc(x.localizador)}</strong>`:"")+[x.voucher?`Voucher ${x.voucher}`:"",x.hotel].filter(Boolean).map(v=>`<small>${esc(v)}</small>`).join("")||"—";
-    return `<tr><td data-rotulo="Data e hora">${dataHora(x.criado_em)}</td><td data-rotulo="Tipo"><span class="status ${classe}">${rotulo}</span></td><td data-rotulo="Reserva" class="log-reserva">${reserva}</td><td data-rotulo="Detalhe">${esc(x.detalhe)}</td><td data-rotulo="Acionado por">${esc(x.usuario||"—")}</td></tr>`;}).join("")||`<tr><td colspan="5" class="vazio">${vazio}</td></tr>`;
+    return `<tr><td data-rotulo="Data e hora">${dataHora(x.criado_em)}</td><td data-rotulo="Tipo"><span class="status ${classe}">${rotulo}</span></td><td data-rotulo="Reserva" class="log-reserva">${reserva}</td><td data-rotulo="Detalhe">${esc(x.detalhe)}${x.restauravel?` <button class="secondary mini" type="button" data-restaurar-hotel="${esc(x.hotel)}" data-restaurar-voucher="${esc(x.voucher)}">Restaurar</button>`:""}</td><td data-rotulo="Acionado por">${esc(x.usuario||"—")}</td></tr>`;}).join("")||`<tr><td colspan="5" class="vazio">${vazio}</td></tr>`;
 }
 
 // ------------------------------------------------------------ conferência
@@ -792,6 +796,145 @@ async function carregarRelatorioCredito(){
     <small>gerado em ${dataHora(x.gerado_em)} por ${esc(x.usuario||"—")} · ${x.totais.antes_do_check_in} de ${x.totais.identificadas} antes do check-in (${pct(x.totais.taxa)}) · ${x.totais.invalidas} cartão(ões) inválido(s)</small></li>`).join("")
     ||`<li class="peq">Nenhum relatório guardado ainda.</li>`;
 }
+// ------------------------------------------------------------ tela Gráficos do crédito
+// Desenho em SVG na largura real da tela (o texto não encolhe), em tons do laranja da
+// aplicação (--g-forte, --g-claro, --p-1..5 em style.css, claro e escuro). Cada barra,
+// coluna e fatia tem <title>: passar o mouse mostra o número.
+let graficosResposta=null;
+function gNice(m){const p=Math.pow(10,Math.floor(Math.log10(Math.max(1,m))));return [1,1.2,1.5,2,2.5,3,4,5,6,8,10].map(f=>f*p).find(v=>v>=m)||m;}
+function gTicks(max,passos){passos=passos||(Number.isInteger(max)&&max<=5?max:5);return Array.from({length:passos+1},(_,i)=>max*i/passos);}
+function gNum(v){return Number(v).toLocaleString("pt-BR",{maximumFractionDigits:1});}
+const gRegua=document.createElement("canvas").getContext("2d");
+function gMedir(texto,fonte="12px Montserrat"){gRegua.font=fonte;return gRegua.measureText(String(texto)).width;}
+// Corta o texto (com …) até caber em `largura` pixels.
+function gCaber(texto,largura,fonte){texto=String(texto);if(gMedir(texto,fonte)<=largura)return texto;
+  while(texto.length>1&&gMedir(texto+"…",fonte)>largura)texto=texto.slice(0,-1);return texto+"…";}
+// Barras deitadas. dados=[{rotulo, valor, fundo?, dica}]: "fundo" desenha uma barra clara atrás
+// (o total) e o valor fica por cima, escuro (a parte).
+function gBarrasH(dados,{largura,max,fmt=gNum,fmtEixo=gNum}){
+  // Espaço do rótulo (esquerda) e do número (direita) pelo tamanho do texto, cabendo na largura.
+  const FONTE="italic 12px Montserrat";
+  const rot=Math.min(largura*0.36,Math.max(...dados.map(d=>gMedir(d.rotulo,FONTE)))+12);
+  const dir=Math.min(largura*0.3,Math.max(...dados.map(d=>gMedir(fmt(d.valor,d),"11px Montserrat")))+10),linha=dados.length>14?20:28,barra=dados.length>14?11:15,topo=6,base=24;
+  const L=largura,A=topo+dados.length*linha+base,w=L-rot-dir;
+  const teto=gNice(max??Math.max(1,...dados.map(d=>Math.max(d.valor,d.fundo||0))));
+  const x=v=>rot+(v/teto)*w;
+  const passos=w<200?2:w<330?4:(Number.isInteger(teto)&&teto<=5&&teto>1?teto:5);
+  const grade=gTicks(teto,passos).map(v=>`<line class="g2-grade" x1="${x(v)}" x2="${x(v)}" y1="${topo}" y2="${A-base}"/><text class="g2-eixo" x="${x(v)}" y="${A-6}" text-anchor="middle">${fmtEixo(v)}</text>`).join("");
+  const barras=dados.map((d,i)=>{const y=topo+i*linha+(linha-barra)/2;
+    return `<g><title>${esc(d.dica||`${d.rotulo}: ${fmt(d.valor)}`)}</title>`
+      +`<text class="g2-rotulo" x="${rot-8}" y="${y+barra/2+4}" text-anchor="end">${esc(gCaber(d.rotulo,rot-12,FONTE))}</text>`
+      +(d.fundo!=null?`<rect class="g2-claro" x="${rot}" y="${y}" width="${Math.max(0,x(d.fundo)-rot)}" height="${barra}" rx="2"/>`:"")
+      +`<rect class="g2-forte" x="${rot}" y="${y+(d.fundo!=null?barra*0.2:0)}" width="${Math.max(d.valor?2:0,x(d.valor)-rot)}" height="${d.fundo!=null?barra*0.6:barra}" rx="2"/>`
+      +`<text class="g2-valor" x="${x(Math.max(d.valor,d.fundo||0))+5}" y="${y+barra/2+4}">${fmt(d.valor,d)}</text>`
+      +`<rect x="0" y="${topo+i*linha}" width="${L}" height="${linha}" fill="transparent"/></g>`;}).join("");
+  return `<svg class="g2-svg" viewBox="0 0 ${L} ${A}" width="${L}" height="${A}" role="img">${grade}<line class="g2-base" x1="${rot}" x2="${rot}" y1="${topo}" y2="${A-base}"/>${barras}</svg>`;
+}
+// Colunas (empilhadas quando há duas séries). dados=[{rotulo, valores:[...], dica}]
+function gColunas(dados,{largura,altura=250,series=[]}){
+  const esq=40,dir=8,topo=18,n=dados.length,banda=(largura-esq-dir)/Math.max(1,n),deitar=banda<44;
+  const base=deitar?52:24,A=altura,h=A-topo-base;
+  const teto=gNice(Math.max(1,...dados.map(d=>d.valores.reduce((a,b)=>a+b,0))));
+  const y=v=>topo+h-(v/teto)*h,lc=Math.max(3,Math.min(46,banda*0.62));
+  const grade=gTicks(teto).map(v=>`<line class="g2-grade" x1="${esq}" x2="${largura-dir}" y1="${y(v)}" y2="${y(v)}"/><text class="g2-eixo" x="${esq-6}" y="${y(v)+4}" text-anchor="end">${gNum(v)}</text>`).join("");
+  const cada=deitar?Math.max(1,Math.ceil(16/banda)):1;
+  const cols=dados.map((d,i)=>{const cx=esq+banda*i+banda/2;let acc=0;
+    const total=d.valores.reduce((a,b)=>a+b,0);
+    const partes=d.valores.map((v,s)=>{const y0=y(acc),y1=y(acc+v);acc+=v;return v?`<rect class="${s?"g2-claro":"g2-forte"}" x="${cx-lc/2}" y="${y1}" width="${lc}" height="${Math.max(0,y0-y1)}" rx="${s===d.valores.length-1||!d.valores[s+1]?2:0}"/>`:"";}).join("");
+    const rotulo=i%cada?"":deitar?`<text class="g2-eixo" transform="translate(${cx+3},${A-base+10}) rotate(-45)" text-anchor="end">${esc(d.rotulo)}</text>`:`<text class="g2-eixo" x="${cx}" y="${A-6}" text-anchor="middle">${esc(d.rotulo)}</text>`;
+    const num=!deitar&&total?`<text class="g2-valor" x="${cx}" y="${y(total)-5}" text-anchor="middle">${gNum(total)}</text>`:"";
+    return `<g><title>${esc(d.dica||`${d.rotulo}: ${series.length>1?d.valores.map((v,s)=>`${series[s]} ${v}`).join(", "):total}`)}</title>${partes}${num}${rotulo}<rect x="${cx-banda/2}" y="${topo}" width="${banda}" height="${h}" fill="transparent"/></g>`;}).join("");
+  return `<svg class="g2-svg" viewBox="0 0 ${largura} ${A}" width="${largura}" height="${A}" role="img">${grade}<line class="g2-base" x1="${esq}" x2="${largura-dir}" y1="${y(0)}" y2="${y(0)}"/>${cols}</svg>`;
+}
+// Pizza com rótulo (nome e %) fora de cada fatia de 3% ou mais; a legenda embaixo traz todas.
+function gPizza(dados,{largura}){
+  const total=dados.reduce((a,d)=>a+d.valor,0);
+  if(!total)return `<p class="peq g2-vazio">Nenhuma reserva no período.</p>`;
+  const L=Math.min(largura,460),A=Math.min(300,Math.max(220,L*0.62)),r=Math.min(A*0.36,L*0.24),cx=L/2,cy=A/2;
+  let ang=-Math.PI/2;
+  const fatias=dados.map((d,i)=>{if(!d.valor)return "";const a=d.valor/total*Math.PI*2,a0=ang,a1=ang+a;ang=a1;
+    const p=(t,rr=r)=>[cx+rr*Math.cos(t),cy+rr*Math.sin(t)];
+    const [x0,y0]=p(a0),[x1,y1]=p(a1),meio=(a0+a1)/2;
+    const forma=a>=Math.PI*2-1e-6?`<circle class="g2-p${i+1}" cx="${cx}" cy="${cy}" r="${r}"/>`:`<path class="g2-p${i+1}" d="M${cx},${cy} L${x0},${y0} A${r},${r} 0 ${a>Math.PI?1:0} 1 ${x1},${y1} Z"/>`;
+    const [lx,ly]=p(meio,r+16),lado=Math.cos(meio)>=0?"start":"end",pc=d.valor/total;
+    const rotulo=pc>=0.03?`<text class="g2-rotulo-p" x="${lx}" y="${ly}" text-anchor="${lado}">${esc(d.rotulo)}<tspan x="${lx}" dy="13">${pct(pc)}</tspan></text>`:"";
+    return `<g><title>${esc(d.rotulo)}: ${gNum(d.valor)} (${pct(pc)})</title>${forma}${rotulo}</g>`;}).join("");
+  const legenda=`<div class="g2-legenda">${dados.map((d,i)=>`<span><i class="g2-p${i+1}"></i>${esc(d.rotulo)} <strong>${gNum(d.valor)}</strong></span>`).join("")}</div>`;
+  return `<svg class="g2-svg" viewBox="0 0 ${L} ${A}" width="${L}" height="${A}" role="img">${fatias}</svg>${legenda}`;
+}
+// Cores também dentro do SVG (atributo style lido das variáveis), para nunca sair preto.
+function gCoresSvg(raiz){
+  const escuro=document.documentElement.getAttribute("data-tema")==="escuro";
+  const reserva=escuro?{"--g-forte":"#FF7733","--g-claro":"#6B2E12","--p-1":"#FFC4A0","--p-2":"#FF7733","--p-3":"#D9561A","--p-4":"#9A3A10","--p-5":"#5A2309","--texto-suave":"#A89A8F","--laranja-texto":"#FF9C66","--borda":"#3D3129"}
+    :{"--g-forte":"#C2410C","--g-claro":"#FFD2B5","--p-1":"#9A3412","--p-2":"#DC561B","--p-3":"#FF8A4C","--p-4":"#FFB98F","--p-5":"#FFD6BD","--texto-suave":"#6E6157","--laranja-texto":"#B8430D","--borda":"#E3D8CE"};
+  const css=getComputedStyle(document.documentElement),v=n=>css.getPropertyValue(n).trim()||reserva[n];
+  const mapa={".g2-forte":v("--g-forte"),".g2-claro":v("--g-claro"),".g2-eixo":v("--texto-suave"),".g2-rotulo":v("--texto-suave"),
+    ".g2-rotulo-p":v("--texto-suave"),".g2-valor":v("--laranja-texto"),".g2-p1":v("--p-1"),".g2-p2":v("--p-2"),".g2-p3":v("--p-3"),".g2-p4":v("--p-4"),".g2-p5":v("--p-5")};
+  for(const [sel,cor] of Object.entries(mapa))if(cor)raiz.querySelectorAll(`svg ${sel}`).forEach(el=>el.setAttribute("fill",cor));
+  const borda=v("--borda");if(borda)raiz.querySelectorAll("svg .g2-grade").forEach(el=>el.setAttribute("stroke",borda));
+}
+function gLegenda(series){return `<div class="g2-legenda">${series.map((s,i)=>`<span><i class="${i?"g2-claro":"g2-forte"}"></i>${esc(s)}</span>`).join("")}</div>`;}
+function gBloco(id,titulo,nota,largo=false){return `<section class="g2-bloco${largo?" largo":""}"><h3>${titulo}</h3>${nota?`<p class="g2-nota">${nota}</p>`:""}<div class="g2-area" id="${id}"></div></section>`;}
+function periodoGraficos(){return {de:document.getElementById("graficosDe").value,ate:document.getElementById("graficosAte").value};}
+function mesGraficos(mes){
+  const [a,m]=mes.split("-").map(Number),fim=new Date(a,m,0).getDate();
+  document.getElementById("graficosDe").value=`${mes}-01`;
+  document.getElementById("graficosAte").value=`${mes}-${String(fim).padStart(2,"0")}`;
+}
+async function carregarGraficosCredito(){
+  if(!document.getElementById("graficosDe").value){const mes=hojeIso().slice(0,7);document.getElementById("graficosMes").value=mes;mesGraficos(mes);}
+  const {de,ate}=periodoGraficos();
+  if(!de||!ate||ate<de){toast("Escolha o período (de/até).");return;}
+  graficosResposta=await api(`/api/credito/relatorio?de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}`);
+  desenharGraficosCredito();
+}
+function desenharGraficosCredito(){
+  const r=graficosResposta,painel=document.getElementById("painelGraficos");
+  if(!r)return;
+  if(!r.graficos){painel.innerHTML=`<p class="peq">Os gráficos aparecem depois que o servidor for reiniciado.</p>`;return;}
+  const g=r.graficos,ind=g.indicadores,t=r.totais;
+  const tile=(rotulo,valor,detalhe="")=>`<div class="g2-tile"><span class="g2-tile-rotulo">${rotulo}</span><strong>${valor}</strong>${detalhe?`<small>${detalhe}</small>`:""}</div>`;
+  const periodo=`${dataCurta(r.inicio)}/${r.inicio.slice(0,4)} a ${dataCurta(r.fim)}/${r.fim.slice(0,4)}`;
+  painel.innerHTML=`<p class="g2-periodo">Check-in e cobranças de ${periodo}</p>
+    <div class="g2-tiles">${tile("Entraram para cobrar",gNum(ind.identificadas),"sem crédito ou parcial")}${tile("Cobradas ou pagas antes do check-in",pct(ind.taxa))}${tile("Cobranças feitas",gNum(ind.cobrancas),"equipe + recepção")}${tile("Valor garantido",brl(ind.valor_garantido))}</div>
+    <div class="g2-grade-blocos">
+      ${gBloco("g2Canal","Por canal de venda","cobradas ou pagas antes do check-in, sobre as que entraram para cobrar")}
+      ${gBloco("g2Semana","Cobranças por dia da semana","")}
+      ${gBloco("g2Pizza","O que aconteceu com as reservas","reservas com check-in no período")}
+      <section class="g2-bloco"><h3>Indicadores</h3><div class="g2-indicadores">
+        ${tile("Valor ainda sem cobrança",brl(ind.valor_sem_cobranca),"não cobradas e cartão inválido")}
+        ${tile("Antecedência média",ind.antecedencia_media==null?"—":`${gNum(ind.antecedencia_media)} dia(s)`,"da cobrança da equipe ao check-in")}
+        ${tile("Dia com mais cobranças",ind.dia_mais_cobrancas?dataCurta(ind.dia_mais_cobrancas):"—")}
+        ${tile("Cobradas pela recepção",gNum(ind.recepcao_marcadas+ind.recepcao_lancadas),`${ind.recepcao_marcadas} marcada(s) · ${ind.recepcao_lancadas} lançada(s) · ${brl(ind.valor_recepcao)}`)}
+        ${tile("Cartões inválidos marcados",gNum(ind.invalidas))}
+      </div></section>
+      ${gBloco("g2Dia","Cobranças por dia","pelo dia em que a cobrança foi feita",true)}
+      ${gBloco("g2Hotel","Por hotel","% cobradas ou pagas antes do check-in, do maior para o menor")}
+      ${gBloco("g2Antecedencia","Dias entre a cobrança e o check-in","cobranças da equipe e da recepção")}
+      ${gBloco("g2Valor","Valor das reservas, pelo resultado","",true)}
+    </div>`;
+  const larg=id=>document.getElementById(id).clientWidth||320;
+  const SERIES=["Equipe","Recepção"];
+  const canal=g.por_canal;
+  document.getElementById("g2Canal").innerHTML=canal.length?gLegenda(["Cobradas ou pagas antes do check-in","Entraram para cobrar"])
+    +gBarrasH(canal.map(c=>({rotulo:c.canal,valor:c.antes,fundo:c.entraram,dica:`${c.canal}: ${c.antes} de ${c.entraram} (${pct(c.taxa)})`})),{largura:larg("g2Canal"),fmt:(v,d)=>`${v} de ${d.fundo}`}):`<p class="peq g2-vazio">Nenhuma reserva no período.</p>`;
+  document.getElementById("g2Semana").innerHTML=gLegenda(SERIES)+gColunas(g.dia_semana.map(d=>({rotulo:d.dia.slice(0,3),valores:[d.equipe,d.recepcao]})),{largura:larg("g2Semana"),series:SERIES});
+  document.getElementById("g2Pizza").innerHTML=gPizza([
+    {rotulo:"Cobradas",valor:t.cobradas},{rotulo:"Pagas no HITS",valor:t.pagas},{rotulo:"Cobradas após o check-in",valor:t.cobradas_tarde},
+    {rotulo:"Cartão inválido",valor:t.invalidas},{rotulo:"Não cobradas",valor:t.nao_cobradas}],{largura:larg("g2Pizza")});
+  document.getElementById("g2Dia").innerHTML=gLegenda(SERIES)+gColunas(g.por_dia.map(d=>({rotulo:dataCurta(d.dia),valores:[d.equipe,d.recepcao]})),{largura:larg("g2Dia"),altura:260,series:SERIES});
+  const hoteis=[...g.por_hotel].filter(h=>h.identificadas).sort((a,b)=>(b.taxa??-1)-(a.taxa??-1)||a.hotel.localeCompare(b.hotel));
+  document.getElementById("g2Hotel").innerHTML=hoteis.length?gBarrasH(hoteis.map(h=>({rotulo:h.curto||h.hotel.replace(/^Tri Hotel (& )?/,""),valor:h.taxa||0,dica:`${h.hotel}: ${h.antes} de ${h.identificadas} (${pct(h.taxa)})`})),
+    {largura:larg("g2Hotel"),max:1,fmt:v=>pct(v).replace(",0%","%"),fmtEixo:v=>`${Math.round(v*100)}%`}):`<p class="peq g2-vazio">Nenhuma reserva no período.</p>`;
+  document.getElementById("g2Antecedencia").innerHTML=gColunas(g.antecedencia.map(a=>({rotulo:a.rotulo.replace(" do check-in","").replace(" antes","").replace(" ou mais","+").replace("No dia","No dia"),valores:[a.reservas],dica:`${a.rotulo}: ${a.reservas}`})),{largura:larg("g2Antecedencia")});
+  document.getElementById("g2Valor").innerHTML=gBarrasH(g.valor_por_resultado.map(v=>({rotulo:v.rotulo,valor:v.valor})),
+    {largura:larg("g2Valor"),fmt:v=>brl(v),fmtEixo:v=>v>=1e6?`${gNum(v/1e6)} mi`:v>=1e3?`${gNum(v/1e3)} mil`:gNum(v)});
+  gCoresSvg(painel);
+}
+document.getElementById("graficosMes").addEventListener("change",e=>{if(!e.target.value)return;mesGraficos(e.target.value);carregarGraficosCredito().catch(err=>toast(err.message));});
+["graficosDe","graficosAte"].forEach(id=>document.getElementById(id).addEventListener("change",()=>{document.getElementById("graficosMes").value="";carregarGraficosCredito().catch(err=>toast(err.message));}));
+let graficosRedesenho=0;
+window.addEventListener("resize",()=>{clearTimeout(graficosRedesenho);graficosRedesenho=setTimeout(()=>{if(!document.getElementById("graficosCredito").classList.contains("hidden"))desenharGraficosCredito();},150);});
 function baixarRelatorioCredito(modelo){
   const {de,ate}=periodoRelatorio();
   if(!de||!ate){toast("Escolha o período (de/até).");return;}
@@ -851,3 +994,218 @@ for(const id of ["relatorioDe","relatorioAte"])document.getElementById(id).addEv
   const {de,ate}=periodoRelatorio();
   if(de&&ate&&ate>=de)carregarRelatorioCredito().catch(e=>toast(e.message));
 });
+
+// ------------------------------------------------------------ no show
+// Pedido de 2026-12-29 (docs/noshow.md): check-in vencido e a reserva ainda Confirmada no HITS.
+const SITUACAO_NOSHOW = {pendente:["Para marcar","s-pendente"],cobrada:["Cobrada no show","s-concluida"],cancelada:["Cancelada","s-erro"],aguardando:["Aguardando retorno","s-aguardando"]};
+let noshowDados = {robo:{rodando:false}, reservas:[], dias:{padrao:7,maximo:7}};
+let noshowAba = "pendente";
+async function carregarNoshow(){
+  noshowDados=await api("/api/noshow");
+  robos=noshowDados.robos||{};roboAtual=noshowDados.robo;
+  renderRobos();
+  renderProgresso(noshowDados.robo);
+  renderNoshow();
+  agendarAtualizacao();
+}
+function filtroNoshowAba(x,aba){
+  if(aba==="removidas")return x.removida;
+  if(x.removida)return false;
+  if(aba==="todas")return true;
+  if(aba==="saiu")return x.situacao==="pendente"&&Boolean(x.saiu_em);
+  if(aba==="pendente")return x.situacao==="pendente"&&!x.saiu_em;
+  return x.situacao===aba;
+}
+function filtroNoshow(x){
+  const hotel=document.getElementById("noshowHotel").value;
+  const agencia=document.getElementById("noshowAgencia").value.trim().toLowerCase();
+  const origem=document.getElementById("noshowOrigem").value;
+  const busca=document.getElementById("noshowBusca").value.trim().toLowerCase();
+  if(hotel&&x.hotel!==hotel)return false;
+  if(agencia&&![x.agencia,x.empresa,x.canal].some(v=>String(v||"").toLowerCase().includes(agencia)))return false;
+  if(origem==="recepcao"&&!x.recepcao)return false;
+  if(origem==="agencia"&&x.recepcao)return false;
+  return !busca||[x.hospede,x.voucher,x.localizador].some(v=>String(v||"").toLowerCase().includes(busca));
+}
+function renderNoshow(){
+  const todas=noshowDados.reservas, r=noshowDados.robo;
+  const sel=document.getElementById("noshowDias");
+  if(!sel.options.length){sel.innerHTML=Array.from({length:noshowDados.dias.maximo},(_,i)=>i+1).map(d=>`<option value="${d}">${d} dia${d>1?"s":""}</option>`).join("");sel.value=String(noshowDados.dias.padrao);}
+  document.getElementById("btnColetarNoshow").disabled=Boolean(r.rodando);
+  const u=noshowDados.ultima_coleta;
+  document.getElementById("noshowUltimaColeta").textContent=u?`Última coleta em ${dataHora(u.concluida_em)} por ${u.usuario||"—"}: ${u.resumo||""}`:"Nenhuma coleta feita ainda.";
+  const falhas=Object.keys(u?.falhas||{});
+  const caixa=document.getElementById("noshowFalhas");
+  caixa.classList.toggle("hidden",!falhas.length);
+  caixa.innerHTML=falhas.length?`<strong>${falhas.length} hotel(is) ficaram de fora da última coleta</strong> (o HITS não respondeu, mesmo tentando de novo): ${falhas.map(esc).join(", ")}. <button class="secondary mini" type="button" onclick="refazerNoshow()" ${r.rodando?"disabled":""}>Refazer só esses hotéis</button>`:"";
+  const parciais=todas.filter(x=>x.parcial&&filtroNoshowAba(x,"pendente"));
+  const avisoQ=document.getElementById("noshowParciais");
+  avisoQ.classList.toggle("hidden",!parciais.length);
+  avisoQ.innerHTML=parciais.length?`<strong>${parciais.length} reserva(s) com mais de um quarto em que só parte ficou para no show</strong> (os outros quartos foram cancelados, hospedados…): ${parciais.map(x=>`${esc(x.voucher)} (${x.quartos_noshow} de ${x.quartos})`).join(", ")}. Confira no HITS quais quartos cobrar.`:"";
+  preencherSelect("noshowHotel",[...new Set(todas.map(x=>x.hotel))].sort(),"Todos");
+  document.getElementById("noshowAgencias").innerHTML=[...new Set(todas.map(x=>x.agencia).filter(Boolean))].sort().map(v=>`<option value="${esc(v)}">`).join("");
+  const filtradas=todas.filter(filtroNoshow);
+  document.querySelectorAll("#noshowAbas [data-aba]").forEach(b=>{b.querySelector("span").textContent=filtradas.filter(x=>filtroNoshowAba(x,b.dataset.aba)).length;});
+  const visiveis=filtradas.filter(x=>filtroNoshowAba(x,noshowAba));
+  const corpo=document.getElementById("noshowCorpo");
+  if(!visiveis.length){corpo.innerHTML=`<tr><td colspan="7" class="vazio">${!u?"Clique em “Coletar agora” para buscar as reservas no HITS.":noshowAba==="pendente"?"Nenhuma reserva para marcar.":"Nenhuma reserva nesta lista."}</td></tr>`;return;}
+  corpo.innerHTML=visiveis.map(x=>{
+    const [st,cs]=SITUACAO_NOSHOW[x.situacao]||[x.situacao,"s-neutro"];
+    const botoes=x.removida?[`<button class="secondary mini" type="button" data-restaurar="1">Restaurar</button>`]
+      :["cobrada","cancelada","aguardando"].filter(s=>s!==x.situacao).map(s=>`<button class="${s==="cobrada"?"":"secondary "}mini" type="button" data-noshow="${s}">${s==="cobrada"?"Cobrada no show":s==="cancelada"?"Cancelada":"Aguardando retorno"}</button>`);
+    if(!x.removida&&x.situacao!=="pendente")botoes.push(`<button class="secondary mini" type="button" data-noshow="pendente">Desfazer</button>`);
+    if(!x.removida)botoes.push(`<button class="btn-lixeira mini" type="button" data-remover="1" title="Remover da lista" aria-label="Remover a reserva ${esc(x.voucher)} da lista">${ICONE_LIXEIRA}</button>`);
+    const remocao=x.removida?`<small class="detalhe">Removida por ${esc(x.removida_por||"—")} em ${dataHora(x.removida_em)}${x.motivo_remocao?` — ${esc(x.motivo_remocao)}`:""}</small>`:"";
+    const quem=x.marcada_por?`<small>${esc(x.marcada_por)} · ${dataHora(x.marcada_em)}</small>`:"";
+    const obs=x.observacao?`<small class="detalhe">${esc(x.observacao)}</small>`:"";
+    const saiu=x.saiu_em?`<small title="Visto pela coleta em ${dataHora(x.saiu_em)}">No HITS agora: ${esc(x.status_hits||"—")}</small>`:"";
+    return `<tr data-hotel="${esc(x.hotel)}" data-voucher="${esc(x.voucher)}">
+      <td data-rotulo="Check-in"><strong>${dataCurta(x.check_in)}</strong><small>até ${dataCurta(x.check_out)}</small></td>
+      <td data-rotulo="Hotel">${esc(x.hotel)}</td>
+      <td data-rotulo="Reserva"><strong>${esc(x.hospede||"—")}</strong><small>Voucher ${esc(x.voucher)}${x.localizador?` · ${esc(x.localizador)}`:""}</small>${x.canal?`<small>${esc(x.canal)}</small>`:""}${x.parcial?`<span class="status s-conferir" title="A reserva tem ${x.quartos} quartos; só ${x.quartos_noshow} continua(m) Confirmado(s). Os outros: ${esc(x.outros_quartos||"—")}.">&#9888; Só ${x.quartos_noshow} de ${x.quartos} quartos no show</span><small>Outros quartos: ${esc(x.outros_quartos||"—")}</small>`:""}</td>
+      <td data-rotulo="Agência / empresa">${x.recepcao?`<strong>Recepção</strong>${x.empresa&&x.empresa!==x.agencia?`<small>${esc(x.empresa)}</small>`:""}`:esc(x.agencia)}</td>
+      <td data-rotulo="Valor">${brl(x.valor)}</td>
+      <td data-rotulo="Situação"><span class="status ${cs}">${st}</span>${quem}${obs}${saiu}${remocao}</td>
+      <td class="acao"><div class="acao-botoes">${botoes.join("")}</div></td>
+    </tr>`;}).join("");
+}
+function pedirObservacao(titulo,texto,{rotulo="Observação (opcional)",ok="Confirmar",perigo=false}={}){
+  return new Promise(resolve=>{
+    const d=document.createElement("dialog");d.className="dialogo dlg-confirmar";
+    d.innerHTML=`<h2></h2><p class="dlg-confirmar-texto"></p><div class="campo"><label for="noshowObs"></label><input id="noshowObs" type="text" maxlength="300"></div><div class="acoes-dialogo"><button type="button" class="btn-secundario" data-r="0">Cancelar</button><button type="button" data-r="1"></button></div>`;
+    d.querySelector("h2").textContent=titulo;d.querySelector("p").textContent=texto;d.querySelector("label").textContent=rotulo;
+    const bOk=d.querySelector('[data-r="1"]');bOk.textContent=ok;if(perigo)bOk.classList.add("btn-perigo");
+    const campo=d.querySelector("input");let resposta=null;
+    d.addEventListener("click",e=>{const b=e.target.closest("[data-r]");if(b){resposta=b.dataset.r==="1"?campo.value:null;d.close();}else if(e.target===d)d.close();});
+    campo.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();resposta=campo.value;d.close();}});
+    d.addEventListener("close",()=>{d.remove();resolve(resposta);});
+    document.body.appendChild(d);d.showModal();campo.focus();
+  });
+}
+async function marcarNoshow(hotel,voucher,situacao){
+  const x=noshowDados.reservas.find(r=>r.hotel===hotel&&r.voucher===voucher)||{};
+  let observacao=null;
+  if(situacao!=="pendente"){
+    const rotulo=SITUACAO_NOSHOW[situacao][0];
+    observacao=await pedirObservacao(`${rotulo}: ${x.hospede||voucher}?`,`${hotel} · voucher ${voucher} · check-in ${dataCurta(x.check_in)}. ${situacao==="aguardando"?"Diga que retorno está esperando (de quem e do quê).":"Fica só no sistema: nada é gravado no HITS."}`);
+    if(observacao===null)return;
+  }else if(!await confirmar({titulo:"Desfazer a marcação?",texto:`A reserva ${voucher} volta para “Para marcar”.`,ok:"Desfazer"}))return;
+  try{await api("/api/noshow/marcar",{method:"POST",body:JSON.stringify({hotel,voucher,situacao,observacao})});toast(situacao==="pendente"?"Marcação desfeita.":"Marcado.");await carregarNoshow();}
+  catch(e){toast(e.message);}
+}
+async function coletarNoshow(){
+  const dias=Number(document.getElementById("noshowDias").value)||noshowDados.dias.padrao;
+  try{const r=await api("/api/noshow/coletar",{method:"POST",body:JSON.stringify({dias})});toast(`Coleta do no show iniciada: ${r.hoteis} hotel(is), check-in dos últimos ${dias} dia(s).`);await carregarNoshow();}
+  catch(e){toast(e.message);}
+}
+async function refazerNoshow(){
+  try{const r=await api("/api/noshow/refazer",{method:"POST"});toast(`Refazendo ${r.hoteis} hotel(is).`);await carregarNoshow();}
+  catch(e){toast(e.message);}
+}
+document.getElementById("noshowAbas").addEventListener("click",event=>{const b=event.target.closest("[data-aba]");if(!b)return;noshowAba=b.dataset.aba;document.querySelectorAll("#noshowAbas [data-aba]").forEach(x=>{x.classList.toggle("active",x===b);x.setAttribute("aria-selected",String(x===b));});renderNoshow();});
+["noshowHotel","noshowAgencia","noshowOrigem","noshowBusca"].forEach(id=>document.getElementById(id).addEventListener("input",()=>renderNoshow()));
+document.getElementById("noshowCorpo").addEventListener("click",event=>{
+  const linha=event.target.closest("tr[data-voucher]");if(!linha)return;
+  const b=event.target.closest("[data-noshow]");
+  if(b){marcarNoshow(linha.dataset.hotel,linha.dataset.voucher,b.dataset.noshow);return;}
+  if(event.target.closest("[data-remover]")){removerNoshow(linha.dataset.hotel,linha.dataset.voucher);return;}
+  if(event.target.closest("[data-restaurar]"))restaurarNoshow(linha.dataset.hotel,linha.dataset.voucher);
+});
+const ICONE_LIXEIRA=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/></svg>`;
+// Pedido de 2026-12-29: remover da lista com confirmação; o Log guarda e permite restaurar.
+async function removerNoshow(hotel,voucher){
+  const x=noshowDados.reservas.find(r=>r.hotel===hotel&&r.voucher===voucher)||{};
+  const motivo=await pedirObservacao(`Remover a reserva ${voucher} da lista?`,`${x.hospede||"—"} · ${hotel} · check-in ${dataCurta(x.check_in)}. Ela sai da lista e dos relatórios do no show; nada é apagado no HITS. Fica registrado no Log, onde dá para restaurar.`,{rotulo:"Motivo (opcional)",ok:"Remover",perigo:true});
+  if(motivo===null)return;
+  try{await api("/api/noshow/remover",{method:"POST",body:JSON.stringify({hotel,voucher,motivo})});toast("Reserva removida. Para desfazer: lista Removidas ou Log.");await carregarNoshow();}
+  catch(e){toast(e.message);}
+}
+async function restaurarNoshow(hotel,voucher,depois=carregarNoshow){
+  if(!await confirmar({titulo:`Restaurar a reserva ${voucher}?`,texto:`${hotel}: ela volta para a lista do no show, com a marcação que tinha.`,ok:"Restaurar"}))return;
+  try{await api("/api/noshow/restaurar",{method:"POST",body:JSON.stringify({hotel,voucher})});toast("Reserva restaurada na lista do no show.");await depois();}
+  catch(e){toast(e.message);await depois().catch(()=>{});}
+}
+
+function linhasRankingNoshow(grupos,vazio){
+  if(!grupos.length)return `<tr><td colspan="7" class="vazio">${vazio}</td></tr>`;
+  return grupos.map(g=>`<tr><td data-rotulo="Nome"><strong>${esc(g.nome)}</strong></td><td data-rotulo="No show">${g.total}</td><td data-rotulo="Cobradas">${g.cobrada}</td><td data-rotulo="Canceladas">${g.cancelada}</td><td data-rotulo="Aguardando">${g.aguardando}</td><td data-rotulo="Para marcar">${g.pendente}</td><td data-rotulo="Valor">${brl(g.valor)}</td></tr>`).join("");
+}
+async function carregarRelatorioNoshow(){
+  const de=document.getElementById("noshowRelDe"),ate=document.getElementById("noshowRelAte");
+  const q=de.value&&ate.value?`?de=${encodeURIComponent(de.value)}&ate=${encodeURIComponent(ate.value)}`:"";
+  const r=await api(`/api/noshow/relatorio${q}`);
+  de.value=r.inicio;ate.value=r.fim;
+  const t=r.totais;
+  const cartao=(rotulo,valor,detalhe,classe="")=>`<div class="cartao ${classe}"><div class="rotulo">${rotulo}</div><div class="valor">${valor}</div>${detalhe?`<div class="detalhe">${detalhe}</div>`:""}</div>`;
+  const top=r.por_agencia[0],topRec=r.por_recepcao[0];
+  document.getElementById("noshowCartoes").innerHTML=
+    cartao("No show no período",t.total,brl(t.valor))
+    +cartao("Cobradas no show",t.cobrada,brl(t.valor_cobrado),"ok")
+    +cartao("Canceladas",t.cancelada,"")
+    +cartao("Aguardando retorno",t.aguardando,"")
+    +cartao("Para marcar",t.pendente,"",t.pendente?"falha":"")
+    +cartao("Da recepção",t.recepcao,`${(100*t.recepcao_pct).toLocaleString("pt-BR",{maximumFractionDigits:1})}% do no show`)
+    +cartao("Agência que mais gerou",top?esc(top.nome):"—",top?`${top.total} no show`:"")
+    +cartao("Recepção com mais no show",topRec?esc(topRec.nome.replace(/^Tri Hotel (& )?/,"")):"—",topRec?`${topRec.total} no show`:"")
+    +(t.sairam_sem_marca?cartao("Saíram do HITS sem marcação",t.sairam_sem_marca,"não contam"):"")
+    +(t.parciais?cartao("Só parte dos quartos no show",t.parciais,"reservas com mais de um quarto"):"");
+  document.getElementById("noshowRelAgencias").innerHTML=linhasRankingNoshow(r.por_agencia,"Nenhum no show de agência no período.");
+  document.getElementById("noshowRelRecepcoes").innerHTML=linhasRankingNoshow(r.por_recepcao,"Nenhum no show de reserva da recepção no período.");
+  document.getElementById("noshowRelHoteis").innerHTML=linhasRankingNoshow(r.por_hotel,"Nenhum no show no período.");
+}
+function baixarExcelNoshow(){
+  const de=document.getElementById("noshowRelDe").value,ate=document.getElementById("noshowRelAte").value;
+  if(!de||!ate){toast("Preencha De e Até.");return;}
+  window.location.href=`/api/noshow/relatorio/excel?de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}`;
+}
+["noshowRelDe","noshowRelAte"].forEach(id=>document.getElementById(id).addEventListener("change",()=>{const de=document.getElementById("noshowRelDe").value,ate=document.getElementById("noshowRelAte").value;if(de&&ate&&ate>=de)carregarRelatorioNoshow().catch(e=>toast(e.message));}));
+
+// Gráficos do no show: mesmo desenho dos gráficos do crédito (gBarrasH, gColunas, gPizza).
+let graficosNoshowResposta=null;
+function periodoGns(mes){const [a,m]=mes.split("-").map(Number),fim=new Date(a,m,0).getDate();document.getElementById("gnsDe").value=`${mes}-01`;document.getElementById("gnsAte").value=`${mes}-${String(fim).padStart(2,"0")}`;}
+async function carregarGraficosNoshow(){
+  if(!document.getElementById("gnsDe").value){const mes=hojeIso().slice(0,7);document.getElementById("gnsMes").value=mes;periodoGns(mes);}
+  const de=document.getElementById("gnsDe").value,ate=document.getElementById("gnsAte").value;
+  if(!de||!ate||ate<de){toast("Escolha o período (de/até).");return;}
+  graficosNoshowResposta=await api(`/api/noshow/relatorio?de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}`);
+  desenharGraficosNoshow();
+}
+function desenharGraficosNoshow(){
+  const r=graficosNoshowResposta,painel=document.getElementById("painelGraficosNoshow");
+  if(!r)return;
+  if(!r.graficos){painel.innerHTML=`<p class="peq">Os gráficos aparecem depois que o servidor for reiniciado.</p>`;return;}
+  const g=r.graficos,ind=g.indicadores;
+  const tile=(rotulo,valor,detalhe="")=>`<div class="g2-tile"><span class="g2-tile-rotulo">${rotulo}</span><strong>${valor}</strong>${detalhe?`<small>${detalhe}</small>`:""}</div>`;
+  const periodo=`${dataCurta(r.inicio)}/${r.inicio.slice(0,4)} a ${dataCurta(r.fim)}/${r.fim.slice(0,4)}`;
+  const vazio=`<p class="peq g2-vazio">Nenhuma reserva no período.</p>`;
+  const ORIG=["Agências e canais","Recepção"];
+  painel.innerHTML=`<p class="g2-periodo">Check-in de ${periodo}</p>
+    <div class="g2-tiles">${tile("No show",gNum(ind.total),brl(ind.valor))}${tile("Cobradas no show",ind.taxa_cobrada==null?"—":pct(ind.taxa_cobrada),brl(ind.valor_cobrado))}${tile("Da recepção",gNum(ind.recepcao),`${pct(ind.recepcao_pct)} do no show`)}${tile("Agências com no show",gNum(ind.agencias),ind.parciais?`${ind.parciais} reserva(s) com só parte dos quartos`:"")}</div>
+    <div class="g2-grade-blocos">
+      ${gBloco("gnsAgencias","Agências que mais geram no show","as 10 primeiras, sem a recepção · escuro: cobradas")}
+      ${gBloco("gnsRecepcoes","Recepções que mais fazem no show","reservas da recepção, por hotel · escuro: cobradas")}
+      ${gBloco("gnsPizza","O que aconteceu com as reservas","")}
+      ${gBloco("gnsSemana","Por dia da semana do check-in","")}
+      ${gBloco("gnsDia","Por dia do check-in","",true)}
+      ${gBloco("gnsHotel","Por hotel","agências e canais × recepção",true)}
+      ${gBloco("gnsValor","Valor das reservas, pela situação","",true)}
+    </div>`;
+  const larg=id=>document.getElementById(id).clientWidth||320;
+  const curto=h=>h.replace(/^Tri Hotel (& )?/,"");
+  const ranking=(id,lista,nome)=>{document.getElementById(id).innerHTML=lista.length?gLegenda(["Cobradas no show","No show"])
+    +gBarrasH(lista.map(a=>({rotulo:nome(a.nome),valor:a.cobrada,fundo:a.total,dica:`${a.nome}: ${a.total} no show, ${a.cobrada} cobrada(s)`})),{largura:larg(id),fmt:(v,d)=>`${d.fundo} (${v} cobr.)`}):vazio;};
+  ranking("gnsAgencias",g.agencias,n=>n);
+  ranking("gnsRecepcoes",g.recepcoes,curto);
+  document.getElementById("gnsPizza").innerHTML=gPizza(g.situacoes.map(s=>({rotulo:s.rotulo,valor:s.reservas})),{largura:larg("gnsPizza")});
+  document.getElementById("gnsSemana").innerHTML=gLegenda(ORIG)+gColunas(g.dia_semana.map(d=>({rotulo:d.dia.slice(0,3),valores:[d.agencias,d.recepcao]})),{largura:larg("gnsSemana"),series:ORIG});
+  document.getElementById("gnsDia").innerHTML=gLegenda(ORIG)+gColunas(g.por_dia.map(d=>({rotulo:dataCurta(d.dia),valores:[d.agencias,d.recepcao]})),{largura:larg("gnsDia"),altura:260,series:ORIG});
+  document.getElementById("gnsHotel").innerHTML=g.por_hotel.length?gLegenda(ORIG)+gColunas(g.por_hotel.map(h=>({rotulo:curto(h.hotel),valores:[h.agencias,h.recepcao],dica:`${h.hotel}: ${h.agencias} de agências e canais, ${h.recepcao} da recepção`})),{largura:larg("gnsHotel"),altura:280,series:ORIG}):vazio;
+  document.getElementById("gnsValor").innerHTML=gBarrasH(g.valor_por_situacao.map(v=>({rotulo:v.rotulo,valor:v.valor})),
+    {largura:larg("gnsValor"),fmt:v=>brl(v),fmtEixo:v=>v>=1e6?`${gNum(v/1e6)} mi`:v>=1e3?`${gNum(v/1e3)} mil`:gNum(v)});
+  gCoresSvg(painel);
+}
+document.getElementById("gnsMes").addEventListener("change",e=>{if(!e.target.value)return;periodoGns(e.target.value);carregarGraficosNoshow().catch(err=>toast(err.message));});
+["gnsDe","gnsAte"].forEach(id=>document.getElementById(id).addEventListener("change",()=>{document.getElementById("gnsMes").value="";carregarGraficosNoshow().catch(err=>toast(err.message));}));
+let graficosNoshowRedesenho=0;
+window.addEventListener("resize",()=>{clearTimeout(graficosNoshowRedesenho);graficosNoshowRedesenho=setTimeout(()=>{if(!document.getElementById("graficosNoshow").classList.contains("hidden"))desenharGraficosNoshow();},150);});
+document.getElementById("logCorpo").addEventListener("click",event=>{const b=event.target.closest("[data-restaurar-voucher]");if(b)restaurarNoshow(b.dataset.restaurarHotel,b.dataset.restaurarVoucher,carregarLog);});

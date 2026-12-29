@@ -11,7 +11,7 @@ WEB_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("AUTOMACAO_WEB_DB", WEB_DIR.parent / "automacao.db"))
 ROLES = {"admin": "ADMIN", "operador": "OPERADOR"}
 # Tipos do log de operações (aba Log).
-TIPOS_LOG = ("coleta", "insercao", "alteracao", "cancelamento", "conferencia", "ocorrencia", "credito")
+TIPOS_LOG = ("coleta", "insercao", "alteracao", "cancelamento", "conferencia", "ocorrencia", "credito", "noshow")
 
 
 @contextmanager
@@ -70,6 +70,7 @@ def init_db() -> None:
         _criar_ou_migrar_conferencias(conn)
         _criar_ou_migrar_log(conn)
         _criar_credito(conn)
+        _criar_noshow(conn)
         usuarios = {linha[1] for linha in conn.execute("PRAGMA table_info(users)")}
         if "credito" not in usuarios:   # 2026-12-15: acesso ao Crédito (escreve no HITS) por pessoa
             conn.execute("ALTER TABLE users ADD COLUMN credito INTEGER NOT NULL DEFAULT 0")
@@ -253,6 +254,65 @@ def _criar_credito(conn) -> None:
             m.marcada_em, 'paga', 'paga', r.coletado_em, m.marcada_em
         FROM credito_marcas m JOIN credito_reservas r ON r.hotel=m.hotel AND r.voucher=m.voucher
         WHERE m.tipo='cobrado' AND m.ativa=1 AND r.situacao='paga'""")
+
+
+def _criar_noshow(conn) -> None:
+    """NO SHOW (pedido de 2026-12-29, web/noshow.py): cada reserva confirmada com
+    check-in vencido que a coleta achou fica guardada, com o que a equipe
+    registrou nela; a coleta seguinte só atualiza (a marca nunca se perde)."""
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS noshow_reservas (
+        hotel TEXT NOT NULL,
+        voucher TEXT NOT NULL,
+        localizador TEXT,
+        hospede TEXT,
+        empresa TEXT,
+        canal TEXT,
+        check_in TEXT NOT NULL,
+        check_out TEXT,
+        valor REAL,
+        recepcao INTEGER NOT NULL DEFAULT 0,
+        identificada_em TEXT NOT NULL,
+        visto_em TEXT NOT NULL,
+        -- deixou de estar Confirmada no HITS (deram entrada, cancelaram...) sem
+        -- ninguém marcar: status_hits diz como ficou
+        saiu_em TEXT,
+        status_hits TEXT,
+        situacao TEXT NOT NULL DEFAULT 'pendente'
+            CHECK(situacao IN ('pendente', 'cobrada', 'cancelada', 'aguardando')),
+        observacao TEXT,
+        marcada_por TEXT,
+        marcada_em TEXT,
+        -- reserva de vários quartos em que só parte ficou para NO SHOW
+        quartos INTEGER,
+        quartos_noshow INTEGER,
+        outros_quartos TEXT,
+        -- removida da lista pela equipe (2026-12-29): some da tela e dos
+        -- relatórios, a coleta não traz de volta; "Restaurar" desfaz
+        removida_em TEXT,
+        removida_por TEXT,
+        motivo_remocao TEXT,
+        PRIMARY KEY (hotel, voucher)
+    );
+    CREATE INDEX IF NOT EXISTS noshow_reservas_check_in ON noshow_reservas(check_in);
+    CREATE TABLE IF NOT EXISTS noshow_coletas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        iniciada_em TEXT NOT NULL,
+        concluida_em TEXT,
+        inicio TEXT NOT NULL,
+        fim TEXT NOT NULL,
+        usuario TEXT,
+        hoteis_json TEXT,
+        falhas_json TEXT,
+        resumo TEXT
+    );
+    """)
+    # Quartos (2026-12-29): tabelas criadas antes ganham as colunas.
+    colunas = {c["name"] for c in conn.execute("PRAGMA table_info(noshow_reservas)")}
+    for coluna, tipo in (("quartos", "INTEGER"), ("quartos_noshow", "INTEGER"), ("outros_quartos", "TEXT"),
+                         ("removida_em", "TEXT"), ("removida_por", "TEXT"), ("motivo_remocao", "TEXT")):
+        if coluna not in colunas:
+            conn.execute(f"ALTER TABLE noshow_reservas ADD COLUMN {coluna} {tipo}")
 
 
 def _sql_log() -> str:

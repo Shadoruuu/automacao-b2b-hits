@@ -66,6 +66,10 @@ button.secondary:hover { border-color: var(--laranja); color: var(--laranja-text
 button.mini { padding: 0.3rem 0.75rem; font-size: 0.8rem; border-radius: 10px; }
 button.danger-button { background: var(--fundo-card-solido); color: var(--falha-texto); border: 1px solid var(--falha-linha); }
 button.danger-button:hover { background: var(--falha-fundo); box-shadow: none; }
+/* Lixeira (NO SHOW, 2026-12-29): botão só com o ícone, vermelho discreto. */
+button.btn-lixeira { display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem; background: transparent; color: var(--falha-texto); border: 1px solid var(--falha-linha); box-shadow: none; }
+button.btn-lixeira:hover { background: var(--falha-fundo); box-shadow: none; }
+button.btn-lixeira svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ------------------------------------------------------------ tabelas */
 .tabela-reservas td strong { font-weight: 700; }
@@ -202,3 +206,60 @@ tr.linha-invalido td:first-child { box-shadow: inset 4px 0 0 var(--falha-texto);
 #relatorioDias tr.sem-reserva td, #relatorioCobrancaDias tr.sem-reserva td { color: var(--texto-suave); }
 #relatorioCredito .subtitulo small { font-weight: normal; }
 @media (max-width: 640px) { #relatorioDias tr.sem-reserva, #relatorioCobrancaDias tr.sem-reserva { display: none; } }
+
+/* Crédito: botões que passavam da escala */
+#relatorioCredito .campo-situacao { flex: 0 1 17rem; }
+#relatorioCredito .campo-mes { flex-basis: 12rem; }
+@media (min-width: 641px) {   /* no celular a tabela vira cartões (base.css) */
+  .tabela-credito td.acao .acao-botoes { display: flex; flex-direction: column; align-items: stretch; width: 8.5rem; margin-left: auto; }
+  .tabela-credito td[data-rotulo="Cobrança"] { width: 9rem; max-width: 9rem; overflow-wrap: anywhere; }
+  .tabela-credito td.acao .acao-botoes button { white-space: normal; line-height: 1.2; }
+}
+
+/* Tela Gráficos do crédito: tons do laranja da aplicação */
+:root {
+  --g-forte: #C2410C; --g-claro: #FFD2B5;
+  --p-1: #9A3412; --p-2: #DC561B; --p-3: #FF8A4C; --p-4: #FFB98F; --p-5: #FFD6BD;
+}
+html[data-tema="escuro"] {
+  --g-forte: #FF7733; --g-claro: #6B2E12;
+  --p-1: #FFC4A0; --p-2: #FF7733; --p-3: #D9561A; --p-4: #9A3A10; --p-5: #5A2309;
+}
+.painel-graficos { background: var(--fundo-card); border: 1px solid var(--borda); border-radius: 18px; padding: 1.4rem 1.6rem 1.8rem; }
+.g2-periodo { margin: 0 0 1rem; text-align: center; color: var(--texto-suave); font-size: 0.85rem; }
+.g2-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.9rem; padding-bottom: 1.4rem; border-bottom: 1px solid var(--borda); }
+.g2-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.2rem; text-align: center;
+  padding: 0.9rem 0.8rem; background: var(--fundo-card-solido); border: 1px solid var(--borda); border-radius: 12px;
+  box-shadow: 0 6px 18px -14px rgba(64, 32, 8, 0.35); }
+.g2-tile-rotulo { font-style: italic; font-size: 0.8rem; color: var(--texto-suave); }
+.g2-tile strong { font-size: 1.35rem; font-weight: 700; color: var(--laranja-texto); font-variant-numeric: tabular-nums; }
+.g2-tile small { font-size: 0.74rem; color: var(--texto-suave); }
+.g2-grade-blocos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.6rem 2.2rem; margin-top: 1.4rem; }
+.g2-bloco { min-width: 0; }
+.g2-bloco.largo { grid-column: 1 / -1; padding-top: 1.4rem; border-top: 1px solid var(--borda); }
+.g2-bloco h3 { margin: 0; text-align: center; font-family: var(--fonte-titulo); font-size: 1.05rem; font-weight: 700; color: var(--laranja-texto); }
+.g2-nota { margin: 0.2rem 0 0; text-align: center; font-size: 0.76rem; color: var(--texto-suave); }
+.g2-area { margin-top: 0.8rem; display: flex; flex-direction: column; align-items: center; }
+.g2-indicadores { display: grid; gap: 0.7rem; margin: 0.8rem auto 0; max-width: 20rem; }
+.g2-svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+.g2-svg text { font-family: var(--fonte-texto); }
+.g2-grade { stroke: var(--borda); stroke-width: 1; }
+.g2-base { stroke: var(--texto-suave); stroke-width: 1; }
+.g2-eixo { fill: var(--texto-suave); font-size: 11px; }
+.g2-rotulo { fill: var(--texto-suave); font-size: 12px; font-style: italic; }
+.g2-valor { fill: var(--laranja-texto); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.g2-rotulo-p { fill: var(--texto-suave); font-size: 11px; }
+.g2-forte { fill: var(--g-forte); background: var(--g-forte); }
+.g2-claro { fill: var(--g-claro); background: var(--g-claro); }
+.g2-p1 { fill: var(--p-1); background: var(--p-1); } .g2-p2 { fill: var(--p-2); background: var(--p-2); }
+.g2-p3 { fill: var(--p-3); background: var(--p-3); } .g2-p4 { fill: var(--p-4); background: var(--p-4); }
+.g2-p5 { fill: var(--p-5); background: var(--p-5); }
+.g2-svg path, .g2-svg circle { stroke: var(--fundo-card); stroke-width: 2; }
+.g2-svg g:hover .g2-forte, .g2-svg g:hover path { filter: brightness(1.12); }
+.g2-legenda { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.3rem 1rem; font-size: 0.78rem; color: var(--texto-suave); margin: 0.3rem 0 0.4rem; }
+.g2-legenda span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.g2-legenda i { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 3px; }
+.g2-legenda strong { color: var(--texto); }
+.g2-vazio { text-align: center; }
+@media (max-width: 900px) { .g2-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .g2-grade-blocos { grid-template-columns: 1fr; } .g2-bloco { padding-top: 1.2rem; border-top: 1px solid var(--borda); } }
+@media (max-width: 640px) { .painel-graficos { padding: 1rem 0.8rem 1.2rem; } }

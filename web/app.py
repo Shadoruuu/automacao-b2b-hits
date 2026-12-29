@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from integrations.hits.limpeza import limpar_capturas_antigas
 
-from . import agenda, banco, credito, credito_relatorio, robo
+from . import agenda, banco, credito, credito_relatorio, noshow, robo
 from .banco import TIPOS_LOG, WEB_DIR, connect, init_db, now, registrar_log
 
 STATIC_DIR = WEB_DIR / "static"
@@ -413,7 +413,14 @@ def listar_log(tipo: str | None = None, busca: str | None = None, limite: int = 
             f"SELECT id, criado_em, tipo, localizador, voucher, hotel, detalhe, usuario FROM log_operacoes "
             f"{where} ORDER BY id DESC LIMIT ?", (*parametros, max(1, min(limite, 1000)))).fetchall()
         totais = dict(conn.execute("SELECT tipo, COUNT(*) FROM log_operacoes GROUP BY tipo").fetchall())
-    return {"registros": [dict(linha) for linha in linhas], "totais": {t: totais.get(t, 0) for t in TIPOS_LOG}}
+    registros = [dict(linha) for linha in linhas]
+    # NO SHOW: a remoção que ainda vale ganha o botão "Restaurar" no Log.
+    if any(r["tipo"] == "noshow" and r["detalhe"].startswith(noshow.REMOVIDA_LOG) for r in registros):
+        ainda = noshow.removidas()
+        for r in registros:
+            r["restauravel"] = (r["tipo"] == "noshow" and r["detalhe"].startswith(noshow.REMOVIDA_LOG)
+                                and (r["hotel"], r["voucher"]) in ainda)
+    return {"registros": registros, "totais": {t: totais.get(t, 0) for t in TIPOS_LOG}}
 
 
 # ------------------------------------------------------------- conferência
@@ -609,6 +616,7 @@ def relatorio_credito(mes: str | None = None, de: str | None = None, ate: str | 
         conteudo = credito_relatorio.dados_periodo(inicio, fim)
     except ValueError as erro:
         raise _erro_credito(erro) from erro
+    conteudo["graficos"] = credito_relatorio.graficos(conteudo)
     conteudo.pop("reservas")
     conteudo.pop("cobrancas")
     return {**conteudo, "mes": mes_inteiro,
@@ -684,3 +692,101 @@ def arquivo_relatorio_credito(mes: str, modelo: bool = False, user=Depends(requi
     except ValueError as erro:
         raise _erro_credito(erro) from erro
     return Response(conteudo, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{nome}"'})
+
+
+# ------------------------------------------------------------- NO SHOW
+# Pedido de 2026-12-29 (docs/noshow.md): para todos os usuários; nada é gravado no HITS.
+class PedidoColetaNoShow(BaseModel):
+    dias: int | None = None
+
+
+class PedidoMarcaNoShow(BaseModel):
+    hotel: str
+    voucher: str
+    situacao: str   # cobrada, cancelada, aguardando; pendente desfaz
+    observacao: str | None = None
+
+
+def _erro_noshow(erro: Exception) -> HTTPException:
+    if isinstance(erro, robo.RoboOcupado):
+        return HTTPException(409, str(erro))
+    if isinstance(erro, LookupError):
+        return HTTPException(404, str(erro))
+    return HTTPException(400, str(erro))
+
+
+@app.get("/api/noshow")
+def estado_noshow(user=Depends(require_user)):
+    from automacao_noshow.regras import DIAS_MAXIMO, DIAS_PADRAO
+
+    return {"robo": robo.instantaneo("noshow"), "robos": robo.instantaneos(), "reservas": noshow.listar(),
+            "ultima_coleta": noshow.ultima_coleta(), "dias": {"padrao": DIAS_PADRAO, "maximo": DIAS_MAXIMO}}
+
+
+@app.post("/api/noshow/coletar", status_code=202)
+def coletar_noshow(data: PedidoColetaNoShow, user=Depends(require_user)):
+    try:
+        return {"ok": True, "hoteis": noshow.iniciar_coleta(user["display_name"], data.dias)}
+    except (ValueError, robo.RoboOcupado) as erro:
+        raise _erro_noshow(erro) from erro
+
+
+@app.post("/api/noshow/refazer", status_code=202)
+def refazer_noshow(user=Depends(require_user)):
+    try:
+        return {"ok": True, "hoteis": noshow.refazer_falhas(user["display_name"])}
+    except (ValueError, robo.RoboOcupado) as erro:
+        raise _erro_noshow(erro) from erro
+
+
+@app.post("/api/noshow/marcar")
+def marcar_noshow(data: PedidoMarcaNoShow, user=Depends(require_user)):
+    try:
+        return noshow.marcar(user["display_name"], data.hotel, data.voucher, data.situacao, data.observacao)
+    except (LookupError, ValueError) as erro:
+        raise _erro_noshow(erro) from erro
+
+
+class PedidoRemocaoNoShow(BaseModel):
+    hotel: str
+    voucher: str
+    motivo: str | None = None
+
+
+@app.post("/api/noshow/remover")
+def remover_noshow(data: PedidoRemocaoNoShow, user=Depends(require_user)):
+    try:
+        noshow.remover(user["display_name"], data.hotel, data.voucher, data.motivo)
+    except (LookupError, ValueError) as erro:
+        raise _erro_noshow(erro) from erro
+    return {"ok": True}
+
+
+@app.post("/api/noshow/restaurar")
+def restaurar_noshow(data: PedidoRemocaoNoShow, user=Depends(require_user)):
+    try:
+        noshow.restaurar(user["display_name"], data.hotel, data.voucher)
+    except (LookupError, ValueError) as erro:
+        raise _erro_noshow(erro) from erro
+    return {"ok": True}
+
+
+@app.get("/api/noshow/relatorio")
+def relatorio_noshow(de: str | None = None, ate: str | None = None, user=Depends(require_user)):
+    try:
+        dados = noshow.relatorio(*noshow.periodo_relatorio(de, ate))
+    except ValueError as erro:
+        raise _erro_noshow(erro) from erro
+    dados["graficos"] = noshow.graficos(dados)
+    return dados
+
+
+@app.get("/api/noshow/relatorio/excel")
+def excel_noshow(de: str | None = None, ate: str | None = None, user=Depends(require_user)):
+    try:
+        inicio, fim = noshow.periodo_relatorio(de, ate)
+        arquivo = noshow.planilha(noshow.relatorio(inicio, fim))
+    except ValueError as erro:
+        raise _erro_noshow(erro) from erro
+    return Response(arquivo, media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="{noshow.nome_planilha(inicio, fim)}"'})

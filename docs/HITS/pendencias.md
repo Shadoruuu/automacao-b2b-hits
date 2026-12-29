@@ -22,7 +22,7 @@
 O conhecimento de tela mais direto já está documentado em `insercao_reservas.md`, `campos_reservas.md`, `navegacao.md` e `interface.md`; pendências aqui tratam de reconfirmação e regras ainda não fechadas.
 
 ## Inventário da conta no acesso de 2026-11-30
-Estado de login e seleção: **OBSERVADO ao vivo**. A conta alcançou “Select brand” e mostrou 24 cartões; cada unidade foi visitada conforme o histórico. O catálogo de referência tinha 23 entradas e não incluía “TRI HOTEL GUAIBA”. Não atualizar o catálogo da automação a partir desta sessão sem reconciliar o hotel com a operação e o identificador estável.
+Estado de login e seleção: **OBSERVADO ao vivo**. A conta alcançou “Select brand” e mostrou 24 cartões; cada unidade foi visitada conforme o histórico. O catálogo de referência tinha 23 entradas e não incluía “TRI HOTEL GUAIBA”. Não atualizar o catálogo da automação a partir desta sessão sem reconciliar o hotel com a operação e o identificador estável. (Resolvido em 2026-12-26: o usuário confirmou, e o Guaíba entrou em `hoteis_rede.yaml` sem taxa de estacionamento.)
 
 13. Resolver a observação de 2026-11-30: após o botão de confirmação do apartamento, a tela permaneceu em `#/reservations/create` e não mostrou voucher. Antes de qualquer nova tentativa, verificar na lista de reservas se o teste foi gravado e confirmar no HITS qual é a ação final de criação para a versão atual.
 

@@ -12,7 +12,7 @@
     (function(){var t=localStorage.getItem("tema")||(matchMedia("(prefers-color-scheme: dark)").matches?"escuro":"claro");document.documentElement.setAttribute("data-tema",t);})();
   </script>
   <link rel="stylesheet" href="/static/base.css?v=9">
-  <link rel="stylesheet" href="/static/style.css?v=14">
+  <link rel="stylesheet" href="/static/style.css?v=16">
 </head>
 <body>
 <section id="authScreen" class="tela-login">
@@ -66,6 +66,13 @@
         <a href="#credito" class="tab" data-tab="credito" onclick="showTab('credito');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3 9.5h18M6.5 14.5h4"/></svg><span>Cr&eacute;dito</span></a>
         <a href="#cobrancas" class="tab" data-tab="cobrancas" onclick="showTab('cobrancas');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4M9.5 12.5h6M9.5 16h6"/></svg><span>Cobran&ccedil;as</span></a>
         <a href="#relatorioCredito" class="tab" data-tab="relatorioCredito" onclick="showTab('relatorioCredito');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20.5h16M7 17V11M12 17V6.5M17 17v-8"/></svg><span>Relat&oacute;rios</span></a>
+        <a href="#graficosCredito" class="tab" data-tab="graficosCredito" onclick="showTab('graficosCredito');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12z"/><path d="M15 2.8A8.5 8.5 0 0 1 21.2 9H15z"/></svg><span>Gr&aacute;ficos</span></a>
+      </details>
+      <details class="grupo-menu" open>
+        <summary>No show</summary>
+        <a href="#noshow" class="tab" data-tab="noshow" onclick="showTab('noshow');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4M9.5 13l5 5M14.5 13l-5 5"/></svg><span>No show</span></a>
+        <a href="#relatorioNoshow" class="tab" data-tab="relatorioNoshow" onclick="showTab('relatorioNoshow');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20.5h16M7 17v-4M12 17V7.5M17 17v-7"/></svg><span>Relat&oacute;rios no show</span></a>
+        <a href="#graficosNoshow" class="tab" data-tab="graficosNoshow" onclick="showTab('graficosNoshow');return false;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12z"/><path d="M15 2.8A8.5 8.5 0 0 1 21.2 9H15z"/></svg><span>Gr&aacute;ficos no show</span></a>
       </details>
       <details class="grupo-menu" open data-admin-only>
         <summary>Administra&ccedil;&atilde;o</summary>
@@ -91,6 +98,10 @@
         <a href="#credito" class="tab" data-tab="credito" data-credito-only onclick="showTab('credito');return false;">Cr&eacute;dito</a>
         <a href="#cobrancas" class="tab" data-tab="cobrancas" data-credito-only onclick="showTab('cobrancas');return false;">Cobran&ccedil;as</a>
         <a href="#relatorioCredito" class="tab" data-tab="relatorioCredito" data-credito-only onclick="showTab('relatorioCredito');return false;">Relat&oacute;rios</a>
+        <a href="#graficosCredito" class="tab" data-tab="graficosCredito" data-credito-only onclick="showTab('graficosCredito');return false;">Gr&aacute;ficos</a>
+        <a href="#noshow" class="tab" data-tab="noshow" onclick="showTab('noshow');return false;">No show</a>
+        <a href="#relatorioNoshow" class="tab" data-tab="relatorioNoshow" onclick="showTab('relatorioNoshow');return false;">Relat&oacute;rios no show</a>
+        <a href="#graficosNoshow" class="tab" data-tab="graficosNoshow" onclick="showTab('graficosNoshow');return false;">Gr&aacute;ficos no show</a>
         <a href="#users" class="tab" data-tab="users" data-admin-only onclick="showTab('users');return false;">Equipe</a>
       </nav>
 
@@ -293,7 +304,7 @@
             <p class="resumo">Extraia o relat&oacute;rio completo de qualquer per&iacute;odo, em Excel com gr&aacute;ficos: reservas que entraram para cobrar, cobradas, cart&otilde;es inv&aacute;lidos, quanto cada membro da equipe cobrou, e o que a recep&ccedil;&atilde;o cobrou (lan&ccedil;ado aqui embaixo). O do m&ecirc;s anterior &eacute; gerado e guardado sozinho todo dia 10.</p>
           </div>
           <div class="acoes-cabecalho nao-imprimir">
-            <div class="campo estreito">
+            <div class="campo estreito campo-mes">
               <label for="relatorioMes">M&ecirc;s</label>
               <input id="relatorioMes" type="month">
             </div>
@@ -313,9 +324,9 @@
         <p id="relatorioGuardado" class="peq"></p>
         <h2 class="subtitulo">Reservas cobradas e n&atilde;o cobradas <small class="peq">(em PDF, com check-in no per&iacute;odo De / At&eacute; acima)</small></h2>
         <div class="barra-filtros nao-imprimir">
-          <div class="campo">
+          <div class="campo campo-situacao">
             <label for="situacaoQuais">Quais reservas</label>
-            <select id="situacaoQuais" style="min-width:16rem">
+            <select id="situacaoQuais">
               <option value="todas">Cobradas e n&atilde;o cobradas</option>
               <option value="cobradas">Cobradas</option>
               <option value="nao_cobradas">N&atilde;o cobradas</option>
@@ -382,6 +393,152 @@
         <ul id="relatorioLista" class="lista-simples"></ul>
       </section>
 
+      <section id="graficosCredito" class="panel hidden" data-credito-only aria-labelledby="graficosCreditoTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="graficosCreditoTitulo">Gr&aacute;ficos do cr&eacute;dito</h1>
+            <p class="resumo">Os n&uacute;meros do per&iacute;odo em gr&aacute;ficos: os mesmos da aba Gr&aacute;ficos do relat&oacute;rio em Excel. Passe o mouse sobre uma barra ou fatia para ver o n&uacute;mero.</p>
+          </div>
+          <div class="acoes-cabecalho nao-imprimir">
+            <div class="campo estreito campo-mes">
+              <label for="graficosMes">M&ecirc;s</label>
+              <input id="graficosMes" type="month">
+            </div>
+            <div class="campo estreito">
+              <label for="graficosDe">De</label>
+              <input id="graficosDe" type="date">
+            </div>
+            <div class="campo estreito">
+              <label for="graficosAte">At&eacute;</label>
+              <input id="graficosAte" type="date">
+            </div>
+          </div>
+        </div>
+        <div id="painelGraficos" class="painel-graficos"><p class="peq">Carregando&hellip;</p></div>
+      </section>
+
+      <section id="noshow" class="panel hidden" aria-labelledby="noshowTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="noshowTitulo">No show</h1>
+            <p class="resumo">Reservas com check-in vencido que continuam <strong>Confirmadas</strong> no HITS (o h&oacute;spede n&atilde;o chegou e ningu&eacute;m deu entrada nem cancelou). Registre o que aconteceu com cada uma. Grupos n&atilde;o entram. A coleta s&oacute; l&ecirc; o HITS; a marca&ccedil;&atilde;o fica s&oacute; aqui.</p>
+            <p id="noshowUltimaColeta" class="peq">Nenhuma coleta feita ainda.</p>
+          </div>
+          <div class="acoes-cabecalho">
+            <div class="campo estreito">
+              <label for="noshowDias">Check-in dos &uacute;ltimos</label>
+              <select id="noshowDias"></select>
+            </div>
+            <button id="btnColetarNoshow" type="button" onclick="coletarNoshow()">&#8635; Coletar agora</button>
+          </div>
+        </div>
+        <div id="noshowFalhas" class="aviso hidden" role="alert"></div>
+        <div id="noshowParciais" class="aviso hidden"></div>
+        <div id="noshowAbas" class="chips abas-conferencia" role="tablist" aria-label="Listas do no show">
+          <button type="button" class="chip log-tipo active" role="tab" aria-selected="true" data-aba="pendente">Para marcar <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="aguardando">Aguardando retorno <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="cobrada">Cobradas no show <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="cancelada">Canceladas <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="saiu">Sa&iacute;ram do HITS <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="removidas">Removidas <span></span></button>
+          <button type="button" class="chip log-tipo" role="tab" aria-selected="false" data-aba="todas">Todas <span></span></button>
+        </div>
+        <div class="progresso-slot"></div>
+        <div class="barra-filtros">
+          <div class="campo">
+            <label for="noshowHotel">Hotel</label>
+            <select id="noshowHotel"><option value="">Todos</option></select>
+          </div>
+          <div class="campo">
+            <label for="noshowAgencia">Ag&ecirc;ncia / empresa</label>
+            <input id="noshowAgencia" type="search" list="noshowAgencias" placeholder="Todas">
+            <datalist id="noshowAgencias"></datalist>
+          </div>
+          <div class="campo estreito">
+            <label for="noshowOrigem">Origem</label>
+            <select id="noshowOrigem"><option value="">Todas</option><option value="recepcao">Recep&ccedil;&atilde;o</option><option value="agencia">Ag&ecirc;ncias e canais</option></select>
+          </div>
+          <div class="campo largo">
+            <label for="noshowBusca">Buscar</label>
+            <input id="noshowBusca" type="search" placeholder="H&oacute;spede, voucher ou localizador">
+          </div>
+        </div>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-reservas tabela-credito">
+            <thead><tr><th>Check-in</th><th>Hotel</th><th>Reserva</th><th>Ag&ecirc;ncia / empresa</th><th>Valor</th><th>Situa&ccedil;&atilde;o</th><th></th></tr></thead>
+            <tbody id="noshowCorpo"><tr><td colspan="7" class="vazio">Clique em &ldquo;Coletar agora&rdquo; para buscar as reservas no HITS.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="relatorioNoshow" class="panel hidden" aria-labelledby="relatorioNoshowTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="relatorioNoshowTitulo">Relat&oacute;rios do no show</h1>
+            <p class="resumo">Pelo check-in no per&iacute;odo. Conta como no show a reserva marcada aqui ou que continua Confirmada no HITS; a que saiu do HITS sem ningu&eacute;m marcar (deram entrada ou cancelaram l&aacute;) n&atilde;o conta. Reserva da recep&ccedil;&atilde;o &eacute; a que tem RECEP&Ccedil;&Atilde;O, BALC&Atilde;O ou WALK-IN no canal ou na empresa.</p>
+          </div>
+          <div class="acoes-cabecalho nao-imprimir">
+            <div class="campo estreito">
+              <label for="noshowRelDe">De</label>
+              <input id="noshowRelDe" type="date">
+            </div>
+            <div class="campo estreito">
+              <label for="noshowRelAte">At&eacute;</label>
+              <input id="noshowRelAte" type="date">
+            </div>
+            <button type="button" onclick="baixarExcelNoshow()">Extrair Excel</button>
+          </div>
+        </div>
+        <div id="noshowCartoes" class="cartoes"></div>
+        <h2 class="subtitulo">Ag&ecirc;ncias que mais geram no show <small class="peq">(sem as reservas da recep&ccedil;&atilde;o)</small></h2>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-reservas">
+            <thead><tr><th>Ag&ecirc;ncia / empresa</th><th>No show</th><th>Cobradas</th><th>Canceladas</th><th>Aguardando</th><th>Para marcar</th><th>Valor das reservas</th></tr></thead>
+            <tbody id="noshowRelAgencias"></tbody>
+          </table>
+        </div>
+        <h2 class="subtitulo">Recep&ccedil;&otilde;es que mais fazem no show <small class="peq">(reservas da recep&ccedil;&atilde;o, por hotel)</small></h2>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-reservas">
+            <thead><tr><th>Hotel</th><th>No show</th><th>Cobradas</th><th>Canceladas</th><th>Aguardando</th><th>Para marcar</th><th>Valor das reservas</th></tr></thead>
+            <tbody id="noshowRelRecepcoes"></tbody>
+          </table>
+        </div>
+        <h2 class="subtitulo">Por hotel <small class="peq">(todas as origens)</small></h2>
+        <div class="tabela-scroll">
+          <table class="tabela-movel tabela-texto tabela-reservas">
+            <thead><tr><th>Hotel</th><th>No show</th><th>Cobradas</th><th>Canceladas</th><th>Aguardando</th><th>Para marcar</th><th>Valor das reservas</th></tr></thead>
+            <tbody id="noshowRelHoteis"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="graficosNoshow" class="panel hidden" aria-labelledby="graficosNoshowTitulo">
+        <div class="cabecalho-pagina">
+          <div>
+            <h1 id="graficosNoshowTitulo">Gr&aacute;ficos do no show</h1>
+            <p class="resumo">Os n&uacute;meros do relat&oacute;rio do no show em gr&aacute;ficos, pelo check-in no per&iacute;odo: os mesmos da aba Gr&aacute;ficos do Excel. Passe o mouse sobre uma barra ou fatia para ver o n&uacute;mero.</p>
+          </div>
+          <div class="acoes-cabecalho nao-imprimir">
+            <div class="campo estreito campo-mes">
+              <label for="gnsMes">M&ecirc;s</label>
+              <input id="gnsMes" type="month">
+            </div>
+            <div class="campo estreito">
+              <label for="gnsDe">De</label>
+              <input id="gnsDe" type="date">
+            </div>
+            <div class="campo estreito">
+              <label for="gnsAte">At&eacute;</label>
+              <input id="gnsAte" type="date">
+            </div>
+          </div>
+        </div>
+        <div id="painelGraficosNoshow" class="painel-graficos"><p class="peq">Carregando&hellip;</p></div>
+      </section>
+
+
+
       <section id="log" class="panel hidden" aria-labelledby="logTitulo">
         <div class="cabecalho-pagina">
           <div>
@@ -401,6 +558,7 @@
               <button type="button" class="chip log-tipo" data-tipo="ocorrencia">Ocorr&ecirc;ncias <span></span></button>
               <button type="button" class="chip log-tipo" data-tipo="coleta">Coletas <span></span></button>
               <button type="button" class="chip log-tipo" data-tipo="credito">Cr&eacute;dito <span></span></button>
+              <button type="button" class="chip log-tipo" data-tipo="noshow">No show <span></span></button>
             </div>
           </div>
           <div class="campo largo">
@@ -453,6 +611,6 @@
     </main>
   </div>
 </div>
-<script src="/static/app.js?v=25"></script>
+<script src="/static/app.js?v=32"></script>
 </body>
 </html>

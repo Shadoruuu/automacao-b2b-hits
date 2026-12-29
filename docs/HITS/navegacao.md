@@ -46,3 +46,5 @@ A tela “Select brand” apresentou 24 cartões, e a navegação sequencial alc
 24. TRI HOTEL XANXERE
 
 A lista `mapeamento-hits-insercao/config/hoteis_rede.yaml` continha 23 unidades e não listava TRI HOTEL GUAIBA. A lista do HITS é a observação mais recente da sessão; reconfirmar inclusão e identidade interna antes de alterar qualquer catálogo/configuração. A grafia acima segue os IDs/cartões mostrados.
+
+Atualização de 2026-12-26: o usuário confirmou o Guaíba na operação, e ele entrou em `integrations/hits/config/hoteis_rede.yaml` como "Tri Hotel Guaiba" (IdProperty 34, sem taxa de estacionamento). Com isso entra no Crédito, no robô B2B e na conferência.

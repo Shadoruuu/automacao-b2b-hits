@@ -102,6 +102,14 @@ hoteis:
     cidade: "Santa Maria"
     estado: "RS"
     taxa_estacionamento_diaria: 25.00
+  # Entrou em 2026-12-26 (pedido do usuário: o Crédito não trazia o hotel).
+  # Grafia do cartão no HITS: "TRI HOTEL GUAIBA" (IdProperty 34). Sem taxa
+  # de estacionamento.
+  - nome: "Tri Hotel Guaiba"
+    codigo: ""
+    cidade: "Guaíba"
+    estado: "RS"
+    taxa_estacionamento_diaria: 0
 
   # --- Santa Catarina ---
   - nome: "Tri Hotel Executive Brusque"
